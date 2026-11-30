@@ -491,13 +491,27 @@ struct OrchestratorAndPromptsTests {
 
         // clearSession() must be a no-op while session is active
         orchestrator.state = .active
+        #expect(orchestrator.hasClearableUIContent == true)
         orchestrator.clearSession()
         #expect(orchestrator.activeCallName == "Northwind Debrief")
         #expect(!orchestrator.tips.isEmpty)
 
-        // Returning to idle allows clearSession() to wipe all state cleanly
+        // clearUI() clears visual cards/brief/docs while active without stopping or wiping the transcript
+        orchestrator.clearUI()
+        #expect(orchestrator.state == .active)
+        #expect(orchestrator.activeCallName == "Northwind Debrief")
+        #expect(orchestrator.tips.isEmpty)
+        #expect(orchestrator.dossier == nil)
+        #expect(orchestrator.referencedLinks.isEmpty)
+        #expect(orchestrator.preemptedQuestions.isEmpty)
+        #expect(orchestrator.errorMessage == nil)
+        #expect(orchestrator.transcript.count == 1)
+        #expect(orchestrator.hasClearableUIContent == false)
+
+        // Returning to idle with leftover report/transcript still reports clearable content and clearUI() resets all
         orchestrator.state = .idle
-        orchestrator.clearSession()
+        #expect(orchestrator.hasClearableUIContent == true)
+        orchestrator.clearUI()
         #expect(orchestrator.activeCallName == "Live Call")
         #expect(orchestrator.startedAt == nil)
         #expect(orchestrator.errorMessage == nil)
@@ -510,5 +524,6 @@ struct OrchestratorAndPromptsTests {
         #expect(orchestrator.workers.isEmpty)
         #expect(orchestrator.lastExtractorSummary == nil)
         #expect(orchestrator.lastReport == nil)
+        #expect(orchestrator.hasClearableUIContent == false)
     }
 }

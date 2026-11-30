@@ -123,6 +123,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Window menu
         let windowMenuItem = NSMenuItem()
         let windowMenu = NSMenu(title: "Window")
+        let clearHUDWindowItem = NSMenuItem(
+            title: "Clear HUD",
+            action: #selector(handleClearHUD),
+            keyEquivalent: "k"
+        )
+        clearHUDWindowItem.target = self
+        windowMenu.addItem(clearHUDWindowItem)
+        windowMenu.addItem(.separator())
         windowMenu.addItem(
             withTitle: "Close",
             action: #selector(NSWindow.performClose(_:)),
@@ -178,6 +186,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let stopCall = NSMenuItem(title: "End Call & Export Markdown", action: #selector(handleStopCall), keyEquivalent: "")
         stopCall.target = self
         menu.addItem(stopCall)
+
+        let clearHUD = NSMenuItem(title: "Clear HUD", action: #selector(handleClearHUD), keyEquivalent: "k")
+        clearHUD.target = self
+        menu.addItem(clearHUD)
 
         menu.addItem(.separator())
 
@@ -296,6 +308,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task {
             await orchestrator.stopSessionAndExport()
         }
+    }
+
+    @objc private func handleClearHUD() {
+        orchestrator.clearUI()
     }
 
     @objc private func handleOpenExports() {

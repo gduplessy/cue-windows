@@ -9,8 +9,10 @@ struct HUDHeaderView: View {
     let remoteLevel: Float
     let stealthModeEnabled: Bool
     let showTranscript: Bool
+    let canClearHUD: Bool
     let onToggleStealth: () -> Void
     let onToggleTranscript: () -> Void
+    let onClearHUD: () -> Void
     let onOpenSettings: () -> Void
     let onStartListening: () -> Void
     let onStopListening: () -> Void
@@ -56,6 +58,15 @@ struct HUDHeaderView: View {
                     helpText: "Toggle live transcript",
                     action: onToggleTranscript
                 )
+
+                if canClearHUD {
+                    HUDHoverIconButton(
+                        systemName: "eraser",
+                        helpText: "Clear HUD (⌘K)",
+                        action: onClearHUD
+                    )
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                }
 
                 HUDHoverIconButton(
                     systemName: "gearshape",

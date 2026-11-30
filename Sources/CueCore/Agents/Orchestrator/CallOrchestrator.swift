@@ -297,6 +297,36 @@ public final class CallOrchestrator {
         state = .idle
     }
 
+    /// Whether the HUD currently has cards, recaps, briefs, or transcript lines that can be cleared.
+    public var hasClearableUIContent: Bool {
+        !tips.isEmpty
+            || !preemptedQuestions.isEmpty
+            || !referencedLinks.isEmpty
+            || dossier != nil
+            || errorMessage != nil
+            || (state == .idle && (lastReport != nil || !transcript.isEmpty || !workers.isEmpty))
+    }
+
+    /// Clears the HUD UI safely in any non-finishing state:
+    /// - When `.idle`: performs a full `clearSession()` reset (recap, cards, brief, docs, transcript, context).
+    /// - When `.active` / `.starting`: clears visible cards, brief, docs, and likely-next questions without
+    ///   stopping audio capture or discarding the live transcript.
+    public func clearUI() {
+        switch state {
+        case .idle:
+            clearSession()
+        case .starting, .active:
+            errorMessage = nil
+            dossier = nil
+            tips = []
+            referencedLinks = []
+            preemptedQuestions = []
+            lastExtractorSummary = nil
+        case .finishing:
+            break
+        }
+    }
+
     /// Clears idle session state (cards, transcript preview, dossier, and last post-call report).
     public func clearSession() {
         guard state == .idle else { return }

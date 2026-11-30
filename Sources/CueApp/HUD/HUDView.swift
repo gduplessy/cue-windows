@@ -48,6 +48,7 @@ struct HUDView: View {
                 remoteLevel: orchestrator.remoteLevel,
                 stealthModeEnabled: settingsStore.settings.stealthModeEnabled,
                 showTranscript: showTranscript,
+                canClearHUD: orchestrator.state == .idle && orchestrator.hasClearableUIContent,
                 onToggleStealth: {
                     var updated = settingsStore.settings
                     updated.stealthModeEnabled.toggle()
@@ -55,6 +56,13 @@ struct HUDView: View {
                     onToggleStealth(updated.stealthModeEnabled)
                 },
                 onToggleTranscript: { showTranscript.toggle() },
+                onClearHUD: {
+                    withAnimation(.snappy(duration: 0.2)) {
+                        orchestrator.clearUI()
+                        expandedTipIDs.removeAll()
+                        showTranscript = false
+                    }
+                },
                 onOpenSettings: onOpenSettings,
                 onStartListening: {
                     Task {
