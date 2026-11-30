@@ -28,16 +28,17 @@ struct HUDHeaderView: View {
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
+                    .truncationMode(.tail)
 
                 if state == .active {
                     DualChannelMiniEqualizer(
                         micLevel: micLevel,
                         remoteLevel: remoteLevel
                     )
+                    .fixedSize()
                     .transition(.opacity.combined(with: .scale(scale: 0.9)))
                 }
             }
-            .layoutPriority(1)
             .allowsHitTesting(false)
 
             Spacer(minLength: 4)
@@ -62,6 +63,8 @@ struct HUDHeaderView: View {
                     action: onOpenSettings
                 )
             }
+            .fixedSize()
+            .layoutPriority(1)
 
             if state == .idle {
                 HeaderPrimaryPillButton(
@@ -70,6 +73,7 @@ struct HUDHeaderView: View {
                     isDisabled: false,
                     action: onStartListening
                 )
+                .layoutPriority(2)
             } else {
                 HeaderPrimaryPillButton(
                     title: state == .finishing ? "Saving…" : "End",
@@ -77,6 +81,7 @@ struct HUDHeaderView: View {
                     isDisabled: state == .finishing,
                     action: onStopListening
                 )
+                .layoutPriority(2)
             }
 
             HUDHoverIconButton(
@@ -87,6 +92,8 @@ struct HUDHeaderView: View {
                 helpText: "Hide HUD",
                 action: onCloseHUD
             )
+            .fixedSize()
+            .layoutPriority(2)
         }
         .padding(.horizontal, HUDTheme.horizontalPadding)
         .padding(.vertical, 10)
@@ -226,6 +233,8 @@ private struct HeaderPrimaryPillButton: View {
             Text(title)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.white.opacity(isDisabled ? 0.7 : 1))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4.5)
                 .background(
@@ -239,6 +248,7 @@ private struct HeaderPrimaryPillButton: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .fixedSize()
         .disabled(isDisabled)
         .onHover { isHovering = $0 }
         .animation(.snappy(duration: 0.15), value: isHovering)
