@@ -86,40 +86,14 @@ struct VisualCardView: View {
 
             VStack(alignment: .leading, spacing: 5) {
                 VStack(spacing: 0) {
-                    // Header row
-                    HStack(spacing: 8) {
-                        ForEach(Array(table.headers.enumerated()), id: \.offset) { idx, header in
-                            Text(header.uppercased())
-                                .font(.system(size: 8.5, weight: .bold))
-                                .tracking(0.45)
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, alignment: idx == 0 ? .leading : .trailing)
-                                .lineLimit(1)
-                        }
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .background(Color.white.opacity(0.07))
+                    tableHeaderRow(headers: table.headers)
 
                     Rectangle()
                         .fill(Color.white.opacity(0.08))
                         .frame(height: 0.5)
 
-                    // Data rows
                     ForEach(Array(visibleRows.enumerated()), id: \.offset) { rowIdx, row in
-                        HStack(spacing: 8) {
-                            ForEach(Array(table.headers.indices), id: \.self) { colIdx in
-                                let cell = colIdx < row.count ? row[colIdx] : ""
-                                Text(cell)
-                                    .font(.system(size: 11, weight: colIdx == 0 ? .medium : .regular).monospacedDigit())
-                                    .foregroundStyle(.primary.opacity(colIdx == 0 ? 1.0 : 0.76))
-                                    .frame(maxWidth: .infinity, alignment: colIdx == 0 ? .leading : .trailing)
-                                    .lineLimit(2)
-                            }
-                        }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5.5)
-                        .background(rowIdx.isMultiple(of: 2) ? Color.clear : Color.white.opacity(0.028))
+                        tableDataRow(row: row, rowIdx: rowIdx, columnCount: table.headers.count)
                     }
                 }
                 .background(Color.white.opacity(0.03))
@@ -131,38 +105,74 @@ struct VisualCardView: View {
                 .animation(.snappy(duration: 0.2), value: showAllTableRows)
 
                 if (table.caption != nil && !(table.caption ?? "").isEmpty) || table.rows.count > maxCompactRows {
-                    HStack {
-                        if let caption = table.caption, !caption.isEmpty {
-                            Text(caption)
-                                .font(.system(size: 9.5))
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        if table.rows.count > maxCompactRows {
-                            Button {
-                                withAnimation(.snappy(duration: 0.2)) {
-                                    showAllTableRows.toggle()
-                                }
-                            } label: {
-                                HStack(spacing: 3) {
-                                    Text(showAllTableRows ? "Show less" : "Show all \(table.rows.count) rows")
-                                    Image(systemName: "chevron.down")
-                                        .font(.system(size: 8, weight: .semibold))
-                                        .rotationEffect(.degrees(showAllTableRows ? 180 : 0))
-                                }
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(isHoveringTableToggle ? Color.accentColor : Color.accentColor.opacity(0.85))
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 2)
-                                .background(isHoveringTableToggle ? Color.accentColor.opacity(0.12) : Color.clear)
-                                .clipShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .onHover { isHoveringTableToggle = $0 }
-                            .animation(.snappy(duration: 0.15), value: isHoveringTableToggle)
-                        }
-                    }
+                    tableFooter(caption: table.caption, totalRowCount: table.rows.count, maxCompactRows: maxCompactRows)
                 }
+            }
+        }
+    }
+
+    private func tableHeaderRow(headers: [String]) -> some View {
+        HStack(spacing: 8) {
+            ForEach(Array(headers.enumerated()), id: \.offset) { idx, header in
+                Text(header.uppercased())
+                    .font(.system(size: 8.5, weight: .bold))
+                    .tracking(0.45)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: idx == 0 ? .leading : .trailing)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(Color.white.opacity(0.07))
+    }
+
+    private func tableDataRow(row: [String], rowIdx: Int, columnCount: Int) -> some View {
+        HStack(spacing: 8) {
+            ForEach(0..<columnCount, id: \.self) { colIdx in
+                let cell = colIdx < row.count ? row[colIdx] : ""
+                Text(cell)
+                    .font(.system(size: 11, weight: colIdx == 0 ? .medium : .regular).monospacedDigit())
+                    .foregroundStyle(.primary.opacity(colIdx == 0 ? 1.0 : 0.76))
+                    .frame(maxWidth: .infinity, alignment: colIdx == 0 ? .leading : .trailing)
+                    .lineLimit(2)
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5.5)
+        .background(rowIdx.isMultiple(of: 2) ? Color.clear : Color.white.opacity(0.028))
+    }
+
+    private func tableFooter(caption: String?, totalRowCount: Int, maxCompactRows: Int) -> some View {
+        HStack {
+            if let caption, !caption.isEmpty {
+                Text(caption)
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if totalRowCount > maxCompactRows {
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) {
+                        showAllTableRows.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(showAllTableRows ? "Show less" : "Show all \(totalRowCount) rows")
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8, weight: .semibold))
+                            .rotationEffect(.degrees(showAllTableRows ? 180 : 0))
+                    }
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(isHoveringTableToggle ? Color.accentColor : Color.accentColor.opacity(0.85))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(isHoveringTableToggle ? Color.accentColor.opacity(0.12) : Color.clear)
+                    .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .onHover { isHoveringTableToggle = $0 }
+                .animation(.snappy(duration: 0.15), value: isHoveringTableToggle)
             }
         }
     }
