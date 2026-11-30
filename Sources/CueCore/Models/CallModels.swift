@@ -1,0 +1,453 @@
+import Foundation
+
+public enum AudioChannel: String, Codable, Sendable, CaseIterable {
+    case localMic
+    case remoteSystem
+
+    public var defaultSpeakerLabel: String {
+        switch self {
+        case .localMic: return "You"
+        case .remoteSystem: return "Remote"
+        }
+    }
+}
+
+public struct TranscriptSegment: Identifiable, Codable, Sendable, Equatable {
+    public let id: UUID
+    public let channel: AudioChannel
+    public var speakerLabel: String
+    public var text: String
+    public var isFinal: Bool
+    public let timestamp: Date
+
+    public init(
+        id: UUID = UUID(),
+        channel: AudioChannel,
+        speakerLabel: String? = nil,
+        text: String,
+        isFinal: Bool = true,
+        timestamp: Date = Date()
+    ) {
+        self.id = id
+        self.channel = channel
+        self.speakerLabel = speakerLabel ?? channel.defaultSpeakerLabel
+        self.text = text
+        self.isFinal = isFinal
+        self.timestamp = timestamp
+    }
+
+    public var formattedLine: String {
+        let components = Calendar.current.dateComponents([.hour, .minute, .second], from: timestamp)
+        let hour = String(format: "%02d", components.hour ?? 0)
+        let minute = String(format: "%02d", components.minute ?? 0)
+        let second = String(format: "%02d", components.second ?? 0)
+        return "[\(hour):\(minute):\(second)] \(speakerLabel): \(text)"
+    }
+}
+
+public enum TipKind: String, Codable, Sendable, CaseIterable {
+    case answer        // Direct factual answer to a question just asked
+    case nudge         // Suggested question, framing, or tactical move
+    case contradiction // Discrepancy vs notes, prior emails, or commitments
+    case research      // Deep research worker result
+    case preempt       // Anticipated upcoming question + prepared answer
+    case dossier       // Pre-call briefing insight
+
+    public var displayName: String {
+        switch self {
+        case .answer: return "Answer"
+        case .nudge: return "Tip"
+        case .contradiction: return "Check"
+        case .research: return "Research"
+        case .preempt: return "Next Q"
+        case .dossier: return "Brief"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .answer: return "bolt.fill"
+        case .nudge: return "lightbulb.fill"
+        case .contradiction: return "exclamationmark.triangle.fill"
+        case .research: return "doc.text.magnifyingglass"
+        case .preempt: return "sparkles"
+        case .dossier: return "person.text.rectangle"
+        }
+    }
+}
+
+public enum TipPriority: Int, Codable, Sendable, Comparable {
+    case low = 1
+    case medium = 2
+    case high = 3
+
+    public static func < (lhs: TipPriority, rhs: TipPriority) -> Bool {
+        lhs.rawValue < rhs.rawValue
+    }
+}
+
+public struct TipCard: Identifiable, Codable, Sendable, Equatable {
+    public let id: UUID
+    public let kind: TipKind
+    public let title: String
+    public let bullets: [String]
+    public let detail: String?
+    public let sources: [String]
+    public var links: [CardLink]
+    public var visual: CardVisual?
+    public let priority: TipPriority
+    public let createdAt: Date
+    public var isPinned: Bool
+    public var isDismissed: Bool
+
+    public init(
+        id: UUID = UUID(),
+        kind: TipKind,
+        title: String,
+        bullets: [String],
+        detail: String? = nil,
+        sources: [String] = [],
+        links: [CardLink] = [],
+        visual: CardVisual? = nil,
+        priority: TipPriority = .medium,
+        createdAt: Date = Date(),
+        isPinned: Bool = false,
+        isDismissed: Bool = false
+    ) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.bullets = bullets
+        self.detail = detail
+        self.sources = sources
+        self.links = links
+        self.visual = visual
+        self.priority = priority
+        self.createdAt = createdAt
+        self.isPinned = isPinned
+        self.isDismissed = isDismissed
+    }
+}
+
+public struct PreemptedQuestion: Identifiable, Codable, Sendable, Equatable {
+    public let id: UUID
+    public let question: String
+    public let preparedAnswer: String
+    public let supportingFacts: [String]
+    public let createdAt: Date
+
+    public init(
+        id: UUID = UUID(),
+        question: String,
+        preparedAnswer: String,
+        supportingFacts: [String] = [],
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.question = question
+        self.preparedAnswer = preparedAnswer
+        self.supportingFacts = supportingFacts
+        self.createdAt = createdAt
+    }
+}
+
+public enum WorkerState: String, Codable, Sendable {
+    case running
+    case completed
+    case failed
+}
+
+public struct ResearchWorkerStatus: Identifiable, Codable, Sendable, Equatable {
+    public let id: UUID
+    public let query: String
+    public var sourceHint: String
+    public let backendName: String
+    public var state: WorkerState
+    public let startedAt: Date
+    public var finishedAt: Date?
+    public var summary: String?
+
+    public init(
+        id: UUID = UUID(),
+        query: String,
+        sourceHint: String,
+        backendName: String,
+        state: WorkerState = .running,
+        startedAt: Date = Date(),
+        finishedAt: Date? = nil,
+        summary: String? = nil
+    ) {
+        self.id = id
+        self.query = query
+        self.sourceHint = sourceHint
+        self.backendName = backendName
+        self.state = state
+        self.startedAt = startedAt
+        self.finishedAt = finishedAt
+        self.summary = summary
+    }
+}
+
+public struct CallDossier: Codable, Sendable, Equatable {
+    public var meetingTitle: String
+    public var attendees: [String]
+    public var summary: String
+    public var keyFacts: [String]
+    public var openCommitments: [String]
+    public var likelyTopics: [String]
+    public var links: [CardLink]
+    public var generatedAt: Date
+
+    public init(
+        meetingTitle: String,
+        attendees: [String] = [],
+        summary: String = "",
+        keyFacts: [String] = [],
+        openCommitments: [String] = [],
+        likelyTopics: [String] = [],
+        links: [CardLink] = [],
+        generatedAt: Date = Date()
+    ) {
+        self.meetingTitle = meetingTitle
+        self.attendees = attendees
+        self.summary = summary
+        self.keyFacts = keyFacts
+        self.openCommitments = openCommitments
+        self.likelyTopics = likelyTopics
+        self.links = links
+        self.generatedAt = generatedAt
+    }
+}
+
+public struct DetectedCall: Identifiable, Sendable, Equatable {
+    public let id: UUID
+    public let appName: String
+    public let bundleID: String
+    public let pid: pid_t
+    public let cameraActive: Bool
+    public let micActive: Bool
+    public let detectedAt: Date
+
+    public init(
+        id: UUID = UUID(),
+        appName: String,
+        bundleID: String,
+        pid: pid_t,
+        cameraActive: Bool,
+        micActive: Bool,
+        detectedAt: Date = Date()
+    ) {
+        self.id = id
+        self.appName = appName
+        self.bundleID = bundleID
+        self.pid = pid
+        self.cameraActive = cameraActive
+        self.micActive = micActive
+        self.detectedAt = detectedAt
+    }
+}
+
+public enum AgentBackendChoice: String, Codable, Sendable, CaseIterable, Identifiable {
+    case claudeOnly = "claude"
+    case codexOnly = "codex"
+    case hybridClaudeCodex = "hybrid"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .claudeOnly: return "Claude Code (Default)"
+        case .codexOnly: return "Codex CLI"
+        case .hybridClaudeCodex: return "Hybrid (Claude Fast + Codex Deep)"
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .claudeOnly: return "Claude"
+        case .codexOnly: return "Codex"
+        case .hybridClaudeCodex: return "Claude + Codex"
+        }
+    }
+}
+
+public struct PostCallReport: Identifiable, Codable, Sendable, Equatable {
+    public let id: UUID
+    public let title: String
+    public let startedAt: Date
+    public let endedAt: Date
+    public let summary: String
+    public let keyDecisions: [String]
+    public let actionItems: [String]
+    public let markdownPath: String
+    public var syncedWithAgent: Bool
+    public var syncOutput: String?
+
+    public init(
+        id: UUID = UUID(),
+        title: String,
+        startedAt: Date,
+        endedAt: Date,
+        summary: String,
+        keyDecisions: [String] = [],
+        actionItems: [String] = [],
+        markdownPath: String,
+        syncedWithAgent: Bool = false,
+        syncOutput: String? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+        self.summary = summary
+        self.keyDecisions = keyDecisions
+        self.actionItems = actionItems
+        self.markdownPath = markdownPath
+        self.syncedWithAgent = syncedWithAgent
+        self.syncOutput = syncOutput
+    }
+}
+
+public struct AppSettings: Codable, Sendable, Equatable {
+    public static let currentSettingsVersion = 2
+
+    public var settingsVersion: Int
+    public var backendChoice: AgentBackendChoice
+    public var claudeCLIPath: String
+    public var codexCLIPath: String
+    public var claudeFastModel: String
+    public var claudeDeepModel: String
+    public var codexModel: String
+    public var stealthModeEnabled: Bool
+    public var autoDetectCalls: Bool
+    public var autoCheckForUpdates: Bool
+    public var allowWebSearch: Bool
+    public var useOnDeviceExtractor: Bool
+    public var coachIntervalSeconds: Double
+    public var preemptIntervalSeconds: Double
+    public var maxConcurrentWorkers: Int
+    public var exportDirectory: String
+    public var workingDirectory: String
+    public var userDisplayName: String
+    /// User-customizable prompt instructions telling the CLI agent how to use their installed skills, notes, calendar, CRM, and local files.
+    public var researchInstructions: String
+    /// Optional prompt run on demand after a call ends (e.g. to sync the saved Markdown report into the user's preferred CRM or notes skill).
+    public var postCallSyncPrompt: String
+    /// Comma- or newline-separated custom vocabulary (names, companies, acronyms, technical terms)
+    /// used to bias live on-device speech recognition and provide spelling hints.
+    public var customVocabulary: String
+
+    public static let defaultResearchInstructions = """
+    Use whatever local skills, MCP tools, CLI utilities, and workspace files are already available in your environment to gather real context for the user:
+    - Check calendar events around the current time to identify the meeting title, attendees, and agenda.
+    - Search personal notes, CRMs, email threads, docs, past sessions, and local files relevant to the attendees or topics discussed.
+    - Strictly READ-ONLY during a live call: never send messages/emails, edit files, or mutate databases.
+    """
+
+    public static let defaultPostCallSyncPrompt = """
+    Review the saved call summary and transcript file below. Using any personal notes, CRM, or knowledge-base skills installed in your environment, record this call and its action items cleanly (avoiding duplicates). Report concisely what was saved.
+    """
+
+    public static var `default`: AppSettings {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let fullName = NSFullUserName().trimmingCharacters(in: .whitespacesAndNewlines)
+        let firstName = fullName.split(separator: " ").first.map(String.init) ?? "You"
+        return AppSettings(
+            backendChoice: .claudeOnly,
+            claudeCLIPath: "",
+            codexCLIPath: "",
+            claudeFastModel: "claude-haiku-4-5",
+            claudeDeepModel: "sonnet",
+            codexModel: "",
+            stealthModeEnabled: true,
+            autoDetectCalls: true,
+            autoCheckForUpdates: true,
+            allowWebSearch: true,
+            useOnDeviceExtractor: true,
+            coachIntervalSeconds: 3,
+            preemptIntervalSeconds: 45,
+            maxConcurrentWorkers: 3,
+            exportDirectory: "\(home)/Documents/Cue Calls",
+            workingDirectory: home,
+            userDisplayName: firstName,
+            researchInstructions: defaultResearchInstructions,
+            postCallSyncPrompt: defaultPostCallSyncPrompt,
+            customVocabulary: "",
+            settingsVersion: currentSettingsVersion
+        )
+    }
+
+    public init(
+        backendChoice: AgentBackendChoice,
+        claudeCLIPath: String = "",
+        codexCLIPath: String = "",
+        claudeFastModel: String,
+        claudeDeepModel: String,
+        codexModel: String,
+        stealthModeEnabled: Bool,
+        autoDetectCalls: Bool,
+        autoCheckForUpdates: Bool = true,
+        allowWebSearch: Bool = true,
+        useOnDeviceExtractor: Bool = true,
+        coachIntervalSeconds: Double,
+        preemptIntervalSeconds: Double,
+        maxConcurrentWorkers: Int,
+        exportDirectory: String,
+        workingDirectory: String,
+        userDisplayName: String,
+        researchInstructions: String = AppSettings.defaultResearchInstructions,
+        postCallSyncPrompt: String = AppSettings.defaultPostCallSyncPrompt,
+        customVocabulary: String = "",
+        settingsVersion: Int = AppSettings.currentSettingsVersion
+    ) {
+        self.settingsVersion = settingsVersion
+        self.backendChoice = backendChoice
+        self.claudeCLIPath = claudeCLIPath
+        self.codexCLIPath = codexCLIPath
+        self.claudeFastModel = claudeFastModel
+        self.claudeDeepModel = claudeDeepModel
+        self.codexModel = codexModel
+        self.stealthModeEnabled = stealthModeEnabled
+        self.autoDetectCalls = autoDetectCalls
+        self.autoCheckForUpdates = autoCheckForUpdates
+        self.allowWebSearch = allowWebSearch
+        self.useOnDeviceExtractor = useOnDeviceExtractor
+        self.coachIntervalSeconds = coachIntervalSeconds.isFinite ? max(2, coachIntervalSeconds) : 3
+        self.preemptIntervalSeconds = preemptIntervalSeconds.isFinite ? max(20, preemptIntervalSeconds) : 45
+        self.maxConcurrentWorkers = max(1, min(5, maxConcurrentWorkers))
+        self.exportDirectory = exportDirectory
+        self.workingDirectory = workingDirectory
+        self.userDisplayName = userDisplayName
+        self.researchInstructions = researchInstructions
+        self.postCallSyncPrompt = postCallSyncPrompt
+        self.customVocabulary = customVocabulary
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = AppSettings.default
+        self.settingsVersion = try c.decodeIfPresent(Int.self, forKey: .settingsVersion) ?? 1
+        self.backendChoice = try c.decodeIfPresent(AgentBackendChoice.self, forKey: .backendChoice) ?? d.backendChoice
+        self.claudeCLIPath = try c.decodeIfPresent(String.self, forKey: .claudeCLIPath) ?? d.claudeCLIPath
+        self.codexCLIPath = try c.decodeIfPresent(String.self, forKey: .codexCLIPath) ?? d.codexCLIPath
+        self.claudeFastModel = try c.decodeIfPresent(String.self, forKey: .claudeFastModel) ?? d.claudeFastModel
+        self.claudeDeepModel = try c.decodeIfPresent(String.self, forKey: .claudeDeepModel) ?? d.claudeDeepModel
+        self.codexModel = try c.decodeIfPresent(String.self, forKey: .codexModel) ?? d.codexModel
+        self.stealthModeEnabled = try c.decodeIfPresent(Bool.self, forKey: .stealthModeEnabled) ?? d.stealthModeEnabled
+        self.autoDetectCalls = try c.decodeIfPresent(Bool.self, forKey: .autoDetectCalls) ?? d.autoDetectCalls
+        self.autoCheckForUpdates = try c.decodeIfPresent(Bool.self, forKey: .autoCheckForUpdates) ?? true
+        self.allowWebSearch = try c.decodeIfPresent(Bool.self, forKey: .allowWebSearch) ?? d.allowWebSearch
+        self.useOnDeviceExtractor = try c.decodeIfPresent(Bool.self, forKey: .useOnDeviceExtractor) ?? true
+        let rawCoach = try c.decodeIfPresent(Double.self, forKey: .coachIntervalSeconds) ?? d.coachIntervalSeconds
+        self.coachIntervalSeconds = rawCoach.isFinite ? max(2, rawCoach) : d.coachIntervalSeconds
+        let rawPreempt = try c.decodeIfPresent(Double.self, forKey: .preemptIntervalSeconds) ?? d.preemptIntervalSeconds
+        self.preemptIntervalSeconds = rawPreempt.isFinite ? max(20, rawPreempt) : d.preemptIntervalSeconds
+        self.maxConcurrentWorkers = max(1, min(5, try c.decodeIfPresent(Int.self, forKey: .maxConcurrentWorkers) ?? d.maxConcurrentWorkers))
+        self.exportDirectory = try c.decodeIfPresent(String.self, forKey: .exportDirectory) ?? d.exportDirectory
+        self.workingDirectory = try c.decodeIfPresent(String.self, forKey: .workingDirectory) ?? d.workingDirectory
+        self.userDisplayName = try c.decodeIfPresent(String.self, forKey: .userDisplayName) ?? d.userDisplayName
+        self.researchInstructions = try c.decodeIfPresent(String.self, forKey: .researchInstructions) ?? d.researchInstructions
+        self.postCallSyncPrompt = try c.decodeIfPresent(String.self, forKey: .postCallSyncPrompt) ?? d.postCallSyncPrompt
+        self.customVocabulary = try c.decodeIfPresent(String.self, forKey: .customVocabulary) ?? ""
+    }
+}

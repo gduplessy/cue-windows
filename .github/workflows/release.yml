@@ -1,0 +1,241 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and publish (e.g. v1.0.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build, Sign & Publish Release
+    runs-on: macos-26
+    timeout-minutes: 45
+
+    steps:
+      - name: Resolve release metadata
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            TAG_NAME="$INPUT_TAG"
+          else
+            TAG_NAME="$REF_NAME"
+          fi
+
+          if [[ -z "$TAG_NAME" || "$TAG_NAME" =~ [[:space:]/] ]]; then
+            echo "Error: Invalid release tag '$TAG_NAME'" >&2
+            exit 1
+          fi
+
+          VERSION="${TAG_NAME#v}"
+          if [[ -z "$VERSION" ]]; then
+            echo "Error: Derived version is empty for tag '$TAG_NAME'" >&2
+            exit 1
+          fi
+
+          {
+            echo "TAG_NAME=$TAG_NAME"
+            echo "VERSION=$VERSION"
+            echo "BUILD_NUMBER=$GITHUB_RUN_NUMBER"
+          } >> "$GITHUB_ENV"
+
+          echo "tag=$TAG_NAME" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Preparing release ${TAG_NAME} (version ${VERSION}, build ${GITHUB_RUN_NUMBER})"
+
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.tag }}
+
+      - name: Toolchain info
+        run: |
+          sw_vers
+          swift --version
+          xcodebuild -version
+
+      - name: Run Swift tests (warnings as errors)
+        run: swift test -Xswiftc -warnings-as-errors
+
+      - name: Configure ephemeral Apple Developer ID signing keychain
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          if [[ -n "$APPLE_CERTIFICATE_P12_BASE64" && -n "$APPLE_SIGNING_IDENTITY" ]]; then
+            KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain-db"
+            CERT_PATH="$RUNNER_TEMP/certificate.p12"
+            KEYCHAIN_PASSWORD="$(openssl rand -base64 32)"
+
+            echo "$APPLE_CERTIFICATE_P12_BASE64" | base64 --decode > "$CERT_PATH"
+            chmod 600 "$CERT_PATH"
+
+            security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+            security import "$CERT_PATH" \
+              -P "$APPLE_CERTIFICATE_PASSWORD" \
+              -A \
+              -t cert \
+              -f pkcs12 \
+              -k "$KEYCHAIN_PATH"
+            security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+            security default-keychain -d user -s "$KEYCHAIN_PATH"
+            security set-key-partition-list \
+              -S apple-tool:,apple:,codesign: \
+              -s \
+              -k "$KEYCHAIN_PASSWORD" \
+              "$KEYCHAIN_PATH" >/dev/null
+
+            rm -f "$CERT_PATH"
+
+            {
+              echo "SIGN_IDENTITY=$APPLE_SIGNING_IDENTITY"
+              echo "HAS_DEVELOPER_ID=true"
+            } >> "$GITHUB_ENV"
+            echo "Configured ephemeral keychain with Developer ID signing identity."
+          else
+            {
+              echo "SIGN_IDENTITY=-"
+              echo "HAS_DEVELOPER_ID=false"
+            } >> "$GITHUB_ENV"
+            echo "::notice::APPLE_CERTIFICATE_P12_BASE64 or APPLE_SIGNING_IDENTITY not set; falling back to ad-hoc signing."
+          fi
+
+      - name: Build release bundle, ZIP, DMG, and checksums
+        run: |
+          ./scripts/build-app.sh release \
+            --version "$VERSION" \
+            --build-number "$BUILD_NUMBER" \
+            --zip \
+            --dmg \
+            --checksums
+          codesign --verify --deep --strict build/Cue.app
+          plutil -lint build/Cue.app/Contents/Info.plist
+
+      - name: Notarize and staple ZIP & DMG (conditional)
+        if: env.HAS_DEVELOPER_ID == 'true'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
+        run: |
+          NOTARY_ARGS=()
+          ASC_KEY_PATH=""
+          DMG_STAGE=""
+
+          cleanup_notary_tmp() {
+            [[ -n "$ASC_KEY_PATH" ]] && rm -f "$ASC_KEY_PATH"
+            [[ -n "$DMG_STAGE" ]] && rm -rf "$DMG_STAGE"
+          }
+          trap cleanup_notary_tmp EXIT
+
+          if [[ -n "$ASC_KEY_ID" && -n "$ASC_ISSUER_ID" && -n "$ASC_PRIVATE_KEY_BASE64" ]]; then
+            ASC_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+            echo "$ASC_PRIVATE_KEY_BASE64" | base64 --decode > "$ASC_KEY_PATH"
+            chmod 600 "$ASC_KEY_PATH"
+            NOTARY_ARGS=(--key "$ASC_KEY_PATH" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID")
+            echo "Using App Store Connect API key for Apple notarization."
+          elif [[ -n "$APPLE_ID" && -n "$APPLE_TEAM_ID" && -n "$APPLE_APP_SPECIFIC_PASSWORD" ]]; then
+            NOTARY_ARGS=(--apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD")
+            echo "Using Apple ID credentials for Apple notarization."
+          else
+            echo "::notice::Notarization credentials not configured; skipping Apple notarization."
+            exit 0
+          fi
+
+          ZIP_NAME="Cue-${VERSION}-macOS.zip"
+          DMG_NAME="Cue-${VERSION}-macOS.dmg"
+          ZIP_PATH="build/${ZIP_NAME}"
+          DMG_PATH="build/${DMG_NAME}"
+
+          echo "Submitting ${ZIP_NAME} for notarization..."
+          xcrun notarytool submit "$ZIP_PATH" "${NOTARY_ARGS[@]}" --wait
+
+          echo "Stapling notarization ticket to build/Cue.app..."
+          xcrun stapler staple build/Cue.app
+          xcrun stapler validate build/Cue.app
+
+          echo "Re-packaging ${ZIP_NAME} from stapled Cue.app..."
+          rm -f "$ZIP_PATH"
+          ditto -c -k --keepParent build/Cue.app "$ZIP_PATH"
+
+          echo "Rebuilding, signing, notarizing, and stapling ${DMG_NAME}..."
+          DMG_STAGE="$(mktemp -d "${RUNNER_TEMP}/cue-dmg-notary.XXXXXX")"
+          cp -R build/Cue.app "$DMG_STAGE/Cue.app"
+          ln -s /Applications "$DMG_STAGE/Applications"
+
+          rm -f "$DMG_PATH"
+          hdiutil create \
+            -volname "Cue ${VERSION}" \
+            -srcfolder "$DMG_STAGE" \
+            -ov \
+            -format UDZO \
+            "$DMG_PATH" >/dev/null
+
+          codesign --force --sign "$SIGN_IDENTITY" --timestamp "$DMG_PATH"
+          xcrun notarytool submit "$DMG_PATH" "${NOTARY_ARGS[@]}" --wait
+          xcrun stapler staple "$DMG_PATH"
+          xcrun stapler validate "$DMG_PATH"
+
+          echo "Regenerating build/SHA256SUMS.txt from stapled release artifacts..."
+          (
+            cd build
+            shasum -a 256 "$ZIP_NAME" "$DMG_NAME" > SHA256SUMS.txt
+          )
+          cat build/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ZIP_PATH="build/Cue-${VERSION}-macOS.zip"
+          DMG_PATH="build/Cue-${VERSION}-macOS.dmg"
+          CHECKSUMS_PATH="build/SHA256SUMS.txt"
+
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            echo "Release ${TAG_NAME} already exists; uploading updated assets..."
+            gh release upload "$TAG_NAME" \
+              "$ZIP_PATH" \
+              "$DMG_PATH" \
+              "$CHECKSUMS_PATH" \
+              --clobber
+          else
+            RELEASE_ARGS=(
+              "$TAG_NAME"
+              "$ZIP_PATH"
+              "$DMG_PATH"
+              "$CHECKSUMS_PATH"
+              --title "Cue ${TAG_NAME}"
+              --generate-notes
+              --verify-tag
+            )
+            if [[ "$VERSION" == *-* ]]; then
+              RELEASE_ARGS+=(--prerelease)
+            fi
+            gh release create "${RELEASE_ARGS[@]}"
+          fi
+
+      - name: Clean up temporary signing keychain and credentials
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/build.keychain-db" ]]; then
+            security delete-keychain "$RUNNER_TEMP/build.keychain-db" || true
+          fi
+          rm -f "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/AuthKey.p8"

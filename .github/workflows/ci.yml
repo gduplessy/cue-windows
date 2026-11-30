@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-and-test:
+    name: Test & Build (macOS)
+    runs-on: macos-26
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Toolchain info
+        run: |
+          sw_vers
+          swift --version
+          xcodebuild -version
+
+      - name: Run Swift tests (warnings as errors)
+        run: swift test -Xswiftc -warnings-as-errors
+
+      - name: Build release app bundle and archive
+        run: ./scripts/build-app.sh release --zip --checksums
+
+      - name: Verify code signature and Info.plist
+        run: |
+          codesign --verify --deep --strict build/Cue.app
+          plutil -lint build/Cue.app/Contents/Info.plist
+          cat build/SHA256SUMS.txt
+
+      - name: Upload Cue.app release archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cue-macOS
+          path: |
+            build/Cue-*-macOS.zip
+            build/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14

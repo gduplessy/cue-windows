@@ -1,0 +1,514 @@
+@preconcurrency import AVFoundation
+import Foundation
+import Testing
+@testable import CueCore
+
+@Suite("Orchestrator, ContextStore, Prompts & Extractor")
+struct OrchestratorAndPromptsTests {
+
+    private actor MockTranscriptionEngine: TranscriptionEngine {
+        nonisolated let name = "Mock STT"
+        var vocabularyUpdates: [[String]] = []
+        var stopAllCount = 0
+
+        func startChannel(
+            _ channel: AudioChannel,
+            audioStream: sending AsyncStream<AVAudioPCMBuffer>,
+            onUpdate: @escaping @Sendable (TranscriptionUpdate) -> Void
+        ) async throws {}
+
+        func updateVocabulary(_ terms: [String]) async {
+            vocabularyUpdates.append(terms)
+        }
+
+        func stopAll() async {
+            stopAllCount += 1
+        }
+
+        func recordedUpdates() -> [[String]] {
+            vocabularyUpdates
+        }
+    }
+
+    @Test("PromptTemplates decodes fenced and preamble-wrapped JSON cleanly")
+    func jsonExtraction() {
+        let raw = """
+        Here is the structured response:
+        ```json
+        {
+          "should_speak": true,
+          "tip": {
+            "kind": "answer",
+            "title": "Q3 Margin Target",
+            "bullets": ["Target gross margin is 68%"],
+            "priority": "high"
+          },
+          "research_requests": [
+            { "query": "Q3 vendor renewal dates", "reason": "Mentioned by guest" }
+          ]
+        }
+        ```
+        """
+        let decoded = PromptTemplates.decodeJSON(CoachTurnOutput.self, from: raw)
+        #expect(decoded?.shouldSpeak == true)
+        #expect(decoded?.tip?.title == "Q3 Margin Target")
+        #expect(decoded?.researchRequests?.count == 1)
+    }
+
+    @Test("CallContextStore tracks delta cursor, dedupes research queries, and enforces tip cooldown")
+    func contextStoreBehavior() async {
+        let store = CallContextStore()
+        await store.appendFinalSegment(TranscriptSegment(channel: .remoteSystem, text: "Can we revisit the Q4 launch date?"))
+        await store.appendFinalSegment(TranscriptSegment(channel: .localMic, text: "Sure, let's check our milestone doc."))
+
+        let first = await store.consumeTranscriptDeltaForCoach()
+        #expect(first.delta.count == 2)
+        #expect(first.recentTail.isEmpty)
+
+        let second = await store.consumeTranscriptDeltaForCoach()
+        #expect(second.delta.isEmpty)
+
+        let q1 = await store.registerResearchQueryIfNew("Q4 launch date milestone doc")
+        let q2 = await store.registerResearchQueryIfNew("q4 launch date milestone doc!")
+        #expect(q1 == true)
+        #expect(q2 == false)
+
+        let tip1 = TipCard(kind: .nudge, title: "Ask about budget", bullets: ["Clarify Q4 budget cap"], priority: .medium)
+        let tip2 = TipCard(kind: .nudge, title: "Ask about budget!", bullets: ["Duplicate"], priority: .medium)
+        let tip3 = TipCard(kind: .answer, title: "Direct Answer", bullets: ["Oct 15"], priority: .high)
+
+        #expect(await store.shouldAcceptTip(tip1, minimumCooldownSeconds: 30) == true)
+        #expect(await store.shouldAcceptTip(tip2, minimumCooldownSeconds: 30) == false)
+        #expect(await store.shouldAcceptTip(tip3, minimumCooldownSeconds: 30) == true)
+    }
+
+    @Test("CallContextStore blocks semantically overlapping research queries and surfaces in-flight queries")
+    func semanticResearchDeduplication() async {
+        let store = CallContextStore()
+        let first = await store.registerResearchQueryIfNew("Northwind Q4 budget allocation")
+        let overlap1 = await store.registerResearchQueryIfNew("Q4 budget allocation plan")
+        let overlap2 = await store.registerResearchQueryIfNew("Northwind Q4 questions and follow-up")
+        let distinct = await store.registerResearchQueryIfNew("Enterprise tier SLA response guarantees")
+
+        #expect(first == true)
+        #expect(overlap1 == false)
+        #expect(overlap2 == false)
+        #expect(distinct == true)
+
+        let wid = UUID()
+        await store.markQueryInFlight(id: wid, query: "Enterprise tier SLA")
+        let digest = await store.renderContextDigest()
+        #expect(digest.contains("Research Currently Running"))
+        #expect(digest.contains("Enterprise tier SLA"))
+    }
+
+    @Test("HeuristicSpeechTrigger filters filler, detects questions, and detects non-question research topics")
+    func heuristicSpeechTriggerBehavior() {
+        let filler = [
+            TranscriptSegment(channel: .remoteSystem, text: "Yeah, okay, uh-huh."),
+            TranscriptSegment(channel: .localMic, text: "Sounds good, thanks.")
+        ]
+        #expect(HeuristicSpeechTrigger.isSubstantive(filler) == false)
+        #expect(HeuristicSpeechTrigger.containsLikelyQuestion(filler) == false)
+        #expect(HeuristicSpeechTrigger.containsResearchSignal(filler) == false)
+
+        let nonQuestion = [TranscriptSegment(channel: .remoteSystem, text: "That slide show was somewhat interesting.")]
+        #expect(HeuristicSpeechTrigger.isSubstantive(nonQuestion) == true)
+        #expect(HeuristicSpeechTrigger.containsLikelyQuestion(nonQuestion) == false)
+
+        // Direct compound question
+        let question = [TranscriptSegment(channel: .remoteSystem, text: "How does enterprise pricing compare across US and EU?")]
+        #expect(HeuristicSpeechTrigger.containsLikelyQuestion(question) == true)
+
+        // Non-question research topic (named partner + contract mention, no question mark!)
+        let topicMention = [TranscriptSegment(channel: .remoteSystem, text: "We have been reviewing the Northwind partnership and the Q4 contract terms.")]
+        #expect(HeuristicSpeechTrigger.containsLikelyQuestion(topicMention) == false)
+        #expect(HeuristicSpeechTrigger.containsResearchSignal(topicMention) == true)
+    }
+
+    @Test("CallContextStore peek/commit/reset prevents losing context on failed or restarted persistent turns")
+    func contextStoreCheatSheetAndCursorSafety() async {
+        let store = CallContextStore()
+        let dossier = CallDossier(
+            meetingTitle: "Quarterly Planning",
+            attendees: ["Jordan Rivera (Northwind)"],
+            keyFacts: ["Beta launch completed", "Next milestone due Friday"]
+        )
+        await store.setDossier(dossier)
+        let sheet = CardLink(label: "Financial Model", urlString: "https://docs.google.com/spreadsheets/d/example-model/edit")
+        await store.registerLinks([sheet])
+
+        let cheatSheet = await store.renderEntityCheatSheet()
+        #expect(cheatSheet.contains("Quarterly Planning"))
+        #expect(cheatSheet.contains("Jordan Rivera"))
+        #expect(cheatSheet.contains("Financial Model"))
+
+        // Peek without commit -> second peek still sees the same delta (simulates failed sendTurn)
+        let peek1 = await store.peekDeltaContextForPersistentCoach()
+        #expect(peek1.text.contains("Quarterly Planning"))
+        let peek2 = await store.peekDeltaContextForPersistentCoach()
+        #expect(peek2.text.contains("Quarterly Planning"))
+
+        // Commit -> next peek is empty
+        await store.commitPersistentCoachCursor(peek2.snapshot)
+        let peek3 = await store.peekDeltaContextForPersistentCoach()
+        #expect(peek3.text.isEmpty)
+
+        // Reset (simulates subprocess restart) -> dossier & links reappear cleanly
+        await store.resetPersistentCoachCursors()
+        let peekAfterReset = await store.peekDeltaContextForPersistentCoach()
+        #expect(peekAfterReset.text.contains("Quarterly Planning"))
+        #expect(peekAfterReset.text.contains("Financial Model"))
+
+        // Transcript cursor rollback check
+        await store.appendFinalSegment(TranscriptSegment(channel: .remoteSystem, text: "Let's check pricing."))
+        let prev = await store.currentCoachedSegmentCount()
+        let consumed = await store.consumeTranscriptDeltaForCoach()
+        #expect(consumed.delta.count == 1)
+        await store.rollbackTranscriptCursor(to: prev)
+        let replayed = await store.consumeTranscriptDeltaForCoach()
+        #expect(replayed.delta.count == 1)
+    }
+
+    @Test("PreemptedQuestionFilter drops unanswered or punt next-questions and keeps concrete answers")
+    func preemptedQuestionAnswerFiltering() {
+        let questions = [
+            PreemptedQuestion(question: "What is our Q4 launch target?", preparedAnswer: "We are targeting October 15 for the v2 beta launch."),
+            PreemptedQuestion(question: "What is the exact Series B valuation?", preparedAnswer: "Not found in notes or local files."),
+            PreemptedQuestion(question: "Who owns compliance?", preparedAnswer: "TBD - need to check with legal."),
+            PreemptedQuestion(question: "Do we have a written budget?", preparedAnswer: "No written plan on file."),
+            PreemptedQuestion(question: "Any updates?", preparedAnswer: "Yes.")
+        ]
+
+        let filtered = PreemptedQuestionFilter.filterAnswered(questions)
+        #expect(filtered.count == 1)
+        #expect(filtered.first?.question == "What is our Q4 launch target?")
+    }
+
+    @Test("PromptTemplates and QuestionExtractor include parallel fan-out guidance and conditional vocabulary hints")
+    func promptTemplatesAndExtractorVocabularyHints() {
+        let settings = AppSettings.default
+        let vocab = ["Acme Corp", "acme corp", "Priya Nair", "SOC 2"]
+
+        // Research worker system & user prompts
+        let sysWithVocab = PromptTemplates.researchWorkerSystem(settings: settings, vocabularyTerms: vocab)
+        let sysWithoutVocab = PromptTemplates.researchWorkerSystem(settings: settings, vocabularyTerms: [])
+        #expect(sysWithVocab.contains("PARALLEL TOOL FAN-OUT"))
+        #expect(sysWithVocab.contains("ASR PHONETIC SELF-CORRECTION"))
+        #expect(sysWithVocab.contains("Known spelling hints"))
+        #expect(sysWithVocab.contains("Acme Corp, Priya Nair, SOC 2"))
+        #expect(!sysWithoutVocab.contains("Known spelling hints"))
+
+        let promptWithVocab = PromptTemplates.researchWorkerPrompt(
+            query: "Acme renewal status",
+            reason: "Mentioned on call",
+            contextDigest: "Recent discussion",
+            vocabularyTerms: vocab
+        )
+        let promptWithoutVocab = PromptTemplates.researchWorkerPrompt(
+            query: "Acme renewal status",
+            reason: "Mentioned on call",
+            contextDigest: "Recent discussion",
+            vocabularyTerms: []
+        )
+        #expect(promptWithVocab.contains("Parallel Fan-Out"))
+        #expect(promptWithVocab.contains("Known spelling hints"))
+        #expect(promptWithVocab.contains("Priya Nair"))
+        #expect(!promptWithoutVocab.contains("Known spelling hints"))
+
+        // Pre-call brief prompt
+        let briefWithVocab = PromptTemplates.preCallBriefPrompt(
+            appName: "Zoom",
+            initialContext: "",
+            vocabularyTerms: vocab
+        )
+        let briefWithoutVocab = PromptTemplates.preCallBriefPrompt(
+            appName: "Zoom",
+            initialContext: "",
+            vocabularyTerms: []
+        )
+        #expect(briefWithVocab.contains("Parallel Fan-Out"))
+        #expect(briefWithVocab.contains("Known spelling hints"))
+        #expect(briefWithVocab.contains("SOC 2"))
+        #expect(!briefWithoutVocab.contains("Known spelling hints"))
+
+        // Tier-0 QuestionExtractor prompt construction (capping at 40 terms, omitting when empty)
+        let sampleDelta = [TranscriptSegment(channel: .remoteSystem, speakerLabel: "Remote", text: "What about Ack me corp?")]
+        let overLimitVocab = (1...55).map { "Entity\($0)" }
+        let extractorWithVocab = AppleFoundationQuestionExtractor.buildPrompt(
+            recentTail: [],
+            newDelta: sampleDelta,
+            entityCheatSheet: "",
+            existingTopics: [],
+            vocabularyTerms: overLimitVocab
+        )
+        let extractorWithoutVocab = AppleFoundationQuestionExtractor.buildPrompt(
+            recentTail: [],
+            newDelta: sampleDelta,
+            entityCheatSheet: "",
+            existingTopics: [],
+            vocabularyTerms: []
+        )
+        #expect(extractorWithVocab.contains("KNOWN_VOCABULARY"))
+        #expect(extractorWithVocab.contains("Entity1"))
+        #expect(extractorWithVocab.contains("Entity40"))
+        #expect(!extractorWithVocab.contains("Entity41"))
+        #expect(!extractorWithoutVocab.contains("KNOWN_VOCABULARY"))
+    }
+
+    @Test("PromptTemplates enforces strict single-query research focus and fast pre-call brief discipline")
+    func promptTemplatesSingleQueryFocusAndFastBriefDiscipline() {
+        let settings = AppSettings.default
+
+        // Research worker system & prompt: strict single-query focus + parallel-worker boundary + turn-budget stop rule
+        let researchSystem = PromptTemplates.researchWorkerSystem(settings: settings)
+        #expect(researchSystem.contains("STRICT SINGLE-QUERY FOCUS"))
+        #expect(researchSystem.contains("Answer ONLY your assigned `QUERY`"))
+        #expect(researchSystem.contains("Other parallel workers"))
+        #expect(researchSystem.contains("Never expand scope") || researchSystem.contains("never expand scope"))
+        #expect(researchSystem.contains("Stop immediately once you have the answer"))
+        #expect(researchSystem.contains("Never risk running out of turns"))
+
+        let researchPrompt = PromptTemplates.researchWorkerPrompt(
+            query: "Q4 enterprise renewal pricing",
+            reason: "Asked by prospect",
+            contextDigest: "Discussed Q4 renewal pricing and unrelated onboarding timeline"
+        )
+        #expect(researchPrompt.contains("QUERY (your sole research target): Q4 enterprise renewal pricing"))
+        #expect(researchPrompt.contains("other parallel workers"))
+        #expect(researchPrompt.contains("Answer ONLY your assigned `QUERY`"))
+        #expect(researchPrompt.contains("Never risk running out of turns"))
+
+        // Pre-call brief system & prompt: fast calendar/today-note lookups, skip slow semantic/vector searches, defensive parsing
+        let briefSystem = PromptTemplates.preCallBriefSystem(settings: settings)
+        #expect(briefSystem.contains("<6s"))
+        #expect(briefSystem.contains("2 TURNS"))
+        #expect(briefSystem.contains("fast calendar and today's notes/tasks"))
+        #expect(briefSystem.contains("Skip slow semantic/vector searches"))
+        #expect(briefSystem.contains("multi-skill discovery chains"))
+        #expect(briefSystem.contains("DEFENSIVE PARSING"))
+        #expect(briefSystem.contains("`null`"))
+
+        let briefPrompt = PromptTemplates.preCallBriefPrompt(
+            appName: "Zoom",
+            initialContext: ""
+        )
+        #expect(briefPrompt.contains("<6s target"))
+        #expect(briefPrompt.contains("2 turns"))
+        #expect(briefPrompt.contains("fast calendar"))
+        #expect(briefPrompt.contains("today's notes/tasks"))
+        #expect(briefPrompt.contains("Skip slow semantic/vector searches"))
+        #expect(briefPrompt.contains("multi-skill discovery chains"))
+        #expect(briefPrompt.contains("defensive JSON parsing"))
+    }
+
+    @Test("CallOrchestrator pushes initial custom vocabulary to the TranscriptionEngine on session start")
+    @MainActor
+    func orchestratorPushesVocabularyOnStart() async {
+        let suiteName = "com.cueapp.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let tmpExportDir = NSTemporaryDirectory() + "cue-vocab-test-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: tmpExportDir) }
+
+        let store = SettingsStore(userDefaults: defaults)
+        var settings = AppSettings.default
+        settings.backendChoice = .codexOnly
+        settings.codexCLIPath = "/usr/bin/true"
+        settings.useOnDeviceExtractor = false
+        settings.customVocabulary = "Acme Corp, Priya Nair\nSOC 2, acme corp"
+        settings.exportDirectory = tmpExportDir
+        store.settings = settings
+
+        let mockSpeech = MockTranscriptionEngine()
+        let orchestrator = CallOrchestrator(settingsStore: store, speechEngine: mockSpeech)
+
+        await orchestrator.startSession(callLabel: "Northwind Sync", enableAudioCapture: false)
+        let updates = await mockSpeech.recordedUpdates()
+        #expect(updates.first == ["Acme Corp", "Priya Nair", "SOC 2"])
+
+        await orchestrator.stopSessionAndExport()
+        #expect(orchestrator.state == .idle)
+    }
+
+    @Test("CallContextStore enforces memory bounds with eviction-safe monotonic transcript and finding cursors")
+    func contextStoreEvictionSafeCursorsAndBounds() async {
+        let store = CallContextStore()
+
+        // 1. Fill segments to capacity and consume
+        for idx in 1...CallContextStore.maxStoredSegments {
+            await store.appendFinalSegment(TranscriptSegment(channel: .remoteSystem, text: "Segment \(idx)"))
+        }
+        #expect(await store.allSegments().count == CallContextStore.maxStoredSegments)
+        let initialBatch = await store.consumeTranscriptDeltaForCoach()
+        #expect(initialBatch.delta.count == CallContextStore.maxStoredSegments)
+        let cursorBeforeOverflow = await store.currentCoachedSegmentCount()
+        #expect(cursorBeforeOverflow == CallContextStore.maxStoredSegments)
+
+        // Append 12 more segments to force eviction of oldest 12
+        for idx in 1...12 {
+            await store.appendFinalSegment(TranscriptSegment(channel: .localMic, text: "Overflow \(idx)"))
+        }
+        #expect(await store.allSegments().count == CallContextStore.maxStoredSegments)
+        #expect(await store.allSegments().first?.text == "Segment 13")
+        #expect(await store.currentCoachedSegmentCount() == CallContextStore.maxStoredSegments)
+
+        let postOverflowDelta = await store.consumeTranscriptDeltaForCoach()
+        #expect(postOverflowDelta.delta.count == 12)
+        #expect(postOverflowDelta.delta.first?.text == "Overflow 1")
+        #expect(postOverflowDelta.delta.last?.text == "Overflow 12")
+        #expect(await store.currentCoachedSegmentCount() == CallContextStore.maxStoredSegments + 12)
+
+        // Rollback using monotonic cursor after eviction replays only the 12 overflow segments
+        await store.rollbackTranscriptCursor(to: cursorBeforeOverflow)
+        let replayed = await store.consumeTranscriptDeltaForCoach()
+        #expect(replayed.delta.count == 12)
+        #expect(replayed.delta.first?.text == "Overflow 1")
+
+        // 2. Findings cap + eviction-safe monotonic persistent-coach finding cursor
+        for idx in 1...CallContextStore.maxStoredFindings {
+            await store.addFinding(ResearchFinding(query: "Topic \(idx)", factSummary: "Fact \(idx)"))
+        }
+        let firstPeek = await store.peekDeltaContextForPersistentCoach()
+        #expect(firstPeek.snapshot.findingCount == CallContextStore.maxStoredFindings)
+        await store.commitPersistentCoachCursor(firstPeek.snapshot)
+        #expect(await store.peekDeltaContextForPersistentCoach().text.isEmpty)
+
+        // Add 5 more findings (evicts Topic 1...5)
+        for idx in 1...5 {
+            let num = CallContextStore.maxStoredFindings + idx
+            await store.addFinding(ResearchFinding(query: "Topic \(num)", factSummary: "Fact \(num)"))
+        }
+        #expect(await store.allFindings().count == CallContextStore.maxStoredFindings)
+        let overflowPeek = await store.peekDeltaContextForPersistentCoach()
+        #expect(overflowPeek.snapshot.findingCount == CallContextStore.maxStoredFindings + 5)
+        #expect(overflowPeek.text.contains("Topic \(CallContextStore.maxStoredFindings + 1)"))
+        #expect(overflowPeek.text.contains("Topic \(CallContextStore.maxStoredFindings + 5)"))
+        #expect(!overflowPeek.text.contains("Topic 6:"))
+        await store.commitPersistentCoachCursor(overflowPeek.snapshot)
+        #expect(await store.peekDeltaContextForPersistentCoach().text.isEmpty)
+
+        // 3. Referenced links cap
+        let manyLinks = (1...(CallContextStore.maxReferencedLinks + 15)).map { idx in
+            CardLink(label: "Doc \(idx)", urlString: "https://example.com/docs/\(idx)")
+        }
+        let addedLinks = await store.registerLinks(manyLinks)
+        #expect(addedLinks.count == CallContextStore.maxReferencedLinks)
+        #expect(await store.allReferencedLinks().count == CallContextStore.maxReferencedLinks)
+
+        // 4. Shown tip keys FIFO eviction cap
+        for idx in 0..<(CallContextStore.maxShownTipKeys + 5) {
+            let tip = TipCard(kind: .answer, title: "Unique Tip \(idx)", bullets: ["Detail"], priority: .high)
+            #expect(await store.shouldAcceptTip(tip, minimumCooldownSeconds: 0) == true)
+        }
+        // Oldest key was evicted FIFO so it can be accepted again, whereas newest key is still deduped
+        let oldestAgain = TipCard(kind: .answer, title: "Unique Tip 0", bullets: ["Detail"], priority: .high)
+        let newestDup = TipCard(
+            kind: .answer,
+            title: "Unique Tip \(CallContextStore.maxShownTipKeys + 4)",
+            bullets: ["Detail"],
+            priority: .high
+        )
+        #expect(await store.shouldAcceptTip(newestDup, minimumCooldownSeconds: 0) == false)
+        #expect(await store.shouldAcceptTip(oldestAgain, minimumCooldownSeconds: 0) == true)
+
+        // 5. Dispatched queries FIFO cap
+        for idx in 0..<(CallContextStore.maxDispatchedQueries + 5) {
+            #expect(await store.registerResearchQueryIfNew("distincttoken\(idx) alpha\(idx)") == true)
+        }
+        #expect(await store.registerResearchQueryIfNew("distincttoken0 alpha0") == true)
+        #expect(
+            await store.registerResearchQueryIfNew(
+                "distincttoken\(CallContextStore.maxDispatchedQueries + 4) alpha\(CallContextStore.maxDispatchedQueries + 4)"
+            ) == false
+        )
+    }
+
+    @Test("PromptTemplates.postCallSummaryPrompt bounds overly long transcripts while preserving head and tail")
+    func postCallSummaryPromptTranscriptCap() {
+        let shortTranscript = "Jordan: Let's ship the beta on Friday.\nPriya: Agreed."
+        let shortPrompt = PromptTemplates.postCallSummaryPrompt(contextDigest: "Short digest", fullTranscript: shortTranscript)
+        #expect(shortPrompt.contains(shortTranscript))
+        #expect(!shortPrompt.contains("middle of long transcript omitted"))
+
+        let headMarker = "HEAD_OPENING_TOPIC_ALPHA"
+        let middleNoise = String(repeating: "Discussion line about regional rollout metrics and milestones.\n", count: 1_500)
+        let tailMarker = "TAIL_CLOSING_ACTION_OMEGA"
+        let hugeTranscript = "\(headMarker)\n\(middleNoise)\n\(tailMarker)"
+        #expect(hugeTranscript.count > 75_000)
+
+        let boundedPrompt = PromptTemplates.postCallSummaryPrompt(contextDigest: "Call digest", fullTranscript: hugeTranscript)
+        #expect(boundedPrompt.contains(headMarker))
+        #expect(boundedPrompt.contains(tailMarker))
+        #expect(boundedPrompt.contains("[... middle of long transcript omitted for summary length ...]"))
+        #expect(boundedPrompt.count < 63_000)
+    }
+
+    @Test("CallOrchestrator enforces maxRetainedTips prioritizing pinned/latest cards and resets state on clearSession()")
+    @MainActor
+    func orchestratorTipCapAndClearSession() {
+        let suiteName = "com.cueapp.tests.orch.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = SettingsStore(userDefaults: defaults)
+        let orchestrator = CallOrchestrator(settingsStore: store, speechEngine: MockTranscriptionEngine())
+
+        let pinnedOld = TipCard(kind: .research, title: "Pinned Benchmark", bullets: ["Keep me"], priority: .high, isPinned: true)
+        let dismissedOld = TipCard(kind: .nudge, title: "Dismissed Old", bullets: ["Drop first"], priority: .low, isDismissed: true)
+        orchestrator.insertTip(pinnedOld)
+        orchestrator.insertTip(dismissedOld)
+
+        let extraCount = CallOrchestrator.maxRetainedTips + 10
+        for idx in 1...extraCount {
+            let tip = TipCard(kind: .answer, title: "Tip \(idx)", bullets: ["Bullet \(idx)"], priority: .medium)
+            orchestrator.insertTip(tip)
+        }
+
+        #expect(orchestrator.tips.count == CallOrchestrator.maxRetainedTips)
+        #expect(orchestrator.tips.contains { $0.id == pinnedOld.id })
+        #expect(!orchestrator.tips.contains { $0.id == dismissedOld.id })
+        #expect(orchestrator.tips.first?.title == "Tip \(extraCount)")
+
+        // Populate other session fields to verify clearSession()
+        orchestrator.activeCallName = "Northwind Debrief"
+        orchestrator.startedAt = Date()
+        orchestrator.errorMessage = "Temporary warning"
+        orchestrator.remoteSilentWarning = true
+        orchestrator.dossier = CallDossier(meetingTitle: "Northwind Debrief")
+        orchestrator.referencedLinks = [CardLink(label: "Spec", urlString: "https://example.com/spec")]
+        orchestrator.preemptedQuestions = [PreemptedQuestion(question: "Timeline?", preparedAnswer: "October 15 beta target.")]
+        orchestrator.transcript = [TranscriptSegment(channel: .remoteSystem, text: "Hello")]
+        orchestrator.lastExtractorSummary = "Checked pricing"
+        orchestrator.lastReport = PostCallReport(
+            title: "Northwind Debrief",
+            startedAt: Date().addingTimeInterval(-300),
+            endedAt: Date(),
+            summary: "Done",
+            markdownPath: "/tmp/debrief.md"
+        )
+
+        // clearSession() must be a no-op while session is active
+        orchestrator.state = .active
+        orchestrator.clearSession()
+        #expect(orchestrator.activeCallName == "Northwind Debrief")
+        #expect(!orchestrator.tips.isEmpty)
+
+        // Returning to idle allows clearSession() to wipe all state cleanly
+        orchestrator.state = .idle
+        orchestrator.clearSession()
+        #expect(orchestrator.activeCallName == "Live Call")
+        #expect(orchestrator.startedAt == nil)
+        #expect(orchestrator.errorMessage == nil)
+        #expect(orchestrator.remoteSilentWarning == false)
+        #expect(orchestrator.dossier == nil)
+        #expect(orchestrator.tips.isEmpty)
+        #expect(orchestrator.referencedLinks.isEmpty)
+        #expect(orchestrator.preemptedQuestions.isEmpty)
+        #expect(orchestrator.transcript.isEmpty)
+        #expect(orchestrator.workers.isEmpty)
+        #expect(orchestrator.lastExtractorSummary == nil)
+        #expect(orchestrator.lastReport == nil)
+    }
+}

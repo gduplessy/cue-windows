@@ -1,0 +1,113 @@
+import Foundation
+
+/// Runs Claude Code CLI (`claude`) headlessly via `--output-format stream-json`
+/// using the user's existing logged-in Claude subscription (no API key required).
+/// Supports persistent `--input-format stream-json` sessions (`ClaudePersistentSession`) for
+/// low-latency cached coaching as well as parallel isolated worker invocations for deep research.
+public final class ClaudeCLIBackend: AgentBackend, @unchecked Sendable {
+    public let name = "Claude Code"
+    private let cliPathOverride: String
+
+    public init(cliPathOverride: String = "") {
+        self.cliPathOverride = cliPathOverride
+    }
+
+    public func run(
+        _ request: AgentRunRequest,
+        onStatus: (@Sendable (String) -> Void)? = nil
+    ) async throws -> AgentRunResponse {
+        guard let executable = CLIEnvironment.resolveExecutable(named: "claude", overridePath: cliPathOverride) else {
+            throw AgentBackendError.cliNotFound("claude")
+        }
+
+        let spec = Self.buildLaunchSpec(
+            persistent: false,
+            model: request.model,
+            effort: request.effort,
+            systemPrompt: request.systemPrompt,
+            prompt: request.prompt,
+            allowTools: request.allowTools,
+            readOnly: request.readOnly,
+            allowWebSearch: request.allowWebSearch,
+            maxTurns: request.maxTurns,
+            disableThinking: request.disableThinking,
+            includeMCPServers: request.includeMCPServers,
+            includeCloudMCPServers: request.includeCloudMCPServers,
+            includeUserSkills: request.includeUserSkills
+        )
+
+        let startedAt = Date()
+        let toolTracker = ClaudeToolCallTracker(label: request.role.rawValue)
+        let output = try await SubprocessRunner.run(
+            executable: executable,
+            arguments: spec.arguments,
+            environmentOverrides: spec.environmentOverrides,
+            workingDirectory: request.workingDirectory,
+            timeoutSeconds: request.timeoutSeconds,
+            onLine: { line in
+                if let toolName = toolTracker.observeLine(line) {
+                    onStatus?(toolName)
+                }
+            }
+        )
+
+        if output.stdoutTruncated || output.stderrTruncated {
+            CueLogger.shared.warn(
+                "claude",
+                "[\(request.role.rawValue)] Output capped (stdoutTruncated=\(output.stdoutTruncated), stderrTruncated=\(output.stderrTruncated))"
+            )
+        }
+
+        let parsed = Self.parseStreamJSONLines(output.stdoutLines)
+        let durationMs = Int(Date().timeIntervalSince(startedAt) * 1000)
+
+        if !parsed.telemetry.permissionDenials.isEmpty {
+            CueLogger.shared.warn(
+                "claude",
+                "[\(request.role.rawValue)] Permission denials: \(parsed.telemetry.permissionDenials.joined(separator: " | "))"
+            )
+        }
+        if parsed.telemetry.hitMaxTurns {
+            CueLogger.shared.warn(
+                "claude",
+                "[\(request.role.rawValue)] Hit --max-turns limit before emitting final output (turns=\(parsed.telemetry.numTurns))"
+            )
+        }
+        CueLogger.shared.info("claude", "[\(request.role.rawValue)] wall=\(durationMs)ms \(parsed.telemetry.compactLogSummary)")
+        var metricFields: [String: String] = [
+            "model": parsed.telemetry.modelName ?? "",
+            "ttft_ms": parsed.telemetry.ttftMs.map(String.init) ?? "",
+            "api_ms": parsed.telemetry.apiMs.map(String.init) ?? "",
+            "turns": String(parsed.telemetry.numTurns),
+            "cache_read": String(parsed.telemetry.cacheReadTokens),
+            "cache_write": String(parsed.telemetry.cacheCreationTokens)
+        ]
+        if parsed.telemetry.hitMaxTurns {
+            metricFields["hit_max_turns"] = "true"
+        }
+        CueLogger.shared.recordMetric(
+            stage: "claude.\(request.role.rawValue)",
+            durationMs: durationMs,
+            toolErrors: parsed.telemetry.toolErrors.count,
+            permissionDenials: parsed.telemetry.permissionDenials.count,
+            fields: metricFields
+        )
+
+        if output.exitCode != 0 && parsed.finalText.isEmpty {
+            CueLogger.shared.error("claude", "[\(request.role.rawValue)] exit=\(output.exitCode) stderr=\(output.stderr.prefix(240))")
+            throw AgentBackendError.nonZeroExit(output.exitCode, output.stderr)
+        }
+        guard !parsed.finalText.isEmpty else {
+            throw AgentBackendError.emptyOutput
+        }
+
+        return AgentRunResponse(
+            text: parsed.finalText,
+            sessionID: parsed.sessionID,
+            toolActivity: parsed.toolActivity,
+            durationMs: durationMs,
+            backendName: name,
+            telemetry: parsed.telemetry
+        )
+    }
+}

@@ -1,0 +1,88 @@
+import Foundation
+
+// MARK: - Workstream 1: Pre-Call Briefing & Live Vocabulary Refresh
+
+extension CallOrchestrator {
+    func launchPreCallBriefing(appName: String) {
+        let currentSettings = settingsStore.settings
+        let initialVocabulary = currentSettings.parsedVocabularyTerms()
+        isBriefingLoading = true
+
+        briefingTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.isBriefingLoading = false }
+
+            let backend = self.makeBackend(for: .preCallBrief, settings: currentSettings)
+            let req = AgentRunRequest(
+                role: .preCallBrief,
+                prompt: PromptTemplates.preCallBriefPrompt(
+                    appName: appName,
+                    initialContext: "",
+                    vocabularyTerms: initialVocabulary
+                ),
+                systemPrompt: PromptTemplates.preCallBriefSystem(settings: currentSettings),
+                allowTools: true,
+                readOnly: true,
+                allowWebSearch: currentSettings.allowWebSearch,
+                model: self.modelForRole(.preCallBrief, settings: currentSettings),
+                effort: "low",
+                workingDirectory: currentSettings.workingDirectory,
+                timeoutSeconds: 45,
+                maxTurns: 8,
+                disableThinking: true,
+                includeMCPServers: true,
+                includeCloudMCPServers: false,
+                includeUserSkills: true
+            )
+
+            do {
+                let response = try await backend.run(req, onStatus: nil)
+                guard self.state == .active, !Task.isCancelled else { return }
+                guard let parsed = PromptTemplates.decodeJSON(DossierOutput.self, from: response.text) else {
+                    return
+                }
+
+                let resolvedLinks = PromptTemplates.resolveLinks(payloads: parsed.links, fallbackSources: nil)
+                let built = CallDossier(
+                    meetingTitle: parsed.meetingTitle,
+                    attendees: parsed.attendees ?? [],
+                    summary: parsed.summary ?? "",
+                    keyFacts: parsed.keyFacts ?? [],
+                    openCommitments: parsed.openCommitments ?? [],
+                    likelyTopics: parsed.likelyTopics ?? [],
+                    links: resolvedLinks
+                )
+                await self.contextStore.setDossier(built)
+                let mergedVocabulary = self.settingsStore.settings.mergedVocabularyTerms(dossier: built)
+                await self.speechEngine.updateVocabulary(mergedVocabulary)
+                guard self.state == .active, !Task.isCancelled else { return }
+
+                self.dossier = built
+                self.mergeReferencedLinks(resolvedLinks)
+                if !built.meetingTitle.isEmpty {
+                    self.activeCallName = built.meetingTitle
+                }
+                if !built.summary.isEmpty || !built.keyFacts.isEmpty || parsed.visual?.value != nil {
+                    let bullets = ([built.summary] + built.keyFacts)
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                        .prefix(3)
+                    self.insertTip(TipCard(
+                        kind: .dossier,
+                        title: built.meetingTitle.isEmpty ? "Call Brief" : built.meetingTitle,
+                        bullets: Array(bullets),
+                        detail: built.openCommitments.isEmpty
+                            ? nil
+                            : "Open commitments:\n• " + built.openCommitments.joined(separator: "\n• "),
+                        sources: ["Pre-Call Brief (\(backend.name))"],
+                        links: resolvedLinks,
+                        visual: parsed.visual?.value,
+                        priority: .medium
+                    ))
+                }
+            } catch {
+                // Non-fatal if calendar/notes have no match
+            }
+        }
+    }
+}

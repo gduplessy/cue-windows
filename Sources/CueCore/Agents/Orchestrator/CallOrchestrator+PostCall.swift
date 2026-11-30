@@ -1,0 +1,117 @@
+import Foundation
+
+// MARK: - Post-Call Summary, Markdown Export & Sync Recap
+
+extension CallOrchestrator {
+    /// Generates an executive summary via the configured backend and writes a Markdown report to disk.
+    func generatePostCallSummaryAndExport(startedAt start: Date, endedAt end: Date) async {
+        let allSegments = await contextStore.allSegments()
+        let currentDossier = await contextStore.currentDossier()
+        let digest = await contextStore.renderContextDigest(maxRecentLines: 50)
+        let currentSettings = settingsStore.settings
+
+        var summaryTitle = currentDossier?.meetingTitle ?? activeCallName
+        var summaryText = ""
+        var decisions: [String] = []
+        var actions: [String] = []
+
+        if !allSegments.isEmpty {
+            let fullTranscript = allSegments.map(\.formattedLine).joined(separator: "\n")
+            let backend = makeBackend(for: .postCallSummary, settings: currentSettings)
+            let req = AgentRunRequest(
+                role: .postCallSummary,
+                prompt: PromptTemplates.postCallSummaryPrompt(contextDigest: digest, fullTranscript: fullTranscript),
+                systemPrompt: PromptTemplates.safetyGuardrail(readOnly: true),
+                allowTools: false,
+                readOnly: true,
+                allowWebSearch: false,
+                model: modelForRole(.postCallSummary, settings: currentSettings),
+                effort: "low",
+                workingDirectory: currentSettings.workingDirectory,
+                timeoutSeconds: 45,
+                maxTurns: 1,
+                disableThinking: true,
+                includeMCPServers: false,
+                includeCloudMCPServers: false,
+                includeUserSkills: false
+            )
+            if let resp = try? await backend.run(req, onStatus: nil),
+               let parsed = PromptTemplates.decodeJSON(PostCallSummaryOutput.self, from: resp.text) {
+                summaryTitle = parsed.title
+                summaryText = parsed.summary
+                decisions = parsed.keyDecisions ?? []
+                actions = parsed.actionItems ?? []
+            }
+        }
+
+        do {
+            let allLinks = await contextStore.allReferencedLinks()
+            let mdPath = try CallExporter.exportMarkdown(
+                title: summaryTitle,
+                startedAt: start,
+                endedAt: end,
+                dossier: currentDossier,
+                summary: summaryText,
+                keyDecisions: decisions,
+                actionItems: actions,
+                tips: tips,
+                referencedLinks: allLinks,
+                segments: allSegments,
+                exportDirectory: currentSettings.exportDirectory
+            )
+            lastReport = PostCallReport(
+                title: summaryTitle,
+                startedAt: start,
+                endedAt: end,
+                summary: summaryText,
+                keyDecisions: decisions,
+                actionItems: actions,
+                markdownPath: mdPath
+            )
+        } catch {
+            errorMessage = "Export failed: \(error.localizedDescription)"
+        }
+    }
+
+    /// Runs the user's customizable post-call "Sync Recap" prompt via their configured CLI agent
+    /// (which has access to their installed skills and MCP servers).
+    public func runPostCallAgentSync() async {
+        guard var report = lastReport, !isSyncingPostCall else { return }
+        isSyncingPostCall = true
+        defer { isSyncingPostCall = false }
+
+        let currentSettings = settingsStore.settings
+        let backend = makeBackend(for: .postCallSync, settings: currentSettings)
+        let prompt = """
+        \(currentSettings.postCallSyncPrompt)
+
+        Saved call report file: \(report.markdownPath)
+        Call title: \(report.title)
+        """
+        let req = AgentRunRequest(
+            role: .postCallSync,
+            prompt: prompt,
+            systemPrompt: PromptTemplates.safetyGuardrail(readOnly: false),
+            allowTools: true,
+            readOnly: false,
+            allowWebSearch: false,
+            model: modelForRole(.postCallSync, settings: currentSettings),
+            effort: "medium",
+            workingDirectory: currentSettings.workingDirectory,
+            timeoutSeconds: 90,
+            disableThinking: false,
+            includeMCPServers: true,
+            includeCloudMCPServers: true,
+            includeUserSkills: true
+        )
+
+        do {
+            let response = try await backend.run(req, onStatus: nil)
+            report.syncedWithAgent = true
+            report.syncOutput = response.text
+            lastReport = report
+        } catch {
+            errorMessage = "Post-call sync failed: \(error.localizedDescription)"
+        }
+    }
+}

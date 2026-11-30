@@ -1,0 +1,637 @@
+import AppKit
+import CueCore
+import SwiftUI
+
+struct SettingsView: View {
+    @Bindable var settingsStore: SettingsStore
+    let releaseUpdater: ReleaseUpdater
+    let onStealthChanged: (Bool) -> Void
+
+    @State private var showAdvanced = false
+    @State private var readiness = SystemReadinessSnapshot(
+        microphone: .pending,
+        speechRecognition: .pending,
+        claudePath: nil,
+        codexPath: nil
+    )
+
+    var body: some View {
+        TabView {
+            generalTab
+                .tabItem { Label("General", systemImage: "gearshape") }
+
+            promptsTab
+                .tabItem { Label("Prompts", systemImage: "text.quote") }
+        }
+        .padding(.top, 10)
+        .frame(minWidth: 480, minHeight: 440)
+        .onAppear {
+            refreshReadiness()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshReadiness()
+        }
+        .onChange(of: settingsStore.settings.claudeCLIPath) { _, _ in
+            refreshReadiness()
+        }
+        .onChange(of: settingsStore.settings.codexCLIPath) { _, _ in
+            refreshReadiness()
+        }
+    }
+
+    // MARK: - General Tab
+
+    private var generalTab: some View {
+        Form {
+            Section("Assistant") {
+                Picker("Backend", selection: binding(\.backendChoice)) {
+                    ForEach(AgentBackendChoice.allCases) { choice in
+                        Text(backendLabel(for: choice)).tag(choice)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                LabeledContent("System Readiness") {
+                    VStack(alignment: .trailing, spacing: 6) {
+                        HStack(spacing: 6) {
+                            readinessPill(
+                                title: "Mic",
+                                status: readiness.microphone,
+                                helpText: permissionHelpText(name: "Microphone", status: readiness.microphone)
+                            )
+                            readinessPill(
+                                title: "Speech",
+                                status: readiness.speechRecognition,
+                                helpText: permissionHelpText(name: "Speech Recognition", status: readiness.speechRecognition)
+                            )
+                            readinessPill(
+                                title: "Claude",
+                                status: cliStatus(path: readiness.claudePath, required: settingsStore.settings.backendChoice != .codexOnly),
+                                helpText: readiness.claudePath ?? "Claude CLI not found on PATH"
+                            )
+                            readinessPill(
+                                title: "Codex",
+                                status: cliStatus(path: readiness.codexPath, required: settingsStore.settings.backendChoice == .codexOnly),
+                                helpText: readiness.codexPath ?? "Codex CLI not found on PATH"
+                            )
+                        }
+
+                        if readiness.hasDeniedPermission {
+                            Button("Open Privacy Settings") {
+                                SystemReadinessSnapshot.openPrivacySettings(for: readiness)
+                            }
+                            .buttonStyle(.link)
+                            .controlSize(.small)
+                        }
+                    }
+                }
+            }
+
+            Section("During Calls") {
+                Toggle(isOn: binding(\.autoDetectCalls)) {
+                    toggleLabel(
+                        title: "Auto-detect video calls",
+                        subtitle: "Prompts when a call app uses your mic & audio; ignores dictation apps."
+                    )
+                }
+
+                Toggle(isOn: stealthBinding) {
+                    toggleLabel(
+                        title: "Stealth mode",
+                        subtitle: "Hide HUD from screen shares and screenshots."
+                    )
+                }
+
+                Toggle(isOn: binding(\.allowWebSearch)) {
+                    toggleLabel(
+                        title: "Live web search",
+                        subtitle: "Allow read-only web lookups during calls."
+                    )
+                }
+            }
+
+            Section("Notes & Identity") {
+                TextField("Your Name", text: binding(\.userDisplayName), prompt: Text("How Cue refers to you"))
+
+                folderPickerRow(
+                    title: "Saved Calls",
+                    path: settingsStore.settings.exportDirectory,
+                    panelTitle: "Choose Saved Calls Folder",
+                    createBeforeReveal: true
+                ) { selected in
+                    var updated = settingsStore.settings
+                    updated.exportDirectory = selected
+                    settingsStore.settings = updated
+                }
+            }
+
+            Section("Vocabulary") {
+                VStack(alignment: .leading, spacing: 6) {
+                    ZStack(alignment: .topLeading) {
+                        TextEditor(text: binding(\.customVocabulary))
+                            .font(.system(size: 12.5))
+                            .scrollContentBackground(.hidden)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 4)
+                            .frame(minHeight: 68, maxHeight: 84)
+
+                        if settingsStore.settings.customVocabulary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text("Acme Corp, Priya Nair, ARR, SOC 2")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.tertiary)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 6)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color(nsColor: .textBackgroundColor))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                    )
+
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("Names, companies, and acronyms (comma or line separated) to improve live transcription accuracy.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        let termCount = settingsStore.settings.parsedVocabularyTerms().count
+                        if termCount > 0 {
+                            Text("\(termCount)/\(VocabularyHelper.defaultLimit)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(termCount >= VocabularyHelper.defaultLimit ? .orange : .secondary)
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+
+            updatesSection
+
+            Section {
+                DisclosureGroup("Advanced", isExpanded: $showAdvanced) {
+                    folderPickerRow(
+                        title: "Working Directory",
+                        path: settingsStore.settings.workingDirectory,
+                        panelTitle: "Choose Agent Working Directory",
+                        createBeforeReveal: false
+                    ) { selected in
+                        var updated = settingsStore.settings
+                        updated.workingDirectory = selected
+                        settingsStore.settings = updated
+                    }
+
+                    Toggle(isOn: binding(\.useOnDeviceExtractor)) {
+                        toggleLabel(
+                            title: "On-device question & topic extractor (Apple Foundation Models)",
+                            subtitle: AppleFoundationQuestionExtractor.availabilityDescription
+                        )
+                    }
+
+                    TextField("Fast Model", text: binding(\.claudeFastModel), prompt: Text("claude-haiku-4-5"))
+                    TextField("Deep Model", text: binding(\.claudeDeepModel), prompt: Text("sonnet"))
+                    TextField("Codex Model", text: binding(\.codexModel), prompt: Text("CLI default"))
+
+                    Stepper(
+                        "Min cooldown: \(Int(settingsStore.settings.coachIntervalSeconds))s",
+                        value: binding(\.coachIntervalSeconds),
+                        in: 2...15,
+                        step: 1
+                    )
+                    Stepper(
+                        "Preemptor interval: \(Int(settingsStore.settings.preemptIntervalSeconds))s",
+                        value: binding(\.preemptIntervalSeconds),
+                        in: 20...120,
+                        step: 5
+                    )
+                    Stepper(
+                        "Max parallel workers: \(settingsStore.settings.maxConcurrentWorkers)",
+                        value: binding(\.maxConcurrentWorkers),
+                        in: 1...5
+                    )
+
+                    TextField("Custom claude path", text: binding(\.claudeCLIPath), prompt: Text("Auto-detect from PATH"))
+                    TextField("Custom codex path", text: binding(\.codexCLIPath), prompt: Text("Auto-detect from PATH"))
+
+                    HStack {
+                        Spacer()
+                        Button("Reset Advanced Defaults") {
+                            settingsStore.resetAdvancedToDefaults()
+                        }
+                        .controlSize(.small)
+                    }
+                    .padding(.top, 4)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    // MARK: - Updates Section
+
+    private var updatesSection: some View {
+        Section("Updates") {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("Cue v\(releaseUpdater.currentVersion)")
+                                .font(.body.weight(.medium))
+                                .monospacedDigit()
+                            updateStatusBadge
+                        }
+                        updateStatusSubtitle
+                    }
+
+                    Spacer()
+
+                    Button("Check Now") {
+                        Task {
+                            await releaseUpdater.checkForUpdates(userInitiated: true)
+                        }
+                    }
+                    .controlSize(.small)
+                    .disabled(releaseUpdater.isBusy)
+                }
+
+                if case .downloading(let progress) = releaseUpdater.state {
+                    HStack(spacing: 8) {
+                        ProgressView(value: progress, total: 1.0)
+                            .progressViewStyle(.linear)
+                        Text("\(Int((progress * 100).rounded()))%")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .frame(width: 34, alignment: .trailing)
+                    }
+                }
+
+                if case .available(let release) = releaseUpdater.state {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Image(systemName: "arrow.down.circle.fill")
+                                .foregroundStyle(Color.accentColor)
+                            Text("Version \(release.version.description) is ready to install")
+                                .font(.callout.weight(.semibold))
+                            Spacer()
+                            Button("Release Page") {
+                                NSWorkspace.shared.open(release.htmlURL)
+                            }
+                            .buttonStyle(.link)
+                            .controlSize(.small)
+                        }
+
+                        let trimmedNotes = release.releaseNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmedNotes.isEmpty {
+                            Text(trimmedNotes)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+
+                        HStack(spacing: 8) {
+                            Button("Install v\(release.version.description) & Relaunch") {
+                                Task {
+                                    await releaseUpdater.downloadAndInstall(release)
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(releaseUpdater.isBusy)
+
+                            Spacer()
+                        }
+                    }
+                    .padding(10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.accentColor.opacity(0.08))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.accentColor.opacity(0.22), lineWidth: 0.75)
+                    )
+                }
+
+                if let statusMessage = releaseUpdater.statusMessage {
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: "info.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 1)
+                        Text(statusMessage)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .padding(.vertical, 2)
+
+            Toggle(isOn: binding(\.autoCheckForUpdates)) {
+                toggleLabel(
+                    title: "Automatically check for updates",
+                    subtitle: "Quietly checks GitHub Releases on launch."
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var updateStatusBadge: some View {
+        switch releaseUpdater.state {
+        case .upToDate:
+            Image(systemName: "checkmark.circle.fill")
+                .font(.caption)
+                .foregroundStyle(.green)
+        case .checking, .installing:
+            ProgressView()
+                .controlSize(.mini)
+        case .failed:
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(.orange)
+        case .available:
+            Text("Update")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(Color.accentColor)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1.5)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(Color.accentColor.opacity(0.14))
+                )
+        case .idle, .downloading:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private var updateStatusSubtitle: some View {
+        switch releaseUpdater.state {
+        case .idle:
+            if let lastCheckedAt = releaseUpdater.lastCheckedAt {
+                Text("Last checked \(lastCheckedAt.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("Downloads verified releases from GitHub.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        case .checking:
+            Text("Checking GitHub Releases…")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        case .upToDate(let current):
+            Text("You're up to date (v\(current)).")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        case .available(let release):
+            Text("Cue v\(release.version.description) is available.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        case .downloading:
+            Text("Downloading update archive…")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        case .installing:
+            Text("Verifying checksum & code signature…")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        case .failed(let message):
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .lineLimit(2)
+        }
+    }
+
+    // MARK: - Prompts Tab
+
+    private var promptsTab: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Live Research & Briefing")
+                        .font(.headline)
+                    Text("Guides how your CLI agent uses installed skills, MCP tools, notes, and calendar during calls.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                promptEditor(text: binding(\.researchInstructions), minHeight: 150)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Post-Call Sync")
+                        .font(.headline)
+                    Text("Optional prompt run on demand after a call ends to sync the saved Markdown report.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                promptEditor(text: binding(\.postCallSyncPrompt), minHeight: 110)
+            }
+
+            HStack {
+                Spacer()
+                Button("Reset Prompts to Defaults") {
+                    settingsStore.resetPromptsToDefaults()
+                }
+            }
+        }
+        .padding(18)
+    }
+
+    // MARK: - Reusable Components
+
+    private func toggleLabel(title: String, subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+            Text(subtitle)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func readinessPill(title: String, status: ReadinessStatus, helpText: String) -> some View {
+        let iconName: String
+        let tint: Color
+        switch status {
+        case .ready:
+            iconName = "checkmark.circle.fill"
+            tint = .green
+        case .needsAttention:
+            iconName = "exclamationmark.triangle.fill"
+            tint = .orange
+        case .pending:
+            iconName = "circle.dashed"
+            tint = .secondary
+        }
+
+        return HStack(spacing: 4) {
+            Image(systemName: iconName)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(tint)
+            Text(title)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(status == .pending ? .secondary : .primary)
+        }
+        .padding(.horizontal, 7.5)
+        .padding(.vertical, 3)
+        .background(
+            Capsule(style: .continuous)
+                .fill(tint.opacity(status == .pending ? 0.10 : 0.14))
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(tint.opacity(status == .pending ? 0.20 : 0.30), lineWidth: 0.75)
+        )
+        .help(helpText)
+    }
+
+    private func folderPickerRow(
+        title: String,
+        path: String,
+        panelTitle: String,
+        createBeforeReveal: Bool,
+        onSelect: @escaping (String) -> Void
+    ) -> some View {
+        let displayPath = abbreviatedPath(path)
+        let expandedPath = (path as NSString).expandingTildeInPath
+
+        return LabeledContent(title) {
+            HStack(spacing: 6) {
+                Text(displayPath)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(expandedPath)
+
+                Button("Choose…") {
+                    if let chosen = chooseDirectory(title: panelTitle, currentPath: path) {
+                        onSelect(chosen)
+                    }
+                }
+                .controlSize(.small)
+
+                Button {
+                    revealInFinder(path: path, createIfMissing: createBeforeReveal)
+                } label: {
+                    Image(systemName: "folder")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help("Reveal in Finder")
+            }
+        }
+    }
+
+    private func promptEditor(text: Binding<String>, minHeight: CGFloat) -> some View {
+        TextEditor(text: text)
+            .font(.system(size: 12.5, design: .monospaced))
+            .scrollContentBackground(.hidden)
+            .padding(6)
+            .frame(minHeight: minHeight, maxHeight: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color(nsColor: .textBackgroundColor))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+            )
+    }
+
+    // MARK: - Helpers
+
+    private func refreshReadiness() {
+        readiness = SystemReadinessSnapshot.evaluate(settings: settingsStore.settings)
+    }
+
+    private func cliStatus(path: String?, required: Bool) -> ReadinessStatus {
+        if path != nil {
+            return .ready
+        }
+        return required ? .needsAttention : .pending
+    }
+
+    private func permissionHelpText(name: String, status: ReadinessStatus) -> String {
+        switch status {
+        case .ready:
+            return "\(name) access granted"
+        case .pending:
+            return "\(name) will be requested when you start your first call"
+        case .needsAttention:
+            return "\(name) access denied — enable Cue in System Settings → Privacy & Security"
+        }
+    }
+
+    private var stealthBinding: Binding<Bool> {
+        Binding(
+            get: { settingsStore.settings.stealthModeEnabled },
+            set: { newValue in
+                var updated = settingsStore.settings
+                updated.stealthModeEnabled = newValue
+                settingsStore.settings = updated
+                onStealthChanged(newValue)
+            }
+        )
+    }
+
+    private func backendLabel(for choice: AgentBackendChoice) -> String {
+        switch choice {
+        case .claudeOnly: return "Claude Code"
+        case .codexOnly: return "Codex CLI"
+        case .hybridClaudeCodex: return "Hybrid"
+        }
+    }
+
+    private func abbreviatedPath(_ path: String) -> String {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "Not set" }
+        return (trimmed as NSString).abbreviatingWithTildeInPath
+    }
+
+    private func chooseDirectory(title: String, currentPath: String) -> String? {
+        let panel = NSOpenPanel()
+        panel.title = title
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+
+        let expanded = (currentPath as NSString).expandingTildeInPath
+        if !expanded.isEmpty, FileManager.default.fileExists(atPath: expanded) {
+            panel.directoryURL = URL(fileURLWithPath: expanded, isDirectory: true)
+        }
+
+        return panel.runModal() == .OK ? panel.url?.path : nil
+    }
+
+    private func revealInFinder(path: String, createIfMissing: Bool) {
+        let expanded = (path as NSString).expandingTildeInPath
+        guard !expanded.isEmpty else { return }
+        if createIfMissing {
+            try? FileManager.default.createDirectory(atPath: expanded, withIntermediateDirectories: true)
+        }
+        if FileManager.default.fileExists(atPath: expanded) {
+            NSWorkspace.shared.open(URL(fileURLWithPath: expanded))
+        }
+    }
+
+    private func binding<T>(_ keyPath: WritableKeyPath<AppSettings, T>) -> Binding<T> {
+        Binding(
+            get: { settingsStore.settings[keyPath: keyPath] },
+            set: { newValue in
+                var updated = settingsStore.settings
+                updated[keyPath: keyPath] = newValue
+                settingsStore.settings = updated
+            }
+        )
+    }
+}
