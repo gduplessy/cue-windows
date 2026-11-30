@@ -138,10 +138,34 @@ struct VocabularyAndSettingsTests {
 
         recovered.settings.userDisplayName = "Morgan"
         recovered.settings.customVocabulary = "Northwind, Kestrel Bio"
+        recovered.settings.logLLMPrompts = true
 
         let reloaded = SettingsStore(userDefaults: defaults)
         #expect(reloaded.didRecoverFromCorruption == false)
         #expect(reloaded.settings.userDisplayName == "Morgan")
         #expect(reloaded.settings.customVocabulary == "Northwind, Kestrel Bio")
+        #expect(reloaded.settings.logLLMPrompts == true)
+    }
+
+    @Test("AppSettings defaults logLLMPrompts to false when decoding legacy JSON")
+    func appSettingsLegacyLogLLMPromptsDefault() throws {
+        let legacyJSON = """
+        {
+          "backendChoice": "claude",
+          "claudeFastModel": "claude-haiku-4-5",
+          "claudeDeepModel": "sonnet",
+          "codexModel": "",
+          "stealthModeEnabled": true,
+          "autoDetectCalls": true,
+          "coachIntervalSeconds": 3,
+          "preemptIntervalSeconds": 45,
+          "maxConcurrentWorkers": 3,
+          "exportDirectory": "/tmp/cue",
+          "workingDirectory": "/tmp",
+          "userDisplayName": "Jordan"
+        }
+        """
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: Data(legacyJSON.utf8))
+        #expect(decoded.logLLMPrompts == false)
     }
 }

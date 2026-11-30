@@ -323,6 +323,9 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var autoCheckForUpdates: Bool
     public var allowWebSearch: Bool
     public var useOnDeviceExtractor: Bool
+    /// When enabled, writes full LLM system prompts, contexts, tool inputs/outputs, and raw responses
+    /// to owner-only (`0600`) per-session JSONL files under `~/Library/Logs/Cue/sessions/` for debugging.
+    public var logLLMPrompts: Bool
     public var coachIntervalSeconds: Double
     public var preemptIntervalSeconds: Double
     public var maxConcurrentWorkers: Int
@@ -364,6 +367,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
             autoCheckForUpdates: true,
             allowWebSearch: true,
             useOnDeviceExtractor: true,
+            logLLMPrompts: false,
             coachIntervalSeconds: 3,
             preemptIntervalSeconds: 45,
             maxConcurrentWorkers: 3,
@@ -389,6 +393,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         autoCheckForUpdates: Bool = true,
         allowWebSearch: Bool = true,
         useOnDeviceExtractor: Bool = true,
+        logLLMPrompts: Bool = false,
         coachIntervalSeconds: Double,
         preemptIntervalSeconds: Double,
         maxConcurrentWorkers: Int,
@@ -412,6 +417,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.autoCheckForUpdates = autoCheckForUpdates
         self.allowWebSearch = allowWebSearch
         self.useOnDeviceExtractor = useOnDeviceExtractor
+        self.logLLMPrompts = logLLMPrompts
         self.coachIntervalSeconds = coachIntervalSeconds.isFinite ? max(2, coachIntervalSeconds) : 3
         self.preemptIntervalSeconds = preemptIntervalSeconds.isFinite ? max(20, preemptIntervalSeconds) : 45
         self.maxConcurrentWorkers = max(1, min(5, maxConcurrentWorkers))
@@ -438,6 +444,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.autoCheckForUpdates = try c.decodeIfPresent(Bool.self, forKey: .autoCheckForUpdates) ?? true
         self.allowWebSearch = try c.decodeIfPresent(Bool.self, forKey: .allowWebSearch) ?? d.allowWebSearch
         self.useOnDeviceExtractor = try c.decodeIfPresent(Bool.self, forKey: .useOnDeviceExtractor) ?? true
+        self.logLLMPrompts = try c.decodeIfPresent(Bool.self, forKey: .logLLMPrompts) ?? false
         let rawCoach = try c.decodeIfPresent(Double.self, forKey: .coachIntervalSeconds) ?? d.coachIntervalSeconds
         self.coachIntervalSeconds = rawCoach.isFinite ? max(2, rawCoach) : d.coachIntervalSeconds
         let rawPreempt = try c.decodeIfPresent(Double.self, forKey: .preemptIntervalSeconds) ?? d.preemptIntervalSeconds

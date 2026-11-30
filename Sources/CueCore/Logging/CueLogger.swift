@@ -1,37 +1,77 @@
+import CryptoKit
 import Foundation
 import os
+
+/// One captured tool invocation & bounded output for optional full LLM retro traces.
+public struct LLMToolTraceEntry: Sendable, Equatable {
+    public let tool: String
+    public let input: String
+    public let output: String
+    public let durationMs: Int
+    public let isError: Bool
+
+    public init(
+        tool: String,
+        input: String,
+        output: String,
+        durationMs: Int,
+        isError: Bool
+    ) {
+        self.tool = tool
+        self.input = input
+        self.output = output
+        self.durationMs = durationMs
+        self.isError = isError
+    }
+}
 
 /// Structured diagnostic & performance logger writing to:
 /// 1. Apple Unified Logging (`os.Logger`, subsystem `com.cueapp.Cue`)
 /// 2. Human-readable rotating log at `~/Library/Logs/Cue/cue.log`
 ///    (rotates `cue.log` -> `cue.log.1` -> `cue.log.2` when exceeding 10 MB)
 /// 3. Per-session JSONL waterfall trace at `~/Library/Logs/Cue/sessions/<timestamp>.jsonl`
-///    (pruned to keep the most recent 30 sessions, mirrored to `~/Library/Logs/Cue/latest-session.jsonl`).
+///    (pruned to keep the most recent 30 sessions, mirrored to `~/Library/Logs/Cue/latest-session.jsonl`)
+/// 4. Optional opt-in full LLM prompt/context/tool/response trace at
+///    `~/Library/Logs/Cue/sessions/<timestamp>-llm.jsonl` (`0600` owner-only, pruned to last 15 sessions,
+///    mirrored to `~/Library/Logs/Cue/latest-llm-trace.jsonl`).
 public final class CueLogger: @unchecked Sendable {
     public static let defaultMaxLogFileBytes: UInt64 = 10 * 1024 * 1024
     public static let defaultMaxArchivedLogs: Int = 2
     public static let defaultMaxSessionFiles: Int = 30
+    public static let defaultMaxLLMTraceFiles: Int = 15
+    public static let defaultMaxToolInputChars: Int = 2_048
+    public static let defaultMaxToolOutputChars: Int = 2_048
 
     public static let shared = CueLogger()
 
     private let osLog = Logger(subsystem: "com.cueapp.Cue", category: "runtime")
     private let queue = DispatchQueue(label: "com.cueapp.Cue.logger", qos: .utility)
+    private let flagLock = NSLock()
+    private var llmTraceEnabledStorage: Bool = false
+
     private let logsDirectoryURL: URL
     private let sessionsDirectoryURL: URL
     private let logFileURL: URL
     private let latestSessionURL: URL
+    private let latestLLMTraceURL: URL
     private let maxLogFileBytes: UInt64
     private let maxArchivedLogs: Int
     private let maxSessionFiles: Int
+    private let maxLLMTraceFiles: Int
     private let isoFormatter: ISO8601DateFormatter
 
     // Mutated exclusively on `queue`
     private var activeSessionFileURL: URL?
+    private var activeLLMTraceFileURL: URL?
+    private var activeLLMTraceInitialized: Bool = false
+    private var lastLLMTraceFileURL: URL?
+    private var seenSystemPromptHashes: Set<String> = []
     private var sessionMetrics = SessionMetricsAccumulator()
 
     private struct SessionMetricsAccumulator {
         var sessionID: String = ""
         var label: String = ""
+        var backend: String = ""
         var startedAt: Date = Date()
         var tier0DurationsMs: [Int] = []
         var tier1DurationsMs: [Int] = []
@@ -51,7 +91,8 @@ public final class CueLogger: @unchecked Sendable {
             logsDirectoryURL: dir,
             maxLogFileBytes: Self.defaultMaxLogFileBytes,
             maxArchivedLogs: Self.defaultMaxArchivedLogs,
-            maxSessionFiles: Self.defaultMaxSessionFiles
+            maxSessionFiles: Self.defaultMaxSessionFiles,
+            maxLLMTraceFiles: Self.defaultMaxLLMTraceFiles
         )
     }
 
@@ -60,7 +101,8 @@ public final class CueLogger: @unchecked Sendable {
         logsDirectoryURL: URL,
         maxLogFileBytes: UInt64 = CueLogger.defaultMaxLogFileBytes,
         maxArchivedLogs: Int = CueLogger.defaultMaxArchivedLogs,
-        maxSessionFiles: Int = CueLogger.defaultMaxSessionFiles
+        maxSessionFiles: Int = CueLogger.defaultMaxSessionFiles,
+        maxLLMTraceFiles: Int = CueLogger.defaultMaxLLMTraceFiles
     ) {
         let sessionsDir = logsDirectoryURL.appendingPathComponent("sessions", isDirectory: true)
         try? FileManager.default.createDirectory(at: sessionsDir, withIntermediateDirectories: true)
@@ -68,15 +110,18 @@ public final class CueLogger: @unchecked Sendable {
         self.sessionsDirectoryURL = sessionsDir
         self.logFileURL = logsDirectoryURL.appendingPathComponent("cue.log")
         self.latestSessionURL = logsDirectoryURL.appendingPathComponent("latest-session.jsonl")
+        self.latestLLMTraceURL = logsDirectoryURL.appendingPathComponent("latest-llm-trace.jsonl")
         self.maxLogFileBytes = max(1, maxLogFileBytes)
         self.maxArchivedLogs = max(0, maxArchivedLogs)
         self.maxSessionFiles = max(1, maxSessionFiles)
+        self.maxLLMTraceFiles = max(1, maxLLMTraceFiles)
         self.isoFormatter = ISO8601DateFormatter()
         self.isoFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
 
         queue.async { [self] in
             rotateLogIfNeededLocked()
             pruneSessionFilesLocked()
+            pruneLLMTraceFilesLocked()
         }
     }
 
@@ -92,6 +137,18 @@ public final class CueLogger: @unchecked Sendable {
         latestSessionURL.path
     }
 
+    public var latestLLMTracePath: String {
+        latestLLMTraceURL.path
+    }
+
+    public var isLLMTraceEnabled: Bool {
+        flagLock.withLock { llmTraceEnabledStorage }
+    }
+
+    public func setLLMTraceEnabled(_ enabled: Bool) {
+        flagLock.withLock { llmTraceEnabledStorage = enabled }
+    }
+
     /// Blocks until all previously enqueued log writes and rotation tasks complete.
     public func flush() {
         queue.sync {}
@@ -103,12 +160,17 @@ public final class CueLogger: @unchecked Sendable {
         fmt.locale = Locale(identifier: "en_US_POSIX")
         fmt.dateFormat = "yyyy-MM-dd_HH-mm-ss"
         let sessionID = String(UUID().uuidString.prefix(8).lowercased())
-        let filename = "\(fmt.string(from: now))_\(sessionID).jsonl"
+        let stamp = fmt.string(from: now)
+        let filename = "\(stamp)_\(sessionID).jsonl"
+        let llmFilename = "\(stamp)_\(sessionID)-llm.jsonl"
 
         queue.async { [self] in
             let url = sessionsDirectoryURL.appendingPathComponent(filename)
             activeSessionFileURL = url
-            sessionMetrics = SessionMetricsAccumulator(sessionID: sessionID, label: label, startedAt: now)
+            activeLLMTraceFileURL = sessionsDirectoryURL.appendingPathComponent(llmFilename)
+            activeLLMTraceInitialized = false
+            seenSystemPromptHashes.removeAll()
+            sessionMetrics = SessionMetricsAccumulator(sessionID: sessionID, label: label, backend: backend, startedAt: now)
             try? Data().write(to: url, options: .atomic)
             try? Data().write(to: latestSessionURL, options: .atomic)
             pruneSessionFilesLocked()
@@ -143,7 +205,12 @@ public final class CueLogger: @unchecked Sendable {
                 "permission_denials": sessionMetrics.permissionDenialsCount,
                 "dropped_transcripts": sessionMetrics.droppedTranscriptCount
             ])
+            if activeLLMTraceInitialized, let activeLLM = activeLLMTraceFileURL {
+                lastLLMTraceFileURL = activeLLM
+            }
             activeSessionFileURL = nil
+            activeLLMTraceFileURL = nil
+            activeLLMTraceInitialized = false
         }
     }
 
@@ -186,6 +253,74 @@ public final class CueLogger: @unchecked Sendable {
         }
     }
 
+    /// Records a full LLM exchange (deduplicated system prompt, user prompt/context, bounded tool calls,
+    /// and raw response) into the opt-in owner-only (`0600`) per-session `-llm.jsonl` trace.
+    /// No-op with zero disk I/O when `isLLMTraceEnabled` is `false`.
+    public func recordLLMExchange(
+        role: String,
+        backend: String,
+        model: String,
+        systemPrompt: String,
+        prompt: String,
+        response: String,
+        durationMs: Int,
+        toolCalls: [LLMToolTraceEntry] = [],
+        metadata: [String: String] = [:]
+    ) {
+        guard isLLMTraceEnabled else { return }
+
+        let systemPromptHash = systemPrompt.isEmpty ? nil : Self.sha256Prefix(systemPrompt)
+
+        queue.async { [self] in
+            guard let targetURL = ensureLLMTraceFileLocked() else { return }
+
+            let boundedTools: [[String: Any]] = toolCalls.map { entry in
+                [
+                    "tool": entry.tool,
+                    "input": Self.truncateForTrace(entry.input, maxChars: Self.defaultMaxToolInputChars),
+                    "output": Self.truncateForTrace(entry.output, maxChars: Self.defaultMaxToolOutputChars),
+                    "duration_ms": entry.durationMs,
+                    "is_error": entry.isError
+                ]
+            }
+
+            if let hash = systemPromptHash, !seenSystemPromptHashes.contains(hash) {
+                seenSystemPromptHashes.insert(hash)
+                writeLLMEventLocked(
+                    stage: "llm.system_prompt",
+                    to: targetURL,
+                    fields: [
+                        "session_id": sessionMetrics.sessionID,
+                        "hash": hash,
+                        "chars": systemPrompt.count,
+                        "text": systemPrompt
+                    ]
+                )
+            }
+
+            var fields: [String: Any] = [
+                "session_id": sessionMetrics.sessionID,
+                "role": role,
+                "backend": backend,
+                "model": model,
+                "duration_ms": durationMs,
+                "prompt": prompt,
+                "response": response
+            ]
+            if let hash = systemPromptHash {
+                fields["system_prompt_hash"] = hash
+            }
+            if !boundedTools.isEmpty {
+                fields["tool_calls"] = boundedTools
+            }
+            if !metadata.isEmpty {
+                fields["metadata"] = metadata
+            }
+
+            writeLLMEventLocked(stage: "llm.exchange", to: targetURL, fields: fields)
+        }
+    }
+
     public func info(_ category: String, _ message: String) {
         osLog.info("[\(category, privacy: .public)] \(message, privacy: .public)")
         queue.async { [self] in
@@ -207,6 +342,74 @@ public final class CueLogger: @unchecked Sendable {
         }
     }
 
+    /// Computes a short deterministic SHA-256 hex digest (16 hex chars) for system-prompt deduplication.
+    public static func sha256Prefix(_ text: String) -> String {
+        let digest = SHA256.hash(data: Data(text.utf8))
+        return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func truncateForTrace(_ text: String, maxChars: Int) -> String {
+        guard text.count > maxChars else { return text }
+        let omitted = text.count - maxChars
+        return "\(text.prefix(maxChars))… [truncated \(omitted) chars]"
+    }
+
+    private func ensureLLMTraceFileLocked() -> URL? {
+        if let active = activeLLMTraceFileURL {
+            if !activeLLMTraceInitialized {
+                createPrivateFile(at: active)
+                createPrivateFile(at: latestLLMTraceURL)
+                activeLLMTraceInitialized = true
+                lastLLMTraceFileURL = active
+                pruneLLMTraceFilesLocked()
+                writeLLMEventLocked(stage: "llm.session.start", to: active, fields: [
+                    "session_id": sessionMetrics.sessionID,
+                    "label": sessionMetrics.label,
+                    "backend": sessionMetrics.backend
+                ])
+            }
+            return active
+        }
+        // Allow post-call sync (which runs right after endSessionTrace) to append to the just-ended session trace.
+        if let previous = lastLLMTraceFileURL, FileManager.default.fileExists(atPath: previous.path) {
+            return previous
+        }
+        // Standalone LLM call outside a tracked call session: create a standalone trace file.
+        let now = Date()
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+        let id = String(UUID().uuidString.prefix(8).lowercased())
+        let url = sessionsDirectoryURL.appendingPathComponent("\(fmt.string(from: now))_\(id)-llm.jsonl")
+        createPrivateFile(at: url)
+        createPrivateFile(at: latestLLMTraceURL)
+        lastLLMTraceFileURL = url
+        pruneLLMTraceFilesLocked()
+        return url
+    }
+
+    private func createPrivateFile(at url: URL) {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: url.path) {
+            try? Data().write(to: url, options: .atomic)
+        } else {
+            fm.createFile(atPath: url.path, contents: Data(), attributes: [.posixPermissions: 0o600])
+        }
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+
+    private func writeLLMEventLocked(stage: String, to targetURL: URL, fields: [String: Any]) {
+        var obj = fields
+        obj["ts"] = isoFormatter.string(from: Date())
+        obj["stage"] = stage
+        guard var data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) else {
+            return
+        }
+        data.append(0x0A)
+        appendBytes(data, to: targetURL, privatePermissions: true)
+        appendBytes(data, to: latestLLMTraceURL, privatePermissions: true)
+    }
+
     private func appendFileLocked(level: String, category: String, message: String) {
         let timestamp = isoFormatter.string(from: Date())
         let line = "\(timestamp) [\(level)] [\(category)] \(message)\n"
@@ -223,7 +426,6 @@ public final class CueLogger: @unchecked Sendable {
             return
         }
 
-        // Remove legacy pre-rotation archive if present
         let legacyArchive = logsDirectoryURL.appendingPathComponent("cue.prev.log")
         if fm.fileExists(atPath: legacyArchive.path) {
             try? fm.removeItem(at: legacyArchive)
@@ -259,8 +461,29 @@ public final class CueLogger: @unchecked Sendable {
         try? fm.moveItem(at: logFileURL, to: firstArchive)
     }
 
-    /// Prunes `sessions/*.jsonl` to keep at most the `maxSessionFiles` most recent session traces.
+    /// Prunes regular `sessions/*.jsonl` (excluding `*-llm.jsonl`) to keep at most `maxSessionFiles`.
     private func pruneSessionFilesLocked() {
+        pruneFilesInSessionsLocked(
+            matching: { $0.pathExtension == "jsonl" && !$0.lastPathComponent.hasSuffix("-llm.jsonl") },
+            maxCount: maxSessionFiles,
+            protectedURL: activeSessionFileURL
+        )
+    }
+
+    /// Prunes `sessions/*-llm.jsonl` to keep at most `maxLLMTraceFiles`.
+    private func pruneLLMTraceFilesLocked() {
+        pruneFilesInSessionsLocked(
+            matching: { $0.lastPathComponent.hasSuffix("-llm.jsonl") },
+            maxCount: maxLLMTraceFiles,
+            protectedURL: activeLLMTraceFileURL ?? lastLLMTraceFileURL
+        )
+    }
+
+    private func pruneFilesInSessionsLocked(
+        matching predicate: (URL) -> Bool,
+        maxCount: Int,
+        protectedURL: URL?
+    ) {
         let fm = FileManager.default
         let resourceKeys: Set<URLResourceKey> = [.isRegularFileKey, .contentModificationDateKey, .creationDateKey]
         guard let entries = try? fm.contentsOfDirectory(
@@ -271,31 +494,31 @@ public final class CueLogger: @unchecked Sendable {
             return
         }
 
-        var sessionFiles: [(url: URL, modifiedAt: Date)] = []
-        for url in entries where url.pathExtension == "jsonl" {
+        var files: [(url: URL, modifiedAt: Date)] = []
+        for url in entries where predicate(url) {
             let values = try? url.resourceValues(forKeys: resourceKeys)
             guard values?.isRegularFile != false else { continue }
             let timestamp = values?.contentModificationDate ?? values?.creationDate ?? .distantPast
-            sessionFiles.append((url: url, modifiedAt: timestamp))
+            files.append((url: url, modifiedAt: timestamp))
         }
 
-        guard sessionFiles.count > maxSessionFiles else { return }
+        guard files.count > maxCount else { return }
 
-        sessionFiles.sort { lhs, rhs in
+        files.sort { lhs, rhs in
             if lhs.modifiedAt != rhs.modifiedAt {
                 return lhs.modifiedAt > rhs.modifiedAt
             }
             return lhs.url.lastPathComponent > rhs.url.lastPathComponent
         }
 
-        let activePath = activeSessionFileURL?.standardizedFileURL.path
+        let activePath = protectedURL?.standardizedFileURL.path
         let activePresent = activePath.map { path in
-            sessionFiles.contains { $0.url.standardizedFileURL.path == path }
+            files.contains { $0.url.standardizedFileURL.path == path }
         } ?? false
-        let nonActiveBudget = max(0, maxSessionFiles - (activePresent ? 1 : 0))
+        let nonActiveBudget = max(0, maxCount - (activePresent ? 1 : 0))
 
         var keptNonActive = 0
-        for item in sessionFiles {
+        for item in files {
             if item.url.standardizedFileURL.path == activePath {
                 continue
             }
@@ -320,14 +543,18 @@ public final class CueLogger: @unchecked Sendable {
         appendBytes(data, to: latestSessionURL)
     }
 
-    private func appendBytes(_ data: Data, to url: URL) {
-        if FileManager.default.fileExists(atPath: url.path),
+    private func appendBytes(_ data: Data, to url: URL, privatePermissions: Bool = false) {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: url.path),
            let handle = try? FileHandle(forWritingTo: url) {
             defer { try? handle.close() }
             _ = try? handle.seekToEnd()
             try? handle.write(contentsOf: data)
         } else {
             try? data.write(to: url, options: .atomic)
+            if privatePermissions {
+                try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            }
         }
     }
 

@@ -76,6 +76,29 @@ public final class CodexCLIBackend: AgentBackend, @unchecked Sendable {
             "[\(request.role.rawValue)] wall=\(durationMs)ms tools=\(parsed.toolActivity.count)"
         )
 
+        if CueLogger.shared.isLLMTraceEnabled {
+            var traceMeta: [String: String] = [
+                "exit_code": String(output.exitCode),
+                "tools": String(parsed.toolActivity.count)
+            ]
+            if let tid = parsed.threadID {
+                traceMeta["thread_id"] = tid
+            }
+            if output.exitCode != 0 && !output.stderr.isEmpty {
+                traceMeta["stderr"] = String(output.stderr.prefix(1_000))
+            }
+            CueLogger.shared.recordLLMExchange(
+                role: request.role.rawValue,
+                backend: "codex",
+                model: request.model ?? "",
+                systemPrompt: request.systemPrompt,
+                prompt: request.prompt,
+                response: parsed.finalText,
+                durationMs: durationMs,
+                metadata: traceMeta
+            )
+        }
+
         if output.exitCode != 0 && parsed.finalText.isEmpty {
             CueLogger.shared.error("codex", "[\(request.role.rawValue)] exit=\(output.exitCode) stderr=\(output.stderr.prefix(240))")
             throw AgentBackendError.nonZeroExit(output.exitCode, output.stderr)

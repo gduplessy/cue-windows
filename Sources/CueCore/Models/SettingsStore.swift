@@ -15,6 +15,9 @@ public final class SettingsStore {
     public var settings: AppSettings {
         didSet {
             if settings != oldValue {
+                if userDefaults === UserDefaults.standard {
+                    CueLogger.shared.setLLMTraceEnabled(settings.logLLMPrompts)
+                }
                 save()
             }
         }
@@ -51,6 +54,9 @@ public final class SettingsStore {
         } else {
             self.settings = .default
         }
+        if userDefaults === UserDefaults.standard {
+            CueLogger.shared.setLLMTraceEnabled(self.settings.logLLMPrompts)
+        }
     }
 
     /// Migrates legacy v1 slow defaults to fast v2 defaults once while strictly preserving
@@ -82,6 +88,7 @@ public final class SettingsStore {
         updated.claudeDeepModel = defaults.claudeDeepModel
         updated.codexModel = defaults.codexModel
         updated.useOnDeviceExtractor = true
+        updated.logLLMPrompts = defaults.logLLMPrompts
         updated.coachIntervalSeconds = defaults.coachIntervalSeconds
         updated.preemptIntervalSeconds = defaults.preemptIntervalSeconds
         updated.maxConcurrentWorkers = defaults.maxConcurrentWorkers

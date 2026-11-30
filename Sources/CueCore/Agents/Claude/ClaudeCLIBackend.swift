@@ -93,6 +93,28 @@ public final class ClaudeCLIBackend: AgentBackend, @unchecked Sendable {
             fields: metricFields
         )
 
+        if CueLogger.shared.isLLMTraceEnabled {
+            var traceMeta = metricFields
+            traceMeta["exit_code"] = String(output.exitCode)
+            if !parsed.telemetry.permissionDenials.isEmpty {
+                traceMeta["permission_denials"] = parsed.telemetry.permissionDenials.joined(separator: " | ")
+            }
+            if output.exitCode != 0 && !output.stderr.isEmpty {
+                traceMeta["stderr"] = String(output.stderr.prefix(1_000))
+            }
+            CueLogger.shared.recordLLMExchange(
+                role: request.role.rawValue,
+                backend: "claude",
+                model: parsed.telemetry.modelName ?? (request.model ?? ""),
+                systemPrompt: request.systemPrompt,
+                prompt: request.prompt,
+                response: parsed.finalText,
+                durationMs: durationMs,
+                toolCalls: toolTracker.snapshotTraceEntries(),
+                metadata: traceMeta
+            )
+        }
+
         if output.exitCode != 0 && parsed.finalText.isEmpty {
             CueLogger.shared.error("claude", "[\(request.role.rawValue)] exit=\(output.exitCode) stderr=\(output.stderr.prefix(240))")
             throw AgentBackendError.nonZeroExit(output.exitCode, output.stderr)

@@ -37,6 +37,7 @@ public actor ClaudePersistentSession {
     private var assistantFallback: String = ""
     private var activeStatusHandler: (@Sendable (String) -> Void)?
     private var activeTurnLabel: String = "persistent"
+    private var activeTurnPrompt: String = ""
     private var activeTurnStartedAt: Date = Date()
     private var toolTracker = ClaudeToolCallTracker(label: "persistent")
     private var isBusy: Bool = false
@@ -295,6 +296,25 @@ public actor ClaudePersistentSession {
                 permissionDenials: parsed.telemetry.permissionDenials.count,
                 fields: metricFields
             )
+            if CueLogger.shared.isLLMTraceEnabled {
+                var traceMeta = metricFields
+                traceMeta["persistent"] = "true"
+                traceMeta["process_generation"] = String(processGeneration)
+                if !parsed.telemetry.permissionDenials.isEmpty {
+                    traceMeta["permission_denials"] = parsed.telemetry.permissionDenials.joined(separator: " | ")
+                }
+                CueLogger.shared.recordLLMExchange(
+                    role: activeTurnLabel,
+                    backend: "claude-persistent",
+                    model: parsed.telemetry.modelName ?? (model ?? ""),
+                    systemPrompt: systemPrompt,
+                    prompt: activeTurnPrompt,
+                    response: final,
+                    durationMs: wallMs,
+                    toolCalls: toolTracker.snapshotTraceEntries(),
+                    metadata: traceMeta
+                )
+            }
             if let cont = pendingContinuation {
                 pendingContinuation = nil
                 pendingTurnID = nil
@@ -412,6 +432,7 @@ public actor ClaudePersistentSession {
 
         isBusy = true
         activeTurnLabel = label
+        activeTurnPrompt = userMessage
         activeTurnStartedAt = Date()
         toolTracker = ClaudeToolCallTracker(label: label)
         activeStatusHandler = onStatus
@@ -419,6 +440,7 @@ public actor ClaudePersistentSession {
             timeoutTask?.cancel()
             timeoutTask = nil
             activeStatusHandler = nil
+            activeTurnPrompt = ""
             isBusy = false
             if countsTowardRecycle && maxTurnsBeforeRecycle > 0 && turnsInCurrentProcess >= maxTurnsBeforeRecycle {
                 tearDownProcess()

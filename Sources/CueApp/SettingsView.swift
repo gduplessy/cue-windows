@@ -191,6 +191,13 @@ struct SettingsView: View {
                         )
                     }
 
+                    Toggle(isOn: binding(\.logLLMPrompts)) {
+                        toggleLabel(
+                            title: "Log full LLM prompts & responses",
+                            subtitle: "Saves prompts, contexts, tool outputs, and raw replies to ~/Library/Logs/Cue/sessions/ for debugging (0600, last 15 sessions)."
+                        )
+                    }
+
                     TextField("Fast Model", text: binding(\.claudeFastModel), prompt: Text("claude-haiku-4-5"))
                     TextField("Deep Model", text: binding(\.claudeDeepModel), prompt: Text("sonnet"))
                     TextField("Codex Model", text: binding(\.codexModel), prompt: Text("CLI default"))

@@ -608,6 +608,32 @@ public actor AppleFoundationQuestionExtractor {
                     "queries": intentPreview
                 ]
             )
+            if CueLogger.shared.isLLMTraceEnabled {
+                let responseObj: [String: Any] = [
+                    "should_trigger_coach": result.shouldTriggerCoach,
+                    "intents": result.intents.map { [
+                        "query": $0.query,
+                        "needs_research": $0.needsResearch,
+                        "reason": $0.reason
+                    ] }
+                ]
+                let responseJSON = (try? JSONSerialization.data(withJSONObject: responseObj, options: [.sortedKeys]))
+                    .flatMap { String(data: $0, encoding: .utf8) } ?? intentPreview
+                CueLogger.shared.recordLLMExchange(
+                    role: "tier0.extract",
+                    backend: Self.engineName,
+                    model: "SystemLanguageModel.default",
+                    systemPrompt: Self.systemInstructions,
+                    prompt: prompt,
+                    response: responseJSON,
+                    durationMs: durationMs,
+                    metadata: [
+                        "intents": String(result.intents.count),
+                        "research": String(researchCount),
+                        "coach": result.shouldTriggerCoach ? "true" : "false"
+                    ]
+                )
+            }
 
             return result
         } catch {
@@ -616,6 +642,18 @@ public actor AppleFoundationQuestionExtractor {
                 "extractor",
                 "Tier-0 extraction failed after \(durationMs)ms (falling back to Tier 1): \(error.localizedDescription)"
             )
+            if CueLogger.shared.isLLMTraceEnabled {
+                CueLogger.shared.recordLLMExchange(
+                    role: "tier0.extract",
+                    backend: Self.engineName,
+                    model: "SystemLanguageModel.default",
+                    systemPrompt: Self.systemInstructions,
+                    prompt: prompt,
+                    response: "",
+                    durationMs: durationMs,
+                    metadata: ["error": error.localizedDescription]
+                )
+            }
             return nil
         }
     }

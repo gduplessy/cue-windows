@@ -311,4 +311,137 @@ struct LaunchSpecAndBackendsTests {
         #expect(latestContent.contains("Northwind Planning"))
         #expect(latestContent.contains("session.summary"))
     }
+
+    @Test("CueLogger LLM prompt trace is opt-in, deduplicates system prompts, sets 0600 permissions, bounds tool output, and prunes independently")
+    func cueLoggerLLMTraceCaptureAndPruning() throws {
+        let tempDir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("cue-logger-llm-\(UUID().uuidString)", isDirectory: true)
+        let sessionsDir = tempDir.appendingPathComponent("sessions", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let fm = FileManager.default
+        try fm.createDirectory(at: sessionsDir, withIntermediateDirectories: true)
+
+        // Seed 3 older LLM traces + 1 regular session trace
+        let baseDate = Date().addingTimeInterval(-3600)
+        for index in 1...3 {
+            let llmSeed = sessionsDir.appendingPathComponent("2026-01-0\(index)_00-00-00_seed000\(index)-llm.jsonl")
+            try Data("{\"stage\":\"seed\"}\n".utf8).write(to: llmSeed)
+            try fm.setAttributes(
+                [.modificationDate: baseDate.addingTimeInterval(Double(index) * 60)],
+                ofItemAtPath: llmSeed.path
+            )
+        }
+        let regularSeed = sessionsDir.appendingPathComponent("2026-01-01_00-00-00_reg0001.jsonl")
+        try Data("{\"stage\":\"seed\"}\n".utf8).write(to: regularSeed)
+
+        let logger = CueLogger(
+            logsDirectoryURL: tempDir,
+            maxLogFileBytes: 1024 * 1024,
+            maxArchivedLogs: 2,
+            maxSessionFiles: 5,
+            maxLLMTraceFiles: 2
+        )
+
+        // 1. Disabled by default: recording an exchange writes nothing
+        #expect(logger.isLLMTraceEnabled == false)
+        logger.startSessionTrace(label: "Northwind Q4", backend: "claude")
+        logger.recordLLMExchange(
+            role: "researchWorker",
+            backend: "claude",
+            model: "sonnet",
+            systemPrompt: "SYS_PROMPT_A",
+            prompt: "Should not be written",
+            response: "{\"found\":false}",
+            durationMs: 120
+        )
+        logger.flush()
+        #expect(!fm.fileExists(atPath: logger.latestLLMTracePath))
+
+        // 2. Enable tracing: system prompt is deduplicated across exchanges, tool output is bounded, permissions are 0600
+        logger.setLLMTraceEnabled(true)
+        let sharedSystem = "You are a generic call research assistant for Northwind Labs."
+        let giantOutput = String(repeating: "x", count: CueLogger.defaultMaxToolOutputChars + 250)
+        logger.recordLLMExchange(
+            role: "researchWorker",
+            backend: "claude",
+            model: "sonnet",
+            systemPrompt: sharedSystem,
+            prompt: "QUERY: Northwind Q4 ARR",
+            response: "{\"found\":true,\"title\":\"$4.2M ARR\"}",
+            durationMs: 420,
+            toolCalls: [
+                LLMToolTraceEntry(
+                    tool: "Bash",
+                    input: "cat metrics.json",
+                    output: giantOutput,
+                    durationMs: 35,
+                    isError: false
+                )
+            ],
+            metadata: ["turns": "2"]
+        )
+        logger.recordLLMExchange(
+            role: "researchWorker",
+            backend: "claude",
+            model: "sonnet",
+            systemPrompt: sharedSystem,
+            prompt: "QUERY: Northwind renewal date",
+            response: "{\"found\":false}",
+            durationMs: 190
+        )
+        logger.endSessionTrace()
+
+        // 3. Post-call sync after endSessionTrace still appends to the same session's LLM trace
+        logger.recordLLMExchange(
+            role: "postCallSync",
+            backend: "claude",
+            model: "sonnet",
+            systemPrompt: "Post-call sync system",
+            prompt: "Sync Northwind Q4 report",
+            response: "Synced cleanly.",
+            durationMs: 310
+        )
+        logger.flush()
+
+        #expect(fm.fileExists(atPath: logger.latestLLMTracePath))
+        let attrs = try fm.attributesOfItem(atPath: logger.latestLLMTracePath)
+        let perms = (attrs[.posixPermissions] as? NSNumber)?.intValue
+        #expect(perms == 0o600)
+
+        let rawLines = try String(contentsOfFile: logger.latestLLMTracePath, encoding: .utf8)
+            .split(separator: "\n")
+            .map(String.init)
+        let events = rawLines.compactMap { line -> [String: Any]? in
+            guard let data = line.data(using: .utf8) else { return nil }
+            return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        }
+
+        let sysPromptEvents = events.filter { ($0["stage"] as? String) == "llm.system_prompt" }
+        let exchangeEvents = events.filter { ($0["stage"] as? String) == "llm.exchange" }
+        // Two distinct system prompts (sharedSystem logged once, post-call sync once)
+        #expect(sysPromptEvents.count == 2)
+        #expect(exchangeEvents.count == 3)
+
+        let expectedHash = CueLogger.sha256Prefix(sharedSystem)
+        #expect(exchangeEvents[0]["system_prompt_hash"] as? String == expectedHash)
+        #expect(exchangeEvents[1]["system_prompt_hash"] as? String == expectedHash)
+        #expect(exchangeEvents[0]["prompt"] as? String == "QUERY: Northwind Q4 ARR")
+        #expect(exchangeEvents[2]["role"] as? String == "postCallSync")
+
+        let loggedTools = exchangeEvents[0]["tool_calls"] as? [[String: Any]]
+        #expect(loggedTools?.count == 1)
+        let loggedOutput = loggedTools?.first?["output"] as? String ?? ""
+        #expect(loggedOutput.contains("[truncated 250 chars]"))
+
+        // 4. LLM traces pruned to maxLLMTraceFiles (2) without evicting regular session traces
+        let remainingLLM = try fm.contentsOfDirectory(atPath: sessionsDir.path)
+            .filter { $0.hasSuffix("-llm.jsonl") }
+        let remainingRegular = try fm.contentsOfDirectory(atPath: sessionsDir.path)
+            .filter { $0.hasSuffix(".jsonl") && !$0.hasSuffix("-llm.jsonl") }
+        #expect(remainingLLM.count == 2)
+        #expect(!remainingLLM.contains("2026-01-01_00-00-00_seed0001-llm.jsonl"))
+        #expect(!remainingLLM.contains("2026-01-02_00-00-00_seed0002-llm.jsonl"))
+        #expect(remainingRegular.contains("2026-01-01_00-00-00_reg0001.jsonl"))
+    }
 }
