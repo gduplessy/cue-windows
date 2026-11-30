@@ -141,15 +141,24 @@ public enum PromptTemplates {
         appName: String,
         initialContext: String,
         now: Date = Date(),
+        timeZone: TimeZone = .current,
         vocabularyTerms: [String] = []
     ) -> String {
-        let iso = ISO8601DateFormatter().string(from: now)
+        let localFormatter = ISO8601DateFormatter()
+        localFormatter.timeZone = timeZone
+        localFormatter.formatOptions = [.withInternetDateTime]
+
+        let localISO = localFormatter.string(from: now)
+        let windowStartISO = localFormatter.string(from: now.addingTimeInterval(-30 * 60))
+        let windowEndISO = localFormatter.string(from: now.addingTimeInterval(60 * 60))
+        let tzAbbr = timeZone.abbreviation(for: now) ?? timeZone.identifier
+        let tzLabel = tzAbbr == timeZone.identifier ? timeZone.identifier : "\(timeZone.identifier), \(tzAbbr)"
         let vocabSection = vocabularyHintBlock(from: vocabularyTerms).map { "\($0)\n" } ?? ""
         return """
-        A call just started (detected app: \(appName), current local time: \(iso)).
+        A call just started (detected app: \(appName), current local time: \(localISO) [\(tzLabel)]).
         \(vocabSection)\(initialContext.isEmpty ? "" : "Initial transcript snippet:\n<LIVE_TRANSCRIPT>\n\(initialContext)\n</LIVE_TRANSCRIPT>\n")
         Execute in 2 turns (<6s target):
-        - Turn 1 (Fast Parallel Fan-Out): Stick to fast calendar (around \(iso)) and today's notes/tasks lookups IN PARALLEL in one turn with compact bounded output to identify who is on this call and the highest-signal background context. Skip slow semantic/vector searches and multi-skill discovery chains. Use plain outputs or defensive JSON parsing so `null` or empty fields never trigger shell errors.
+        - Turn 1 (Fast Parallel Fan-Out): Stick to fast calendar (window \(windowStartISO) to \(windowEndISO), local time \(localISO) [\(tzLabel)]) and today's notes/tasks lookups IN PARALLEL in one turn with compact bounded output to identify who is on this call and the highest-signal background context. Skip slow semantic/vector searches and multi-skill discovery chains. Use plain outputs or defensive JSON parsing so `null` or empty fields never trigger shell errors.
         - Turn 2 (Final JSON): Return the JSON dossier immediately. If no calendar event or match is found, return a minimal JSON dossier without inventing facts and leave `"attendees": []` empty (never put error messages or tool-auth notes inside `attendees`).
 
         Return ONLY raw JSON matching:

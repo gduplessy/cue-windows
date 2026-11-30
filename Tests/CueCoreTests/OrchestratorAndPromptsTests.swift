@@ -526,4 +526,23 @@ struct OrchestratorAndPromptsTests {
         #expect(orchestrator.lastReport == nil)
         #expect(orchestrator.hasClearableUIContent == false)
     }
+
+    @Test("PromptTemplates.preCallBriefPrompt formats local timestamp with timezone offset and calendar window")
+    func preCallBriefPromptUsesLocalizedTimeZone() {
+        let fixedUTCDate = Date(timeIntervalSince1970: 1_796_073_134) // 2026-11-30T21:12:14Z
+        let chicago = TimeZone(identifier: "America/Chicago")!
+
+        let prompt = PromptTemplates.preCallBriefPrompt(
+            appName: "Zoom",
+            initialContext: "",
+            now: fixedUTCDate,
+            timeZone: chicago
+        )
+
+        #expect(prompt.contains("2026-11-30T15:12:14-06:00"))
+        #expect(prompt.contains("America/Chicago"))
+        #expect(prompt.contains("2026-11-30T14:42:14-06:00"))
+        #expect(prompt.contains("2026-11-30T16:12:14-06:00"))
+        #expect(!prompt.contains("2026-11-30T21:12:14Z"))
+    }
 }

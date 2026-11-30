@@ -272,7 +272,7 @@ struct CallDetectedBannerView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .hudPanelChrome(tintOpacity: 0.14)
+        .hudPanelChrome()
     }
 
     @ViewBuilder

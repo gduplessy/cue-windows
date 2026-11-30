@@ -57,7 +57,7 @@ enum HUDTheme {
 
 struct HUDPanelBackgroundModifier: ViewModifier {
     var cornerRadius: CGFloat = HUDTheme.panelCornerRadius
-    var tintOpacity: Double = 0.16
+    var tintOpacity: Double = 0.36
 
     func body(content: Content) -> some View {
         content
@@ -79,7 +79,7 @@ struct HUDPanelBackgroundModifier: ViewModifier {
 extension View {
     func hudPanelChrome(
         cornerRadius: CGFloat = HUDTheme.panelCornerRadius,
-        tintOpacity: Double = 0.16
+        tintOpacity: Double = 0.36
     ) -> some View {
         modifier(HUDPanelBackgroundModifier(cornerRadius: cornerRadius, tintOpacity: tintOpacity))
     }
