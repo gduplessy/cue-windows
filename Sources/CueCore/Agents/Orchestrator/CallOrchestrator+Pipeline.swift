@@ -202,6 +202,7 @@ extension CallOrchestrator {
         isCoachingTurnActive = true
         let turnStart = Date()
         do {
+            let singleChannelRoomAudio = await contextStore.isSingleChannelMicOnly()
             let rawText: String
             if let persistent = persistentCoachSession, currentSettings.backendChoice != .codexOnly {
                 let genBefore = await persistent.currentGeneration()
@@ -213,7 +214,8 @@ extension CallOrchestrator {
                 let prompt = PromptTemplates.fastCoachDeltaTurnPrompt(
                     newContextUpdates: deltaContext,
                     newDelta: delta,
-                    extractedFocus: quickFocusForTier1
+                    extractedFocus: quickFocusForTier1,
+                    singleChannelRoomAudio: singleChannelRoomAudio
                 )
                 rawText = try await persistent.sendTurn(prompt, timeoutSeconds: 25)
                 let genAfter = await persistent.currentGeneration()
@@ -229,7 +231,8 @@ extension CallOrchestrator {
                 let prompt = PromptTemplates.fastCoachTurnPrompt(
                     contextDigest: digest,
                     recentTail: tail,
-                    newDelta: delta
+                    newDelta: delta,
+                    singleChannelRoomAudio: singleChannelRoomAudio
                 )
                 let backend = makeBackend(for: .fastCoach, settings: currentSettings)
                 let req = AgentRunRequest(
@@ -333,11 +336,15 @@ extension CallOrchestrator {
 
         let currentSettings = settingsStore.settings
         let digest = await contextStore.renderContextDigest(maxRecentLines: 35)
+        let singleChannelRoomAudio = await contextStore.isSingleChannelMicOnly()
         let backend = makeBackend(for: .preemptor, settings: currentSettings)
 
         let req = AgentRunRequest(
             role: .preemptor,
-            prompt: PromptTemplates.preemptorPrompt(contextDigest: digest),
+            prompt: PromptTemplates.preemptorPrompt(
+                contextDigest: digest,
+                singleChannelRoomAudio: singleChannelRoomAudio
+            ),
             systemPrompt: PromptTemplates.preemptorSystem(settings: currentSettings),
             allowTools: false,
             readOnly: true,

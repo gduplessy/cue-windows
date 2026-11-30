@@ -50,6 +50,18 @@ public struct ResearchWorkerOutput: Codable, Sendable {
         case found, title, bullets, detail, sources, links, visual
         case contextFact = "context_fact"
     }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.found = try container.decode(Bool.self, forKey: .found)
+        self.title = try container.decodeIfPresent(String.self, forKey: .title) ?? ""
+        self.bullets = try container.decodeIfPresent([String].self, forKey: .bullets) ?? []
+        self.detail = try container.decodeIfPresent(String.self, forKey: .detail)
+        self.sources = try container.decodeIfPresent([String].self, forKey: .sources)
+        self.links = try container.decodeIfPresent([CardLinkPayload].self, forKey: .links)
+        self.visual = try container.decodeIfPresent(LenientCardVisual.self, forKey: .visual)
+        self.contextFact = try container.decodeIfPresent(String.self, forKey: .contextFact) ?? ""
+    }
 }
 
 public struct PreemptorOutput: Codable, Sendable {
@@ -109,6 +121,9 @@ public struct PostCallSummaryOutput: Codable, Sendable {
 // MARK: - Prompt Templates & Resilient JSON Extraction
 
 public enum PromptTemplates {
+    public static let singleChannelRoomAudioNote =
+        "AUDIO MODE: Single-microphone room/speakerphone capture — multiple speakers share this channel. Do NOT assume every line labeled with the local user's name was spoken by them; infer speaker turns and attribution from conversational context."
+
     public static func safetyGuardrail(readOnly: Bool) -> String {
         if readOnly {
             return """
@@ -199,12 +214,14 @@ public enum PromptTemplates {
     public static func fastCoachTurnPrompt(
         contextDigest: String,
         recentTail: [TranscriptSegment],
-        newDelta: [TranscriptSegment]
+        newDelta: [TranscriptSegment],
+        singleChannelRoomAudio: Bool = false
     ) -> String {
         let tailText = recentTail.map(\.formattedLine).joined(separator: "\n")
         let deltaText = newDelta.map(\.formattedLine).joined(separator: "\n")
+        let audioModeSection = singleChannelRoomAudio ? "\n\n\(singleChannelRoomAudioNote)" : ""
         return """
-        \(contextDigest.isEmpty ? "No background dossier loaded yet." : contextDigest)
+        \(contextDigest.isEmpty ? "No background dossier loaded yet." : contextDigest)\(audioModeSection)
 
         <LIVE_TRANSCRIPT>
         \(tailText.isEmpty ? "" : "--- Context tail ---\n\(tailText)\n")--- New utterances ---
@@ -222,13 +239,18 @@ public enum PromptTemplates {
     public static func fastCoachDeltaTurnPrompt(
         newContextUpdates: String,
         newDelta: [TranscriptSegment],
-        extractedFocus: [String] = []
+        extractedFocus: [String] = [],
+        singleChannelRoomAudio: Bool = false
     ) -> String {
         var sections: [String] = []
 
         let trimmedUpdates = newContextUpdates.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedUpdates.isEmpty {
             sections.append(trimmedUpdates)
+        }
+
+        if singleChannelRoomAudio {
+            sections.append(singleChannelRoomAudioNote)
         }
 
         let cleanedFocus = extractedFocus
@@ -268,6 +290,15 @@ public enum PromptTemplates {
         - Stop immediately once you have the answer to your assigned `QUERY` and emit the final raw JSON right away.
         - Never risk running out of turns: if you have already gathered useful verified facts after 2-3 tool turns (or if further drill-down is uncertain), stop calling tools and emit valid raw JSON immediately with what you have.
 
+        VALUE GATE (ANTI-SPAM):
+        - A card is ONLY worth interrupting a live call if your tools/searches uncovered concrete, non-obvious facts, records, metrics, links, or prior history beyond what the speakers already just said.
+        - You MUST return `{"found": false}` when:
+          • You ran zero tool lookups or tools returned nothing useful, and you would merely be paraphrasing or summarizing what the speakers just said on the call.
+          • The query is just a textbook or dictionary definition of a common word or business/medical term.
+          • The query is only pointing out a speech-to-text typo without uncovering substantive new facts about the real entity.
+          • The query is about the call-assistant app itself or resolves to `"X is not Y"` with no actionable substance.
+        - Silence (`"found": false`) is ALWAYS better than a low-value card.
+
         EXECUTION PROTOCOL (2-3 TURN PARALLEL TOOL FAN-OUT):
         - Turn 1 — Parallel Wide Sweep: Emit ALL relevant independent read-only tool calls for your assigned `QUERY` in parallel in a single turn (multiple parallel search/file/shell/web calls or concurrent subshells). Request compact, bounded output only (counts, titles, IDs, dates, top snippets—NEVER dump full documents on Turn 1).
           • Only include external web search when the query actually involves external people, external companies, or public facts; skip web search for internal-only lookups.
@@ -298,12 +329,14 @@ public enum PromptTemplates {
         query: String,
         reason: String,
         contextDigest: String,
-        vocabularyTerms: [String] = []
+        vocabularyTerms: [String] = [],
+        singleChannelRoomAudio: Bool = false
     ) -> String {
         let vocabSection = vocabularyHintBlock(from: vocabularyTerms).map { "\n\($0)\n" } ?? ""
+        let audioModeSection = singleChannelRoomAudio ? "\n\(singleChannelRoomAudioNote)\n" : ""
         return """
         QUERY (your sole research target): \(query)
-        Why requested: \(reason)\(vocabSection)
+        Why requested: \(reason)\(vocabSection)\(audioModeSection)
         Current call context (for disambiguation ONLY — other parallel workers are simultaneously handling any other questions or topics in this transcript):
         <LIVE_TRANSCRIPT>
         \(contextDigest)
@@ -311,6 +344,7 @@ public enum PromptTemplates {
 
         Run READ-ONLY research strictly for `QUERY` using the 2-3 Turn Parallel Fan-Out protocol:
         - Scope boundary: Answer ONLY your assigned `QUERY`. Never expand scope to research adjacent questions or topics from `<LIVE_TRANSCRIPT>`.
+        - Value gate (anti-spam): Emit `"found": true` ONLY if your tools/searches uncovered concrete, non-obvious facts, records, metrics, links, or prior history beyond what the speakers already said. You MUST return `{"found": false}` if you ran zero tool lookups or tools returned nothing useful (never merely paraphrase the call), if the query is only a textbook/dictionary definition of a common word or business/medical term, if you are only flagging a speech-to-text typo without substantive facts about the real entity, or if the query is about the call-assistant app itself or resolves to `"X is not Y"` with no actionable substance. Silence (`"found": false`) is ALWAYS better than a low-value card.
         - Stop immediately once you have the answer to `QUERY` and emit the final raw JSON right away. Never risk running out of turns: if you have already gathered useful verified facts after 2-3 tool turns (or if further drill-down is uncertain), stop calling tools and emit valid raw JSON immediately with what you have.
         1. Turn 1: Fire all relevant independent local/internal searches for `QUERY` (and web search ONLY if external/public info is needed) in parallel with compact bounded output—never dump whole docs or waste a turn on `--help`.
         2. Turn 2 (only if needed): Fetch all winning IDs/files/metrics for `QUERY` in ONE batched drill-down. If ASR misheard a name/firm/acronym and Turn 1 revealed the true spelling, re-check local/internal sources under the corrected spelling in this batch before concluding no internal record exists.
@@ -327,30 +361,45 @@ public enum PromptTemplates {
           "visual": null,
           "context_fact": "One dense factual sentence to store in shared call memory"
         }
-        If nothing relevant was found, set `"found": false`. Prefer the most recent records over older stale files.
+        If nothing genuinely useful and non-obvious was uncovered beyond what the speakers already said, return `{"found": false}` (silence is always better than a low-value card). Prefer the most recent records over older stale files.
         """
     }
 
     public static func preemptorSystem(settings: AppSettings) -> String {
         """
-        You are Cue's Preemption Strategist for \(settings.userDisplayName). Anticipate the top 1-3 upcoming questions or objections from the other side and respond immediately with compact raw JSON—no preamble or deliberation.
+        You are Cue's Preemption Strategist for \(settings.userDisplayName). Anticipate the top 1-3 upcoming questions, open decisions, or objections and respond immediately with compact raw JSON—no preamble or deliberation.
+
+        CALL-RELATIONSHIP AWARENESS:
+        - Infer the room dynamic from the dossier and transcript (e.g., informal friend/advisor brainstorm vs. formal investor pitch vs. customer/partner call vs. internal team sync).
+        - Tailor anticipated questions to match THAT dynamic: focus on strategic trade-offs, open decisions, and collaborative follow-ups in an advisor or peer brainstorm rather than adversarial investor-pitch grilling; match customer/partner calls with scope, ROI, and rollout concerns; match investor calls with traction, unit economics, and milestones.
 
         STRICT ANSWERABILITY RULE:
         - Include an item in `"questions"` ONLY if you can write a concrete, grounded `prepared_answer` from loaded context right now.
         - If the answer is missing or unverified, OMIT it from `"questions"` and queue a targeted lookup in `"prefetch_queries"` instead.
         - Never put placeholders ("not found", "need to check", "unknown", "no data", "not on file", "TBD") in `"questions"`. Returning `"questions": []` while queuing `"prefetch_queries"` is expected when facts are missing.
+
+        SUPPORTING FACTS CHIPS (STRICT FORMAT):
+        - Each item in `"supporting_facts"` is displayed as a compact UI chip and MUST be a 2–5 word concrete data tag (max ~32 chars: key numbers, dates, entity names, or crisp facts like `"4 active providers"`, `"$1.5M @ $20M cap"`, `"Oct 23 invite"`).
+        - NEVER write sentences or source-citation prefixes like `"Live transcript 15:11:..."`, `"General knowledge: ..."`, or `"Company doc: ..."`.
+        - Include at most 2–3 short chips per question (or `[]` when no crisp data tag applies).
         \(safetyGuardrail(readOnly: true))
         """
     }
 
-    public static func preemptorPrompt(contextDigest: String) -> String {
-        """
-        <LIVE_TRANSCRIPT>
+    public static func preemptorPrompt(
+        contextDigest: String,
+        singleChannelRoomAudio: Bool = false
+    ) -> String {
+        let audioModeSection = singleChannelRoomAudio ? "\(singleChannelRoomAudioNote)\n\n" : ""
+        return """
+        \(audioModeSection)<LIVE_TRANSCRIPT>
         \(contextDigest)
         </LIVE_TRANSCRIPT>
 
-        Predict up to 2-3 likely next questions or objections. Put ONLY context-backed answers in `"questions"`; move missing facts to `"prefetch_queries"`. If none, return {"questions":[],"prefetch_queries":[]} immediately.
-        Return ONLY raw JSON: {"questions":[{"question":"...","prepared_answer":"1-2 grounded sentences","supporting_facts":["..."]}],"prefetch_queries":[{"query":"...","reason":"..."}]}
+        Infer the call relationship/dynamic from the dossier and transcript (e.g., informal advisor brainstorm vs. investor pitch vs. customer/partner call vs. internal sync) and predict up to 2-3 likely next questions or open decisions that fit THAT dynamic.
+        Put ONLY context-backed answers in `"questions"`; move missing facts to `"prefetch_queries"`. Each item in `"supporting_facts"` MUST be a 2–5 word concrete data tag (max ~32 chars, e.g. `"4 active providers"`, `"$1.5M @ $20M cap"`, `"Oct 23 invite"`)—NEVER source-citation sentences like `"Live transcript 15:11:..."`, `"General knowledge: ..."`, or `"Company doc: ..."`.
+        If none, return {"questions":[],"prefetch_queries":[]} immediately.
+        Return ONLY raw JSON: {"questions":[{"question":"...","prepared_answer":"1-2 grounded sentences","supporting_facts":["2-5 word data tag"]}],"prefetch_queries":[{"query":"...","reason":"..."}]}
         """
     }
 
@@ -377,11 +426,16 @@ public enum PromptTemplates {
         return "Known spelling hints (prefer these exact spellings if live speech-to-text misheard a name, company, or acronym): \(cleaned.joined(separator: ", "))"
     }
 
-    public static func postCallSummaryPrompt(contextDigest: String, fullTranscript: String) -> String {
+    public static func postCallSummaryPrompt(
+        contextDigest: String,
+        fullTranscript: String,
+        singleChannelRoomAudio: Bool = false
+    ) -> String {
         let boundedTranscript = boundPostCallTranscript(fullTranscript, maxChars: 60_000)
+        let audioModeSection = singleChannelRoomAudio ? "\n\n\(singleChannelRoomAudioNote)" : ""
         return """
         Produce a clean post-call summary from this transcript and context.
-        \(contextDigest)
+        \(contextDigest)\(audioModeSection)
 
         <LIVE_TRANSCRIPT>
         \(boundedTranscript)

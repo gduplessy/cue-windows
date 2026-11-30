@@ -8,6 +8,7 @@ extension CallOrchestrator {
         let allSegments = await contextStore.allSegments()
         let currentDossier = await contextStore.currentDossier()
         let digest = await contextStore.renderContextDigest(maxRecentLines: 50)
+        let singleChannelRoomAudio = await contextStore.isSingleChannelMicOnly()
         let currentSettings = settingsStore.settings
 
         var summaryTitle = currentDossier?.meetingTitle ?? activeCallName
@@ -20,7 +21,11 @@ extension CallOrchestrator {
             let backend = makeBackend(for: .postCallSummary, settings: currentSettings)
             let req = AgentRunRequest(
                 role: .postCallSummary,
-                prompt: PromptTemplates.postCallSummaryPrompt(contextDigest: digest, fullTranscript: fullTranscript),
+                prompt: PromptTemplates.postCallSummaryPrompt(
+                    contextDigest: digest,
+                    fullTranscript: fullTranscript,
+                    singleChannelRoomAudio: singleChannelRoomAudio
+                ),
                 systemPrompt: PromptTemplates.safetyGuardrail(readOnly: true),
                 allowTools: false,
                 readOnly: true,

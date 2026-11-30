@@ -42,13 +42,89 @@ public actor CallContextStore {
         "find", "lookup", "search", "recent", "call", "meeting", "question", "questions"
     ]
 
+    /// Generic bio/profile/lookup modifiers that do NOT represent a distinct specific metric or subtopic
+    /// when attached to a named entity (e.g. "Jordan Miller background" vs "Jordan Millar prior emails").
+    private static let genericEntityLookupTokens: Set<String> = [
+        "background", "bio", "biography", "profile", "overview", "summary", "brief", "briefing",
+        "history", "context", "relationship", "connection", "intro", "introduction", "contact",
+        "role", "title", "position", "company", "firm", "fund", "organization", "org",
+        "person", "founder", "partner", "ceo", "executive", "investor", "advisor", "portfolio",
+        "crm", "email", "emails", "thread", "threads", "message", "messages",
+        "note", "notes", "past", "prior", "previous", "last", "latest", "current", "status", "update",
+        "mention", "mentioned", "discussion", "discussed", "talk", "talked", "said"
+    ]
+
+    /// Generic organization suffixes that join an adjacent proper noun to form an org phrase
+    /// (e.g. "Vance Capital", "Northwind Health") without acting as standalone matching keys.
+    private static let genericOrgSuffixes: Set<String> = [
+        "capital", "ventures", "venture", "partners", "partner", "corp", "corporation",
+        "inc", "incorporated", "llc", "ltd", "limited", "group", "labs", "lab",
+        "holdings", "company", "co", "technologies", "technology", "tech", "solutions",
+        "systems", "health", "healthcare", "bio", "med", "medical", "care", "cloud",
+        "data", "software", "digital", "media", "studio", "studios", "global",
+        "international", "financial", "bank", "insurance", "advisors", "consulting",
+        "analytics", "security", "networks", "network", "fund", "funds", "ai"
+    ]
+
+    /// Generic uppercase business/tech/calendar acronyms that should not be treated as proper-noun entities.
+    private static let genericAcronyms: Set<String> = [
+        "arr", "mrr", "nrr", "grr", "cac", "ltv", "ebitda", "roi", "kpi", "okr",
+        "sla", "api", "sdk", "crm", "erp", "pr", "mr", "ui", "ux", "qa", "hr", "it",
+        "ai", "ml", "llm", "ceo", "cto", "cfo", "coo", "cmo", "cpo", "vp", "svp", "evp",
+        "gm", "pm", "em", "ic", "nda", "msa", "sow", "loi", "mou", "ipo", "pe", "vc",
+        "lp", "gp", "faq", "pdf", "csv", "json", "sql", "url", "us", "usa", "uk", "eu",
+        "q1", "q2", "q3", "q4", "fy", "yoy", "mom", "qoq", "ytd", "mtd",
+        "tbd", "tba", "asap", "fyi", "eod", "eow", "eta", "ooo", "pto", "b2b", "b2c", "d2c", "smb"
+    ]
+
+    /// Common non-entity words that frequently appear capitalized at the start of a query.
+    private static let commonNonEntityWords: Set<String> = [
+        "enterprise", "tier", "pricing", "price", "revenue", "margin", "budget", "runway",
+        "burn", "churn", "valuation", "raise", "funding", "series", "round", "seed",
+        "investors", "customer", "customers", "client", "clients", "user", "users",
+        "count", "growth", "forecast", "metric", "metrics", "benchmark", "benchmarks",
+        "contract", "contracts", "proposal", "agreement", "renewal", "renewals",
+        "invoice", "invoices", "deal", "deals", "pipeline", "roadmap", "milestone", "milestones",
+        "launch", "timeline", "deadline", "schedule", "calendar", "invite",
+        "quarterly", "annual", "monthly", "weekly", "daily", "next", "new", "open",
+        "active", "total", "average", "top", "best", "key", "main", "primary",
+        "compare", "comparison", "vs", "versus", "product", "products", "feature", "features",
+        "vendor", "vendors", "competitor", "competitors", "market", "sales", "marketing",
+        "engineering", "design", "legal", "finance", "operations", "clinical", "medical",
+        "compliance", "security", "audit", "review", "board", "team", "headcount",
+        "hiring", "candidate", "equity", "option", "options", "stock", "shares",
+        "cap", "table", "term", "terms", "sheet", "deck", "slides", "memo",
+        "doc", "docs", "document", "documents", "report", "spec", "architecture",
+        "database", "repo", "commit", "ticket", "issue", "response", "guarantees", "saas",
+        "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+        "january", "february", "march", "april", "may", "june", "july", "august",
+        "september", "october", "november", "december",
+        "why", "can", "could", "would", "should", "will", "tell", "show", "get",
+        "list", "give", "explain", "define", "yes", "no"
+    ]
+
+    private struct QueryEntity: Equatable, Sendable {
+        let phrase: String
+        let allTokens: [String]
+        let coreTokens: [String]
+    }
+
+    private struct QuerySignature: Sendable {
+        let raw: String
+        let tokens: Set<String>
+        let entities: [QueryEntity]
+        let specificTopics: Set<String>
+    }
+
     private var finalizedSegments: [TranscriptSegment] = []
+    private var localMicSegmentCount: Int = 0
+    private var remoteSystemSegmentCount: Int = 0
     private var droppedSegmentCount: Int = 0
     private var lastCoachedSegmentCount: Int = 0
     private var dossier: CallDossier?
     private var findings: [ResearchFinding] = []
     private var droppedFindingCount: Int = 0
-    private var dispatchedQueries: [(raw: String, tokens: Set<String>)] = []
+    private var dispatchedQueries: [QuerySignature] = []
     private var inFlightQueries: [UUID: String] = [:]
     private var referencedLinks: [CardLink] = []
     private var referencedLinkKeys: Set<String> = []
@@ -63,6 +139,8 @@ public actor CallContextStore {
 
     public func reset() {
         finalizedSegments = []
+        localMicSegmentCount = 0
+        remoteSystemSegmentCount = 0
         droppedSegmentCount = 0
         lastCoachedSegmentCount = 0
         dossier = nil
@@ -82,6 +160,12 @@ public actor CallContextStore {
 
     public func appendFinalSegment(_ segment: TranscriptSegment) {
         finalizedSegments.append(segment)
+        switch segment.channel {
+        case .localMic:
+            localMicSegmentCount += 1
+        case .remoteSystem:
+            remoteSystemSegmentCount += 1
+        }
         if finalizedSegments.count > Self.maxStoredSegments {
             let overflow = finalizedSegments.count - Self.maxStoredSegments
             finalizedSegments.removeFirst(overflow)
@@ -92,7 +176,13 @@ public actor CallContextStore {
 
     public func removeSegment(id: UUID) {
         if let idx = finalizedSegments.firstIndex(where: { $0.id == id }) {
-            finalizedSegments.remove(at: idx)
+            let removed = finalizedSegments.remove(at: idx)
+            switch removed.channel {
+            case .localMic:
+                localMicSegmentCount = max(0, localMicSegmentCount - 1)
+            case .remoteSystem:
+                remoteSystemSegmentCount = max(0, remoteSystemSegmentCount - 1)
+            }
             if idx < lastCoachedSegmentCount {
                 lastCoachedSegmentCount = max(0, lastCoachedSegmentCount - 1)
             }
@@ -101,6 +191,14 @@ public actor CallContextStore {
 
     public func allSegments() -> [TranscriptSegment] {
         finalizedSegments
+    }
+
+    /// Returns `true` when at least `minimumLocalSegments` `.localMic` segments have been recorded
+    /// and zero `.remoteSystem` segments exist — indicating an in-person or speakerphone room call
+    /// where multiple speakers share the microphone channel.
+    public func isSingleChannelMicOnly(minimumLocalSegments: Int = 6) -> Bool {
+        let threshold = max(1, minimumLocalSegments)
+        return localMicSegmentCount >= threshold && remoteSystemSegmentCount == 0
     }
 
     public func setDossier(_ dossier: CallDossier) {
@@ -162,17 +260,23 @@ public actor CallContextStore {
         return (delta, tail)
     }
 
-    /// Prevents spawning duplicate or semantically overlapping research workers for the same topic.
-    public func registerResearchQueryIfNew(_ query: String) -> Bool {
-        let tokens = Self.semanticTokens(query)
-        guard !tokens.isEmpty else { return false }
+    /// Returns `true` when `query` semantically or entity-wise overlaps any already-dispatched
+    /// or currently in-flight research query in this call.
+    public func hasOverlappingResearchQuery(_ query: String) -> Bool {
+        let candidate = Self.querySignature(for: query)
+        guard !candidate.tokens.isEmpty else { return false }
+        return hasOverlappingSignature(candidate)
+    }
 
-        for existing in dispatchedQueries {
-            if Self.areQueriesOverlapping(tokens, existing.tokens) {
-                return false
-            }
+    /// Prevents spawning duplicate or semantically/entity-overlapping research workers for the same topic.
+    public func registerResearchQueryIfNew(_ query: String) -> Bool {
+        let candidate = Self.querySignature(for: query)
+        guard !candidate.tokens.isEmpty else { return false }
+
+        if hasOverlappingSignature(candidate) {
+            return false
         }
-        dispatchedQueries.append((raw: query, tokens: tokens))
+        dispatchedQueries.append(candidate)
         if dispatchedQueries.count > Self.maxDispatchedQueries {
             dispatchedQueries.removeFirst(dispatchedQueries.count - Self.maxDispatchedQueries)
         }
@@ -185,6 +289,21 @@ public actor CallContextStore {
         let tokens = Self.semanticTokens(query)
         guard !tokens.isEmpty else { return }
         dispatchedQueries.removeAll { $0.raw == query || $0.tokens == tokens }
+    }
+
+    private func hasOverlappingSignature(_ candidate: QuerySignature) -> Bool {
+        for existing in dispatchedQueries {
+            if Self.areSignaturesOverlapping(candidate, existing) {
+                return true
+            }
+        }
+        for activeRaw in inFlightQueries.values {
+            let activeSig = Self.querySignature(for: activeRaw)
+            if !activeSig.tokens.isEmpty, Self.areSignaturesOverlapping(candidate, activeSig) {
+                return true
+            }
+        }
+        return false
     }
 
     /// Anti-spam & deduplication check for Fast Coach tips.
@@ -427,12 +546,405 @@ public actor CallContextStore {
         return jaccard >= 0.40 || (overlap >= 2 && containment >= 0.60)
     }
 
+    /// Full query-level overlap check combining semantic token Jaccard/containment with
+    /// normalized entity extraction and fuzzy/phonetic matching for ASR proper-noun variants.
+    public static func areQueriesOverlapping(_ queryA: String, _ queryB: String) -> Bool {
+        let sigA = querySignature(for: queryA)
+        let sigB = querySignature(for: queryB)
+        guard !sigA.tokens.isEmpty, !sigB.tokens.isEmpty else { return false }
+        return areSignaturesOverlapping(sigA, sigB)
+    }
+
+    /// Extracts normalized proper-noun entity phrases from a research query (e.g. `"jordan miller"`, `"vance capital"`).
+    public static func extractEntityKeys(_ text: String) -> [String] {
+        extractEntities(from: text).map(\.phrase)
+    }
+
+    /// Computes Levenshtein edit distance between two strings (over Unicode scalars).
+    public static func levenshteinDistance(_ a: String, _ b: String) -> Int {
+        if a == b { return 0 }
+        let aChars = Array(a.unicodeScalars)
+        let bChars = Array(b.unicodeScalars)
+        if aChars.isEmpty { return bChars.count }
+        if bChars.isEmpty { return aChars.count }
+
+        var previous = Array(0...bChars.count)
+        var current = Array(repeating: 0, count: bChars.count + 1)
+
+        for i in 1...aChars.count {
+            current[0] = i
+            let aScalar = aChars[i - 1]
+            for j in 1...bChars.count {
+                let cost = aScalar == bChars[j - 1] ? 0 : 1
+                current[j] = min(
+                    previous[j] + 1,
+                    current[j - 1] + 1,
+                    previous[j - 1] + cost
+                )
+            }
+            swap(&previous, &current)
+        }
+
+        return previous[bChars.count]
+    }
+
+    /// Returns `true` when two normalized proper-noun tokens represent the same entity,
+    /// allowing Levenshtein edit-distance <= 1 (and phonetic ASR spelling variants)
+    /// for purely alphabetic tokens of length >= 5.
+    public static func areEntityTokensMatching(_ a: String, _ b: String) -> Bool {
+        if a == b { return true }
+        guard a.count >= 5, b.count >= 5 else { return false }
+        guard abs(a.count - b.count) <= 2 else { return false }
+        guard isASCIIAlpha(a), isASCIIAlpha(b) else { return false }
+
+        if levenshteinDistance(a, b) <= 1 {
+            return true
+        }
+
+        let normA = phoneticEntityKey(a)
+        let normB = phoneticEntityKey(b)
+        guard normA.count >= 4, normB.count >= 4, normA.first == normB.first else {
+            return false
+        }
+        return levenshteinDistance(normA, normB) <= 1
+    }
+
     public static func normalizeKey(_ text: String) -> String {
         text.lowercased()
             .components(separatedBy: CharacterSet.alphanumerics.inverted)
             .filter { !$0.isEmpty }
             .prefix(8)
             .joined(separator: " ")
+    }
+
+    // MARK: - Entity-Level Deduplication Helpers
+
+    private static func querySignature(for query: String) -> QuerySignature {
+        let tokens = semanticTokens(query)
+        let entities = extractEntities(from: query)
+        var entityTokenSet: Set<String> = []
+        for entity in entities {
+            for token in entity.allTokens {
+                entityTokenSet.insert(token)
+            }
+        }
+        let specificTopics = tokens.filter { token in
+            !entityTokenSet.contains(token) && !genericEntityLookupTokens.contains(token)
+        }
+        return QuerySignature(
+            raw: query,
+            tokens: tokens,
+            entities: entities,
+            specificTopics: specificTopics
+        )
+    }
+
+    private static func areSignaturesOverlapping(_ a: QuerySignature, _ b: QuerySignature) -> Bool {
+        if areQueriesOverlapping(a.tokens, b.tokens) {
+            return true
+        }
+
+        // Case 1: Both queries have extracted proper-noun entities
+        if !a.entities.isEmpty && !b.entities.isEmpty {
+            let matchedCount = countMatchedEntities(a.entities, b.entities)
+            guard matchedCount > 0 else { return false }
+
+            // 2+ matching entities target the same pair/group -> always collapse
+            if matchedCount >= 2 {
+                return true
+            }
+
+            // 1 primary entity matches: collapse unless there is a distinct specific metric/subtopic
+            if a.specificTopics.isEmpty && b.specificTopics.isEmpty {
+                return true
+            }
+            if !a.specificTopics.isEmpty && !b.specificTopics.isEmpty {
+                return !a.specificTopics.isDisjoint(with: b.specificTopics)
+            }
+            return false
+        }
+
+        // Case 2: Mixed capitalization — one query has capitalized entities, the other is all-lowercase
+        if !a.entities.isEmpty && b.entities.isEmpty {
+            return matchesEntitiesAgainstLowercase(entities: a.entities, entityTopics: a.specificTopics, lowercaseTokens: b.tokens)
+        }
+        if a.entities.isEmpty && !b.entities.isEmpty {
+            return matchesEntitiesAgainstLowercase(entities: b.entities, entityTopics: b.specificTopics, lowercaseTokens: a.tokens)
+        }
+
+        return false
+    }
+
+    private static func matchesEntitiesAgainstLowercase(
+        entities: [QueryEntity],
+        entityTopics: Set<String>,
+        lowercaseTokens: Set<String>
+    ) -> Bool {
+        var matchedEntities = 0
+        var consumedLowercaseTokens: Set<String> = []
+
+        for entity in entities {
+            var matchedCore = 0
+            var entityConsumed: Set<String> = []
+            for core in entity.coreTokens {
+                if let match = lowercaseTokens.first(where: { !genericEntityLookupTokens.contains($0) && areEntityTokensMatching(core, $0) }) {
+                    matchedCore += 1
+                    entityConsumed.insert(match)
+                }
+            }
+            let isFullMatch = matchedCore == entity.coreTokens.count && matchedCore > 0
+            let isUnambiguousPartialMatch: Bool = {
+                guard matchedCore >= 1, entity.coreTokens.count >= 2 else { return false }
+                let otherNonGeneric = lowercaseTokens.filter { token in
+                    !entityConsumed.contains(token) &&
+                    !genericEntityLookupTokens.contains(token) &&
+                    !genericOrgSuffixes.contains(token)
+                }
+                return otherNonGeneric.isEmpty
+            }()
+            if isFullMatch || isUnambiguousPartialMatch {
+                matchedEntities += 1
+                consumedLowercaseTokens.formUnion(entityConsumed)
+                for tok in entity.allTokens where lowercaseTokens.contains(tok) {
+                    consumedLowercaseTokens.insert(tok)
+                }
+            }
+        }
+
+        guard matchedEntities > 0 else { return false }
+        if matchedEntities >= 2 {
+            return true
+        }
+
+        let remainingLowercaseTopics = lowercaseTokens.filter { token in
+            !consumedLowercaseTokens.contains(token) &&
+            !genericEntityLookupTokens.contains(token) &&
+            !genericOrgSuffixes.contains(token)
+        }
+
+        if entityTopics.isEmpty && remainingLowercaseTopics.isEmpty {
+            return true
+        }
+        if !entityTopics.isEmpty && !remainingLowercaseTopics.isEmpty {
+            return !entityTopics.isDisjoint(with: remainingLowercaseTopics)
+        }
+        return false
+    }
+
+    private static func countMatchedEntities(_ listA: [QueryEntity], _ listB: [QueryEntity]) -> Int {
+        // Standard 1-to-1 entity matching
+        var usedB: Set<Int> = []
+        var matched = 0
+
+        for entityA in listA {
+            for (idxB, entityB) in listB.enumerated() where !usedB.contains(idxB) {
+                if entitiesMatch(entityA, entityB) {
+                    usedB.insert(idxB)
+                    matched += 1
+                    break
+                }
+            }
+        }
+
+        // If one query separated two entities (e.g. "Acme and Northwind") while the other wrote them
+        // adjacently ("Acme Northwind"), count distinct matched core tokens across the separated list.
+        if matched == 1 && max(listA.count, listB.count) >= 2 {
+            let separated = listA.count >= listB.count ? listA : listB
+            let combinedCoreTokens = (listA.count >= listB.count ? listB : listA).flatMap(\.coreTokens)
+            var usedCoreIndices: Set<Int> = []
+            var separatedMatched = 0
+            for entity in separated {
+                var matchedAll = !entity.coreTokens.isEmpty
+                var candidateIndices: [Int] = []
+                for core in entity.coreTokens {
+                    if let idx = combinedCoreTokens.indices.first(where: { !usedCoreIndices.contains($0) && areEntityTokensMatching(core, combinedCoreTokens[$0]) }) {
+                        candidateIndices.append(idx)
+                    } else {
+                        matchedAll = false
+                        break
+                    }
+                }
+                if matchedAll {
+                    for idx in candidateIndices { usedCoreIndices.insert(idx) }
+                    separatedMatched += 1
+                }
+            }
+            matched = max(matched, separatedMatched)
+        }
+
+        return matched
+    }
+
+    private static func entitiesMatch(_ e1: QueryEntity, _ e2: QueryEntity) -> Bool {
+        if e1.phrase == e2.phrase { return true }
+        guard !e1.coreTokens.isEmpty, !e2.coreTokens.isEmpty else { return false }
+
+        let shorter = e1.coreTokens.count <= e2.coreTokens.count ? e1.coreTokens : e2.coreTokens
+        let longer = e1.coreTokens.count <= e2.coreTokens.count ? e2.coreTokens : e1.coreTokens
+
+        // Every core token in the shorter entity must match a distinct core token in the longer entity.
+        // This lets "Miller" or "Millar" match "Jordan Miller" while keeping "Sam Chen" distinct from "Sam Rivera".
+        var usedLongerIndices: Set<Int> = []
+        for sToken in shorter {
+            guard let matchIdx = longer.indices.first(where: {
+                !usedLongerIndices.contains($0) && areEntityTokensMatching(sToken, longer[$0])
+            }) else {
+                return false
+            }
+            usedLongerIndices.insert(matchIdx)
+        }
+        return true
+    }
+
+    private static func extractEntities(from text: String) -> [QueryEntity] {
+        // Split on whitespace and slashes so "Acme/Northwind" yields two separate words.
+        let rawWords = text
+            .replacingOccurrences(of: "/", with: " / ")
+            .split(whereSeparator: \.isWhitespace)
+            .map(String.init)
+
+        var entities: [QueryEntity] = []
+        var seenPhrases: Set<String> = []
+        var currentTokens: [String] = []
+
+        func flushPhrase() {
+            guard !currentTokens.isEmpty else { return }
+            let phrase = currentTokens.joined(separator: " ")
+            let distinctive = currentTokens.filter { !genericOrgSuffixes.contains($0) }
+            let coreTokens = distinctive.isEmpty ? currentTokens : distinctive
+            if !distinctive.isEmpty && seenPhrases.insert(phrase).inserted {
+                entities.append(QueryEntity(phrase: phrase, allTokens: currentTokens, coreTokens: coreTokens))
+            }
+            currentTokens = []
+        }
+
+        for rawWord in rawWords {
+            if rawWord == "/" {
+                flushPhrase()
+                continue
+            }
+
+            let endsClause = rawWord.last.map { ",.;:!?)]".contains($0) } ?? false
+            var trimmed = rawWord.trimmingCharacters(in: CharacterSet.punctuationCharacters)
+            if trimmed.hasSuffix("'s") || trimmed.hasSuffix("\u{2019}s") {
+                trimmed = String(trimmed.dropLast(2))
+            } else if trimmed.hasSuffix("'") || trimmed.hasSuffix("\u{2019}") {
+                trimmed = String(trimmed.dropLast())
+            }
+
+            guard trimmed.count >= 2 else {
+                flushPhrase()
+                continue
+            }
+
+            let isCapitalized = isProperNounCased(trimmed)
+            guard isCapitalized else {
+                flushPhrase()
+                continue
+            }
+
+            let subTokens = trimmed.lowercased()
+                .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                .filter { $0.count >= 2 }
+
+            guard !subTokens.isEmpty else {
+                flushPhrase()
+                continue
+            }
+
+            if subTokens.count == 1, let single = subTokens.first {
+                if genericAcronyms.contains(single) || stopwords.contains(single) || commonNonEntityWords.contains(single) {
+                    flushPhrase()
+                    continue
+                }
+                if genericOrgSuffixes.contains(single) {
+                    if !currentTokens.isEmpty {
+                        currentTokens.append(single)
+                        if endsClause { flushPhrase() }
+                    }
+                    continue
+                }
+                if genericEntityLookupTokens.contains(single) {
+                    flushPhrase()
+                    continue
+                }
+                currentTokens.append(single)
+            } else {
+                // Hyphenated proper noun (e.g. "Bright-Star")
+                currentTokens.append(contentsOf: subTokens)
+            }
+
+            if endsClause {
+                flushPhrase()
+            }
+        }
+
+        flushPhrase()
+        return entities
+    }
+
+    private static func isProperNounCased(_ word: String) -> Bool {
+        guard let first = word.first else { return false }
+        if first.isUppercase {
+            return true
+        }
+        // Catch camelCase product/brand names like "iPhone" or "macOS"
+        return word.dropFirst().contains(where: \.isUppercase)
+    }
+
+    private static func isASCIIAlpha(_ text: String) -> Bool {
+        !text.isEmpty && text.unicodeScalars.allSatisfy { scalar in
+            (scalar.value >= 97 && scalar.value <= 122) || (scalar.value >= 65 && scalar.value <= 90)
+        }
+    }
+
+    /// Lightweight English ASR phonetic normalizer so homophone proper-noun misspellings
+    /// (e.g. "Keller"/"Kellar", "Smyth"/"Smith", "Vance"/"Vanse", or "ck"/"k" and "ey"/"ia" shifts)
+    /// converge to the same phonetic key without collapsing unrelated words.
+    private static func phoneticEntityKey(_ token: String) -> String {
+        var s = token.lowercased()
+        s = s.replacingOccurrences(of: "ph", with: "f")
+        s = s.replacingOccurrences(of: "sch", with: "sh")
+        s = s.replacingOccurrences(of: "ck", with: "k")
+        s = s.replacingOccurrences(of: "qu", with: "kw")
+
+        let scalars = Array(s.unicodeScalars)
+        var mapped: [UnicodeScalar] = []
+        mapped.reserveCapacity(scalars.count)
+        for idx in scalars.indices {
+            let ch = scalars[idx]
+            if ch == "c" {
+                let next: UnicodeScalar? = idx + 1 < scalars.count ? scalars[idx + 1] : nil
+                if next == "e" || next == "i" || next == "y" {
+                    mapped.append("s")
+                } else if next == "h" {
+                    mapped.append("c")
+                } else {
+                    mapped.append("k")
+                }
+            } else if ch == "y" && idx > 0 {
+                mapped.append("i")
+            } else {
+                mapped.append(ch)
+            }
+        }
+
+        var collapsed: [UnicodeScalar] = []
+        collapsed.reserveCapacity(mapped.count)
+        for ch in mapped {
+            if let last = collapsed.last {
+                if last == ch {
+                    continue
+                }
+                if (last == "e" && ch == "i") || (last == "i" && ch == "e") {
+                    collapsed[collapsed.count - 1] = "i"
+                    continue
+                }
+            }
+            collapsed.append(ch)
+        }
+
+        return String(String.UnicodeScalarView(collapsed))
     }
 
     private static func compactLine(_ text: String, maxChars: Int = 140) -> String {

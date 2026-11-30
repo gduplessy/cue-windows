@@ -50,6 +50,7 @@ extension CallOrchestrator {
 
             let digest = await self.contextStore.renderContextDigest(maxRecentLines: 15)
             let currentDossier = await self.contextStore.currentDossier()
+            let singleChannelRoomAudio = await self.contextStore.isSingleChannelMicOnly()
             guard self.state == .active, !Task.isCancelled else { return }
 
             let activeVocabulary = self.settingsStore.settings.mergedVocabularyTerms(dossier: currentDossier)
@@ -57,7 +58,8 @@ extension CallOrchestrator {
                 query: query,
                 reason: reason,
                 contextDigest: digest,
-                vocabularyTerms: activeVocabulary
+                vocabularyTerms: activeVocabulary,
+                singleChannelRoomAudio: singleChannelRoomAudio
             )
             let req = AgentRunRequest(
                 role: .researchWorker,

@@ -545,4 +545,246 @@ struct OrchestratorAndPromptsTests {
         #expect(prompt.contains("2026-11-30T16:12:14-06:00"))
         #expect(!prompt.contains("2026-11-30T21:12:14Z"))
     }
+
+    @Test("CallContextStore deduplicates phonetic/entity variants while preserving distinct subtopics, orgs, and people")
+    func entityAndPhoneticResearchDeduplication() async {
+        // 1. Phonetic / edit-distance surname variants collapse
+        #expect(CallContextStore.areQueriesOverlapping("Who is Jordan Millar?", "Jordan Miller background") == true)
+        #expect(CallContextStore.areQueriesOverlapping("Who is Elena Vance?", "Vanse Ventures") == true)
+        #expect(CallContextStore.areQueriesOverlapping("Who is Jordan Miller?", "jordan millar background") == true)
+
+        let phoneticStore = CallContextStore()
+        #expect(await phoneticStore.registerResearchQueryIfNew("Who is Jordan Millar?") == true)
+        #expect(await phoneticStore.registerResearchQueryIfNew("Jordan Miller background") == false)
+        #expect(await phoneticStore.registerResearchQueryIfNew("Who is Elena Vance?") == true)
+        #expect(await phoneticStore.registerResearchQueryIfNew("Vanse Ventures") == false)
+
+        // In-flight query overlap check catches phonetic variants before completion
+        let inFlightID = UUID()
+        await phoneticStore.markQueryInFlight(id: inFlightID, query: "Who is Priya Keller?")
+        #expect(await phoneticStore.hasOverlappingResearchQuery("Kellar background") == true)
+        await phoneticStore.markQueryFinished(id: inFlightID)
+        #expect(await phoneticStore.hasOverlappingResearchQuery("Kellar background") == false)
+
+        // 2. Distinct subtopics on the same company stay separate
+        let subtopicStore = CallContextStore()
+        #expect(await subtopicStore.registerResearchQueryIfNew("Acme revenue") == true)
+        #expect(await subtopicStore.registerResearchQueryIfNew("Acme investors") == true)
+        #expect(await subtopicStore.registerResearchQueryIfNew("Acme customer count") == true)
+        #expect(CallContextStore.areQueriesOverlapping("Acme revenue", "Acme investors") == false)
+        #expect(CallContextStore.areQueriesOverlapping("Acme revenue", "Acme customer count") == false)
+        #expect(CallContextStore.areQueriesOverlapping("Acme investors", "Acme customer count") == false)
+
+        // 3. Distinct orgs sharing a generic suffix and distinct people sharing a first name stay separate
+        let distinctStore = CallContextStore()
+        #expect(await distinctStore.registerResearchQueryIfNew("Apex Capital") == true)
+        #expect(await distinctStore.registerResearchQueryIfNew("Beacon Capital") == true)
+        #expect(CallContextStore.areQueriesOverlapping("Apex Capital", "Beacon Capital") == false)
+
+        #expect(await distinctStore.registerResearchQueryIfNew("Sam Chen") == true)
+        #expect(await distinctStore.registerResearchQueryIfNew("Sam Rivera") == true)
+        #expect(CallContextStore.areQueriesOverlapping("Sam Chen", "Sam Rivera") == false)
+
+        // 4. Multi-entity queries with 2+ matching entities collapse cleanly
+        let multiEntityStore = CallContextStore()
+        #expect(await multiEntityStore.registerResearchQueryIfNew("Acme Northwind partnership terms") == true)
+        #expect(await multiEntityStore.registerResearchQueryIfNew("Northwind and Acme integration timeline") == false)
+        #expect(
+            CallContextStore.areQueriesOverlapping(
+                "Jordan Miller Elena Vance intro",
+                "Jordan Millar and Elena Vanse meeting history"
+            ) == true
+        )
+    }
+
+    @Test("CallContextStore.isSingleChannelMicOnly detects mic-only room audio and resets cleanly")
+    func singleChannelRoomAudioDetection() async {
+        let store = CallContextStore()
+
+        // False with 0 through 5 local segments
+        #expect(await store.isSingleChannelMicOnly() == false)
+        var segmentIDs: [UUID] = []
+        for idx in 1...5 {
+            let segment = TranscriptSegment(channel: .localMic, text: "Local utterance \(idx)")
+            segmentIDs.append(segment.id)
+            await store.appendFinalSegment(segment)
+            #expect(await store.isSingleChannelMicOnly() == false)
+        }
+
+        // True once 6 local-only segments are recorded
+        let sixth = TranscriptSegment(channel: .localMic, text: "Local utterance 6")
+        await store.appendFinalSegment(sixth)
+        #expect(await store.isSingleChannelMicOnly() == true)
+
+        // Removing a local segment drops back below threshold
+        await store.removeSegment(id: sixth.id)
+        #expect(await store.isSingleChannelMicOnly() == false)
+
+        // Re-adding reaches threshold again
+        await store.appendFinalSegment(TranscriptSegment(channel: .localMic, text: "Local utterance 7"))
+        #expect(await store.isSingleChannelMicOnly() == true)
+
+        // Flips false as soon as 1 remoteSystem segment is appended
+        await store.appendFinalSegment(TranscriptSegment(channel: .remoteSystem, text: "Remote reply"))
+        #expect(await store.isSingleChannelMicOnly() == false)
+
+        // Resets cleanly on reset()
+        await store.reset()
+        #expect(await store.isSingleChannelMicOnly() == false)
+        for idx in 1...6 {
+            await store.appendFinalSegment(TranscriptSegment(channel: .localMic, text: "Fresh session \(idx)"))
+        }
+        #expect(await store.isSingleChannelMicOnly() == true)
+    }
+
+    @Test("ResearchWorkerOutput decodes bare {\"found\": false} cleanly with empty defaults")
+    func researchWorkerOutputBareNotFoundDecoding() {
+        let bare = PromptTemplates.decodeJSON(ResearchWorkerOutput.self, from: #"{"found":false}"#)
+        #expect(bare != nil)
+        #expect(bare?.found == false)
+        #expect(bare?.title == "")
+        #expect(bare?.bullets == [])
+        #expect(bare?.contextFact == "")
+        #expect(bare?.detail == nil)
+        #expect(bare?.sources == nil)
+        #expect(bare?.links == nil)
+        #expect(bare?.visual == nil)
+
+        let fenced = PromptTemplates.decodeJSON(
+            ResearchWorkerOutput.self,
+            from: """
+            ```json
+            {"found": false}
+            ```
+            """
+        )
+        #expect(fenced?.found == false)
+        #expect(fenced?.title == "")
+        #expect(fenced?.bullets == [])
+        #expect(fenced?.contextFact == "")
+    }
+
+    @Test("PromptTemplates enforces research value gate, single-channel injection, and crisp preemptor chips")
+    func promptQualityValueGateSingleChannelAndPreemptor() {
+        let settings = AppSettings.default
+        let sampleSegment = [TranscriptSegment(channel: .localMic, text: "Let's review the Q4 timeline.")]
+        let audioNote = PromptTemplates.singleChannelRoomAudioNote
+
+        // 1. Research worker anti-spam value gate
+        let researchSystem = PromptTemplates.researchWorkerSystem(settings: settings)
+        #expect(researchSystem.contains("VALUE GATE (ANTI-SPAM)"))
+        #expect(researchSystem.contains(#"{"found": false}"#))
+
+        let researchPromptDefault = PromptTemplates.researchWorkerPrompt(
+            query: "Acme Q4 renewal terms",
+            reason: "Mentioned on call",
+            contextDigest: "Discussed Q4 renewal"
+        )
+        let researchPromptRoom = PromptTemplates.researchWorkerPrompt(
+            query: "Acme Q4 renewal terms",
+            reason: "Mentioned on call",
+            contextDigest: "Discussed Q4 renewal",
+            singleChannelRoomAudio: true
+        )
+        #expect(researchPromptDefault.contains("Value gate (anti-spam)"))
+        #expect(researchPromptDefault.contains(#"{"found": false}"#))
+        #expect(!researchPromptDefault.contains(audioNote))
+        #expect(researchPromptRoom.contains(audioNote))
+
+        // 2. Single-channel room audio note across all remaining prompt builders
+        let coachTurnDefault = PromptTemplates.fastCoachTurnPrompt(
+            contextDigest: "Digest",
+            recentTail: [],
+            newDelta: sampleSegment
+        )
+        let coachTurnRoom = PromptTemplates.fastCoachTurnPrompt(
+            contextDigest: "Digest",
+            recentTail: [],
+            newDelta: sampleSegment,
+            singleChannelRoomAudio: true
+        )
+        #expect(!coachTurnDefault.contains(audioNote))
+        #expect(coachTurnRoom.contains(audioNote))
+
+        let coachDeltaDefault = PromptTemplates.fastCoachDeltaTurnPrompt(
+            newContextUpdates: "Updated context",
+            newDelta: sampleSegment
+        )
+        let coachDeltaRoom = PromptTemplates.fastCoachDeltaTurnPrompt(
+            newContextUpdates: "Updated context",
+            newDelta: sampleSegment,
+            singleChannelRoomAudio: true
+        )
+        #expect(!coachDeltaDefault.contains(audioNote))
+        #expect(coachDeltaRoom.contains(audioNote))
+
+        let preemptorDefault = PromptTemplates.preemptorPrompt(contextDigest: "Call digest")
+        let preemptorRoom = PromptTemplates.preemptorPrompt(contextDigest: "Call digest", singleChannelRoomAudio: true)
+        #expect(!preemptorDefault.contains(audioNote))
+        #expect(preemptorRoom.contains(audioNote))
+
+        let postCallDefault = PromptTemplates.postCallSummaryPrompt(
+            contextDigest: "Digest",
+            fullTranscript: "Jordan: Ready for Friday."
+        )
+        let postCallRoom = PromptTemplates.postCallSummaryPrompt(
+            contextDigest: "Digest",
+            fullTranscript: "Jordan: Ready for Friday.",
+            singleChannelRoomAudio: true
+        )
+        #expect(!postCallDefault.contains(audioNote))
+        #expect(postCallRoom.contains(audioNote))
+
+        // 3. Preemptor supporting_facts chip format & call-relationship awareness
+        let preemptorSystem = PromptTemplates.preemptorSystem(settings: settings)
+        #expect(preemptorSystem.contains("CALL-RELATIONSHIP AWARENESS"))
+        #expect(preemptorSystem.contains("SUPPORTING FACTS CHIPS"))
+        #expect(preemptorSystem.contains("2–5 word"))
+        #expect(preemptorSystem.contains("Live transcript"))
+
+        #expect(preemptorDefault.contains("call relationship/dynamic"))
+        #expect(preemptorDefault.contains("2–5 word"))
+        #expect(preemptorDefault.contains("Live transcript"))
+
+        // 4. Tier-0 QuestionExtractor strict information-gap bar
+        let extractorRules = AppleFoundationQuestionExtractor.systemInstructions
+        #expect(extractorRules.contains("HARD REJECT"))
+        #expect(extractorRules.contains("dictionary definitions"))
+        #expect(extractorRules.contains("Unresolved vague pronouns"))
+    }
+
+    @Test("HeuristicSpeechTrigger rejects banter/backchannels while triggering on real questions and named entities")
+    func heuristicSpeechTriggerBanterRejectionAndRealSignals() {
+        let banterLines = [
+            "Yeah?",
+            "Good point",
+            "Yeah, okay. That's funny.",
+            "I know what you mean"
+        ]
+
+        for line in banterLines {
+            let segments = [TranscriptSegment(channel: .remoteSystem, text: line)]
+            #expect(HeuristicSpeechTrigger.isSubstantive(segments) == false, "Expected banter rejected: \(line)")
+            #expect(HeuristicSpeechTrigger.containsLikelyQuestion(segments) == false, "Expected non-question: \(line)")
+            #expect(HeuristicSpeechTrigger.containsResearchSignal(segments) == false, "Expected no research signal: \(line)")
+        }
+
+        // Real questions still trigger
+        let directQuestion = [TranscriptSegment(channel: .remoteSystem, text: "What is our Q4 launch target for enterprise?")]
+        #expect(HeuristicSpeechTrigger.isSubstantive(directQuestion) == true)
+        #expect(HeuristicSpeechTrigger.containsLikelyQuestion(directQuestion) == true)
+
+        let implicitQuestion = [TranscriptSegment(channel: .remoteSystem, text: "So how long will the vendor audit take")]
+        #expect(HeuristicSpeechTrigger.isSubstantive(implicitQuestion) == true)
+        #expect(HeuristicSpeechTrigger.containsLikelyQuestion(implicitQuestion) == true)
+
+        // Named-entity mentions without question marks still trigger research signal & substantiveness
+        let personMention = [TranscriptSegment(channel: .remoteSystem, text: "We spoke with Jordan Miller about this earlier.")]
+        #expect(HeuristicSpeechTrigger.isSubstantive(personMention) == true)
+        #expect(HeuristicSpeechTrigger.containsResearchSignal(personMention) == true)
+
+        let orgMention = [TranscriptSegment(channel: .localMic, text: "Let's check in with Beacon Capital next Tuesday.")]
+        #expect(HeuristicSpeechTrigger.isSubstantive(orgMention) == true)
+        #expect(HeuristicSpeechTrigger.containsResearchSignal(orgMention) == true)
+    }
 }
