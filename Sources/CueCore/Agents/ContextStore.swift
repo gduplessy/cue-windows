@@ -120,6 +120,7 @@ public actor CallContextStore {
     private var localMicSegmentCount: Int = 0
     private var remoteSystemSegmentCount: Int = 0
     private var droppedSegmentCount: Int = 0
+    private var totalSegmentsAppended: Int = 0
     private var lastCoachedSegmentCount: Int = 0
     private var dossier: CallDossier?
     private var findings: [ResearchFinding] = []
@@ -142,6 +143,7 @@ public actor CallContextStore {
         localMicSegmentCount = 0
         remoteSystemSegmentCount = 0
         droppedSegmentCount = 0
+        totalSegmentsAppended = 0
         lastCoachedSegmentCount = 0
         dossier = nil
         findings = []
@@ -160,6 +162,7 @@ public actor CallContextStore {
 
     public func appendFinalSegment(_ segment: TranscriptSegment) {
         finalizedSegments.append(segment)
+        totalSegmentsAppended += 1
         switch segment.channel {
         case .localMic:
             localMicSegmentCount += 1
@@ -191,6 +194,11 @@ public actor CallContextStore {
 
     public func allSegments() -> [TranscriptSegment] {
         finalizedSegments
+    }
+
+    /// Returns the monotonic count of finalized transcript segments appended in this session.
+    public func substantiveSegmentCount() -> Int {
+        totalSegmentsAppended
     }
 
     /// Returns `true` when at least `minimumLocalSegments` `.localMic` segments have been recorded
@@ -368,6 +376,182 @@ public actor CallContextStore {
         }
 
         return lines.prefix(6).joined(separator: "\n")
+    }
+
+    /// Renders a crisp 1–2 line header (`Meeting: ...` + `Attendees: ...`, capped ~220 chars) for Tier-0 extraction.
+    /// Returns an empty string when no dossier is loaded.
+    public func renderCompactCallHeader() -> String {
+        guard let dossier else { return "" }
+
+        var lines: [String] = []
+        let title = Self.compactLine(dossier.meetingTitle, maxChars: 90)
+        if !title.isEmpty {
+            lines.append("Meeting: \(title)")
+        }
+        let attendees = dossier.attendees
+            .map { Self.compactLine($0, maxChars: 45) }
+            .filter { !$0.isEmpty }
+        if !attendees.isEmpty {
+            lines.append("Attendees: \(attendees.prefix(5).joined(separator: ", "))")
+        }
+
+        let header = lines.joined(separator: "\n")
+        return Self.truncatePreservingNewlines(header, maxChars: 220)
+    }
+
+    /// Renders a compact, query-scoped context digest (~1.5–2.5 KB) for deep research workers:
+    /// 3-line Call Header (`Meeting`, `Attendees`, 1-line `Summary`), up to `maxFindings` findings
+    /// prioritized by token/entity overlap with `query` then recency (each <= 180 chars),
+    /// and the last `maxRecentLines` transcript lines.
+    public func renderWorkerContextDigest(
+        forQuery query: String,
+        maxRecentLines: Int = 8,
+        maxFindings: Int = 4
+    ) -> String {
+        var sections: [String] = []
+
+        if let dossier {
+            var headerLines: [String] = []
+            let title = Self.compactLine(dossier.meetingTitle, maxChars: 100)
+            if !title.isEmpty {
+                headerLines.append("Meeting: \(title)")
+            }
+            let attendees = dossier.attendees
+                .map { Self.compactLine($0, maxChars: 45) }
+                .filter { !$0.isEmpty }
+            if !attendees.isEmpty {
+                headerLines.append("Attendees: \(Self.compactLine(attendees.prefix(6).joined(separator: ", "), maxChars: 160))")
+            }
+            let summary = Self.compactLine(dossier.summary, maxChars: 180)
+            if !summary.isEmpty {
+                headerLines.append("Summary: \(summary)")
+            }
+            if !headerLines.isEmpty {
+                sections.append("## Call Header\n" + headerLines.joined(separator: "\n"))
+            }
+        }
+
+        if !findings.isEmpty && maxFindings > 0 {
+            let querySig = Self.querySignature(for: query)
+            let ranked = findings.enumerated().sorted { lhs, rhs in
+                let lhsScore = Self.findingRelevanceScore(lhs.element, against: querySig)
+                let rhsScore = Self.findingRelevanceScore(rhs.element, against: querySig)
+                if lhsScore != rhsScore {
+                    return lhsScore > rhsScore
+                }
+                return lhs.offset > rhs.offset
+            }
+            let selected = ranked.prefix(maxFindings).map { _, finding -> String in
+                "- " + Self.compactLine("\(finding.query): \(finding.factSummary)", maxChars: 178)
+            }
+            if !selected.isEmpty {
+                sections.append("## Relevant Prior Findings\n" + selected.joined(separator: "\n"))
+            }
+        }
+
+        if !finalizedSegments.isEmpty && maxRecentLines > 0 {
+            let recent = finalizedSegments
+                .suffix(maxRecentLines)
+                .map { Self.compactLine($0.formattedLine, maxChars: 220) }
+            sections.append("## Recent Transcript\n" + recent.joined(separator: "\n"))
+        }
+
+        return sections.joined(separator: "\n\n")
+    }
+
+    /// Renders a strictly bounded context digest (~4.2 KB default) for the Preemptor:
+    /// compact Call Header + top 3 dossier key facts + up to `maxFindings` most recent 1-line findings
+    /// + last `maxRecentLines` transcript lines, strictly bounded to `maxTotalChars`.
+    public func renderPreemptorContextDigest(
+        maxRecentLines: Int = 18,
+        maxFindings: Int = 8,
+        maxTotalChars: Int = 4_200
+    ) -> String {
+        guard maxTotalChars > 0 else { return "" }
+
+        var headerSection = ""
+        if let dossier {
+            var headerLines: [String] = []
+            let title = Self.compactLine(dossier.meetingTitle, maxChars: 100)
+            if !title.isEmpty {
+                headerLines.append("Meeting: \(title)")
+            }
+            let attendees = dossier.attendees
+                .map { Self.compactLine($0, maxChars: 45) }
+                .filter { !$0.isEmpty }
+            if !attendees.isEmpty {
+                headerLines.append("Attendees: \(Self.compactLine(attendees.prefix(6).joined(separator: ", "), maxChars: 160))")
+            }
+            let summary = Self.compactLine(dossier.summary, maxChars: 160)
+            if !summary.isEmpty {
+                headerLines.append("Summary: \(summary)")
+            }
+            let topFacts = dossier.keyFacts
+                .map { Self.compactLine($0, maxChars: 130) }
+                .filter { !$0.isEmpty }
+                .prefix(3)
+            if !topFacts.isEmpty {
+                headerLines.append("Key facts: " + topFacts.joined(separator: " | "))
+            }
+            if !headerLines.isEmpty {
+                headerSection = "## Call Header\n" + headerLines.joined(separator: "\n")
+            }
+        }
+
+        let findingLines: [String] = maxFindings > 0
+            ? findings.suffix(maxFindings).map { finding in
+                "- " + Self.compactLine("\(finding.query): \(finding.factSummary)", maxChars: 158)
+            }
+            : []
+
+        let transcriptLines: [String] = maxRecentLines > 0
+            ? finalizedSegments.suffix(maxRecentLines).map {
+                Self.compactLine($0.formattedLine, maxChars: 200)
+            }
+            : []
+
+        func assemble(header: String, findings: [String], transcript: [String]) -> String {
+            var parts: [String] = []
+            if !header.isEmpty {
+                parts.append(header)
+            }
+            if !findings.isEmpty {
+                parts.append("## Recent Findings\n" + findings.joined(separator: "\n"))
+            }
+            if !transcript.isEmpty {
+                parts.append("## Recent Transcript\n" + transcript.joined(separator: "\n"))
+            }
+            return parts.joined(separator: "\n\n")
+        }
+
+        var activeHeader = headerSection
+        var activeFindings = findingLines
+        var activeTranscript = transcriptLines
+
+        var result = assemble(header: activeHeader, findings: activeFindings, transcript: activeTranscript)
+        if result.count <= maxTotalChars {
+            return result
+        }
+
+        // First shed oldest findings while keeping recent transcript lines intact
+        while result.count > maxTotalChars && !activeFindings.isEmpty {
+            activeFindings.removeFirst()
+            result = assemble(header: activeHeader, findings: activeFindings, transcript: activeTranscript)
+        }
+
+        // Next shed oldest transcript lines so the newest conversation window stays intact
+        while result.count > maxTotalChars && activeTranscript.count > 1 {
+            activeTranscript.removeFirst()
+            result = assemble(header: activeHeader, findings: activeFindings, transcript: activeTranscript)
+        }
+
+        // Finally, if still over a tight budget, compact the header and hard-truncate
+        if result.count > maxTotalChars {
+            activeHeader = Self.truncatePreservingNewlines(activeHeader, maxChars: max(0, maxTotalChars / 3))
+            result = assemble(header: activeHeader, findings: activeFindings, transcript: activeTranscript)
+        }
+
+        return Self.truncatePreservingNewlines(result, maxChars: maxTotalChars)
     }
 
     /// Returns currently in-flight + recently dispatched raw query strings (up to 12)
@@ -947,6 +1131,34 @@ public actor CallContextStore {
         return String(String.UnicodeScalarView(collapsed))
     }
 
+    private static func findingRelevanceScore(_ finding: ResearchFinding, against querySig: QuerySignature) -> Int {
+        guard !querySig.tokens.isEmpty else { return 0 }
+
+        var score = 0
+        let findingQuerySig = querySignature(for: finding.query)
+        if !findingQuerySig.tokens.isEmpty && areSignaturesOverlapping(querySig, findingQuerySig) {
+            score += 100
+        }
+
+        let findingTextSig = querySignature(for: "\(finding.query) \(finding.factSummary)")
+        if !querySig.entities.isEmpty && !findingTextSig.entities.isEmpty {
+            score += countMatchedEntities(querySig.entities, findingTextSig.entities) * 25
+        }
+
+        let exactOverlap = querySig.tokens.intersection(findingTextSig.tokens)
+        score += exactOverlap.count * 6
+
+        let unmatchedQueryTokens = querySig.tokens.subtracting(exactOverlap)
+        let unmatchedFindingTokens = findingTextSig.tokens.subtracting(exactOverlap)
+        for qTok in unmatchedQueryTokens {
+            if unmatchedFindingTokens.contains(where: { areEntityTokensMatching(qTok, $0) }) {
+                score += 4
+            }
+        }
+
+        return score
+    }
+
     private static func compactLine(_ text: String, maxChars: Int = 140) -> String {
         let collapsed = text
             .components(separatedBy: .whitespacesAndNewlines)
@@ -954,5 +1166,14 @@ public actor CallContextStore {
             .joined(separator: " ")
         guard maxChars > 1, collapsed.count > maxChars else { return collapsed }
         return String(collapsed.prefix(maxChars - 1)) + "…"
+    }
+
+    private static func truncatePreservingNewlines(_ text: String, maxChars: Int) -> String {
+        guard maxChars > 0 else { return "" }
+        guard text.count > maxChars else { return text }
+        if maxChars == 1 {
+            return String(text.prefix(1))
+        }
+        return String(text.prefix(maxChars - 1)) + "…"
     }
 }

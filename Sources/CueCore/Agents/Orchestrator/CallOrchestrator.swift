@@ -75,6 +75,7 @@ public final class CallOrchestrator {
     @ObservationIgnored var pendingDebounceIsUrgent: Bool = false
     @ObservationIgnored var pendingRerunAfterCoach: Bool = false
     @ObservationIgnored var lastCoachProcessGeneration: UInt64 = 0
+    @ObservationIgnored internal var lastPreemptorSegmentCount: Int = 0
 
     public init(
         settingsStore: SettingsStore,
@@ -223,6 +224,7 @@ public final class CallOrchestrator {
         pendingDebounceIsUrgent = false
         pendingRerunAfterCoach = false
         lastCoachProcessGeneration = 0
+        lastPreemptorSegmentCount = 0
         state = .active
 
         let extractor = questionExtractor
@@ -344,6 +346,7 @@ public final class CallOrchestrator {
         workers = []
         lastExtractorSummary = nil
         lastReport = nil
+        lastPreemptorSegmentCount = 0
         Task { [contextStore] in
             await contextStore.reset()
         }

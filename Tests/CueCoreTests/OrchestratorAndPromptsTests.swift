@@ -279,27 +279,35 @@ struct OrchestratorAndPromptsTests {
         #expect(researchPrompt.contains("Answer ONLY your assigned `QUERY`"))
         #expect(researchPrompt.contains("Never risk running out of turns"))
 
-        // Pre-call brief system & prompt: fast calendar/today-note lookups, skip slow semantic/vector searches, defensive parsing
+        // Pre-call brief system & prompt: 2-hop / 3-turn (~10s) parallel brief (Turn 1 calendar+today, Turn 2 external attendee/org intel, Turn 3 JSON)
         let briefSystem = PromptTemplates.preCallBriefSystem(settings: settings)
-        #expect(briefSystem.contains("<6s"))
-        #expect(briefSystem.contains("2 TURNS"))
+        #expect(briefSystem.contains("2-HOP PARALLEL SPEED PROTOCOL"))
+        #expect(briefSystem.contains("3 TURNS, ~10s"))
+        #expect(briefSystem.contains("Turn 1 (Parallel Calendar + Today)"))
         #expect(briefSystem.contains("fast calendar and today's notes/tasks"))
+        #expect(briefSystem.contains("Turn 2 (Parallel Attendee/Org Intel"))
+        #expect(briefSystem.contains("external attendee"))
         #expect(briefSystem.contains("Skip slow semantic/vector searches"))
         #expect(briefSystem.contains("multi-skill discovery chains"))
         #expect(briefSystem.contains("DEFENSIVE PARSING"))
         #expect(briefSystem.contains("`null`"))
+        #expect(briefSystem.contains("Turn 3 (Hard Stop -> Final JSON)"))
 
         let briefPrompt = PromptTemplates.preCallBriefPrompt(
             appName: "Zoom",
             initialContext: ""
         )
-        #expect(briefPrompt.contains("<6s target"))
-        #expect(briefPrompt.contains("2 turns"))
+        #expect(briefPrompt.contains("2-hop parallel brief"))
+        #expect(briefPrompt.contains("target 3 turns, ~10s"))
+        #expect(briefPrompt.contains("Turn 1 (Parallel Fan-Out — Calendar + Today)"))
         #expect(briefPrompt.contains("fast calendar"))
         #expect(briefPrompt.contains("today's notes/tasks"))
+        #expect(briefPrompt.contains("Turn 2 (Parallel Attendee/Org Intel"))
+        #expect(briefPrompt.contains("external attendee(s) and organization"))
         #expect(briefPrompt.contains("Skip slow semantic/vector searches"))
         #expect(briefPrompt.contains("multi-skill discovery chains"))
         #expect(briefPrompt.contains("defensive JSON parsing"))
+        #expect(briefPrompt.contains("Turn 3 (Hard Stop -> Final JSON)"))
     }
 
     @Test("CallOrchestrator pushes initial custom vocabulary to the TranscriptionEngine on session start")
@@ -786,5 +794,331 @@ struct OrchestratorAndPromptsTests {
         let orgMention = [TranscriptSegment(channel: .localMic, text: "Let's check in with Beacon Capital next Tuesday.")]
         #expect(HeuristicSpeechTrigger.isSubstantive(orgMention) == true)
         #expect(HeuristicSpeechTrigger.containsResearchSignal(orgMention) == true)
+    }
+
+    @Test("Tier-0 buildPrompt omits EXISTING_TOPICS, caps entityCheatSheet to 240 chars, and emits LOCAL_USER when set")
+    func tier0PromptSlimmingOmitsExistingTopicsAndCapsHeader() {
+        let delta = [TranscriptSegment(channel: .remoteSystem, speakerLabel: "Remote", text: "Hi Holly, great to meet you.")]
+        let longCheatSheet = "Meeting: Quarterly Board Review\nAttendees: " + String(repeating: "Jordan Lee (Northwind), ", count: 25) + "TAIL_MARKER_BEYOND_CAP"
+
+        let promptWithUser = AppleFoundationQuestionExtractor.buildPrompt(
+            recentTail: [],
+            newDelta: delta,
+            entityCheatSheet: longCheatSheet,
+            existingTopics: ["Series A valuation cap", "Northwind Q3 revenue"],
+            vocabularyTerms: ["Northwind"],
+            userDisplayName: "Sam Rivera"
+        )
+
+        #expect(!promptWithUser.contains("EXISTING_TOPICS"))
+        #expect(!promptWithUser.contains("Series A valuation cap"))
+        #expect(!promptWithUser.contains("Northwind Q3 revenue"))
+        #expect(promptWithUser.contains("LOCAL_USER: Sam Rivera (local speaker)"))
+
+        // Extract the ENTITY_CHEAT_SHEET section body and confirm 240-char content cap (+ "..." ellipsis)
+        let cheatMarker = "ENTITY_CHEAT_SHEET:\n"
+        let tailMarker = "\n\nRECENT_TAIL:"
+        if let start = promptWithUser.range(of: cheatMarker)?.upperBound,
+           let end = promptWithUser.range(of: tailMarker)?.lowerBound {
+            let renderedCheatSheet = String(promptWithUser[start..<end])
+            #expect(renderedCheatSheet.hasSuffix("..."))
+            let contentBeforeEllipsis = String(renderedCheatSheet.dropLast(3))
+            #expect(contentBeforeEllipsis.count <= 240)
+            #expect(!renderedCheatSheet.contains("TAIL_MARKER_BEYOND_CAP"))
+        } else {
+            Issue.record("Expected ENTITY_CHEAT_SHEET and RECENT_TAIL markers in Tier-0 prompt")
+        }
+
+        // Omitting userDisplayName omits LOCAL_USER line cleanly
+        let promptWithoutUser = AppleFoundationQuestionExtractor.buildPrompt(
+            recentTail: [],
+            newDelta: delta,
+            entityCheatSheet: "Meeting: Sync",
+            existingTopics: ["Already researched topic"],
+            userDisplayName: "   "
+        )
+        #expect(!promptWithoutUser.contains("LOCAL_USER:"))
+        #expect(!promptWithoutUser.contains("EXISTING_TOPICS"))
+    }
+
+    @Test("Tier-0 shouldKeepExtractedIntent enforces delta grounding and local-user self-biography filtering")
+    func tier0DeterministicGroundingAndSelfBiographyFilter() {
+        let user = "Sam Rivera"
+
+        // 1. Rejects ungrounded parroted query when newDelta is casual closing/banter
+        let quietDelta = [TranscriptSegment(channel: .remoteSystem, text: "Sounds good. Glad life is good. Cheers.")]
+        let olderTail = [
+            TranscriptSegment(channel: .remoteSystem, text: "Earlier we discussed the Series A round status."),
+            TranscriptSegment(channel: .localMic, text: "We have a demo planned next week."),
+            TranscriptSegment(channel: .remoteSystem, text: "Awesome, looking forward to it.")
+        ]
+        #expect(
+            AppleFoundationQuestionExtractor.shouldKeepExtractedIntent(
+                query: "What is the current status of the Series A round?",
+                needsResearch: true,
+                newDelta: quietDelta,
+                recentTail: [],
+                userDisplayName: user
+            ) == false
+        )
+        // Also rejected when the only matching segment is older than the last 2 lines of recentTail
+        #expect(
+            AppleFoundationQuestionExtractor.shouldKeepExtractedIntent(
+                query: "What is the current status of the Series A round?",
+                needsResearch: true,
+                newDelta: quietDelta,
+                recentTail: olderTail,
+                userDisplayName: user
+            ) == false
+        )
+
+        // 2. Keeps grounded queries matching newDelta or last 2 lines of recentTail (including fuzzy/entity matches)
+        let greetingDelta = [TranscriptSegment(channel: .localMic, text: "Hi Holly, thanks for joining!")]
+        #expect(
+            AppleFoundationQuestionExtractor.shouldKeepExtractedIntent(
+                query: "Who is Holly at Northwind?",
+                needsResearch: true,
+                newDelta: greetingDelta,
+                recentTail: [],
+                userDisplayName: user
+            ) == true
+        )
+
+        let recentTailMatch = [
+            TranscriptSegment(channel: .remoteSystem, text: "Totally unrelated intro line."),
+            TranscriptSegment(channel: .remoteSystem, text: "Can we check the Apex SLA response guarantees?"),
+            TranscriptSegment(channel: .localMic, text: "Let me double check.")
+        ]
+        #expect(
+            AppleFoundationQuestionExtractor.shouldKeepExtractedIntent(
+                query: "Apex SLA response guarantees",
+                needsResearch: true,
+                newDelta: [TranscriptSegment(channel: .remoteSystem, text: "Great, thanks.")],
+                recentTail: recentTailMatch,
+                userDisplayName: user
+            ) == true
+        )
+
+        // Phonetic/fuzzy entity grounding match (Millar -> Miller)
+        #expect(
+            AppleFoundationQuestionExtractor.shouldKeepExtractedIntent(
+                query: "Who is Jordan Miller at Beacon?",
+                needsResearch: true,
+                newDelta: [TranscriptSegment(channel: .remoteSystem, text: "I spoke with Jordan Millar yesterday.")],
+                recentTail: [],
+                userDisplayName: user
+            ) == true
+        )
+
+        // 3. Rejects self-biography queries about userDisplayName
+        let selfBioCases: [(query: String, deltaText: String)] = [
+            ("Who is Sam Rivera?", "Remind me who is Sam Rivera?"),
+            ("Sam's engagement status", "Congrats on Sam's engagement!"),
+            ("Sam Rivera's location", "Where is Sam Rivera living now?"),
+            ("What was Sam Rivera's exit?", "Tell me about Sam Rivera's previous exit.")
+        ]
+        for item in selfBioCases {
+            let segs = [TranscriptSegment(channel: .localMic, text: item.deltaText)]
+            #expect(
+                AppleFoundationQuestionExtractor.shouldKeepExtractedIntent(
+                    query: item.query,
+                    needsResearch: true,
+                    newDelta: segs,
+                    recentTail: [],
+                    userDisplayName: user
+                ) == false,
+                "Expected self-bio query to be rejected: \(item.query)"
+            )
+        }
+
+        // 4. Keeps company metrics, external people (including same first name), and concrete work artifacts
+        #expect(
+            AppleFoundationQuestionExtractor.shouldKeepExtractedIntent(
+                query: "Northwind Q3 revenue",
+                needsResearch: true,
+                newDelta: [TranscriptSegment(channel: .remoteSystem, text: "What was Northwind Q3 revenue?")],
+                recentTail: [],
+                userDisplayName: user
+            ) == true
+        )
+        #expect(
+            AppleFoundationQuestionExtractor.shouldKeepExtractedIntent(
+                query: "Who is Jordan Lee at Apex?",
+                needsResearch: true,
+                newDelta: [TranscriptSegment(channel: .remoteSystem, text: "Jordan Lee from Apex joined.")],
+                recentTail: [],
+                userDisplayName: user
+            ) == true
+        )
+        #expect(
+            AppleFoundationQuestionExtractor.shouldKeepExtractedIntent(
+                query: "Who is Sam Chen at Apex?",
+                needsResearch: true,
+                newDelta: [TranscriptSegment(channel: .remoteSystem, text: "Sam Chen at Apex asked for a follow-up.")],
+                recentTail: [],
+                userDisplayName: user
+            ) == true
+        )
+        #expect(
+            AppleFoundationQuestionExtractor.shouldKeepExtractedIntent(
+                query: "Sam's prior email about Q4 pricing",
+                needsResearch: true,
+                newDelta: [TranscriptSegment(channel: .remoteSystem, text: "Did you see Sam's prior email about Q4 pricing?")],
+                recentTail: [],
+                userDisplayName: user
+            ) == true
+        )
+
+        // 5. Guardrail violation error classifier recognizes safety/guardrail error strings and ignores normal errors
+        let guardrailErr = NSError(domain: "Test", code: 1, userInfo: [NSLocalizedDescriptionKey: "Content blocked by safety guardrail"])
+        let unsafeErr = NSError(domain: "Test", code: 2, userInfo: [NSLocalizedDescriptionKey: "Prompt flagged as unsafe"])
+        let normalErr = NSError(domain: "Test", code: 3, userInfo: [NSLocalizedDescriptionKey: "Network request timed out"])
+        #expect(AppleFoundationQuestionExtractor.isGuardrailViolationError(guardrailErr) == true)
+        #expect(AppleFoundationQuestionExtractor.isGuardrailViolationError(unsafeErr) == true)
+        #expect(AppleFoundationQuestionExtractor.isGuardrailViolationError(normalErr) == false)
+    }
+
+    @Test("CallContextStore renders bounded scoped digests and tracks monotonic substantiveSegmentCount")
+    func scopedContextDigestsAndPreemptorActivityCounter() async {
+        let store = CallContextStore()
+
+        // 1. Empty header when no dossier is set
+        #expect(await store.renderCompactCallHeader().isEmpty)
+
+        // 2. renderCompactCallHeader() stays 1-2 lines and <= 220 chars even for oversized dossier fields
+        let dossier = CallDossier(
+            meetingTitle: "Quarterly Strategic Partnership Review and Multi-Region Enterprise Rollout Planning Session for Fiscal Year 2026",
+            attendees: [
+                "Jordan Lee (Managing Partner, Northwind Ventures)",
+                "Priya Nair (VP Product, Northwind Ventures)",
+                "Holly Patel (Principal, Northwind Ventures)",
+                "Devon Brooks (General Counsel, Apex Holdings)",
+                "Morgan Reyes (Chief Architect, Beacon Systems)",
+                "Taylor Kim (Director of Operations, Orion Cloud)"
+            ],
+            summary: "Reviewing enterprise rollout milestones, regional compliance posture, and annual renewal terms with Northwind.",
+            keyFacts: [
+                "Annual renewal closes October 31 with 18% expansion target",
+                "EU region SOC 2 Type II audit completed last quarter",
+                "Pilot cohort reached 94% weekly active usage",
+                "Fourth fact should not bloat the compact top-3 header"
+            ]
+        )
+        await store.setDossier(dossier)
+
+        let compactHeader = await store.renderCompactCallHeader()
+        #expect(!compactHeader.isEmpty)
+        #expect(compactHeader.count <= 220)
+        #expect(compactHeader.split(separator: "\n").count <= 2)
+        #expect(compactHeader.contains("Meeting:"))
+        #expect(compactHeader.contains("Attendees:"))
+
+        // 3. Populate 25 large findings (including 2 specifically relevant to "Apex SLA pricing") + 40 transcript lines
+        for idx in 1...25 {
+            let isRelevant = (idx == 3 || idx == 7)
+            let query = isRelevant
+                ? "Apex SLA pricing tier \(idx)"
+                : "Unrelated logistics benchmark topic \(idx)"
+            let summary = isRelevant
+                ? "Apex enterprise SLA guarantees 99.95% uptime with annual pricing at $48k for tier \(idx). " + String(repeating: "Extra detail about contract clause. ", count: 12)
+                : "Background operations note \(idx) covering warehouse shipping schedules and regional inventory turnover. " + String(repeating: "Verbose filler detail for size test. ", count: 15)
+            await store.addFinding(ResearchFinding(query: query, factSummary: summary))
+        }
+
+        for idx in 1...40 {
+            let channel: AudioChannel = idx.isMultiple(of: 2) ? .remoteSystem : .localMic
+            let text = "Transcript segment \(idx) discussing quarterly enterprise roadmap milestones, compliance checks, and renewal assumptions in detail."
+            await store.appendFinalSegment(TranscriptSegment(channel: channel, text: text))
+        }
+
+        // 4. renderWorkerContextDigest prioritizes query-overlapping findings over newer unrelated ones and stays compact
+        let workerDigest = await store.renderWorkerContextDigest(
+            forQuery: "Apex SLA pricing guarantees",
+            maxRecentLines: 8,
+            maxFindings: 4
+        )
+        #expect(workerDigest.contains("## Call Header"))
+        #expect(workerDigest.contains("## Relevant Prior Findings"))
+        #expect(workerDigest.contains("## Recent Transcript"))
+        #expect(workerDigest.contains("Apex SLA pricing tier 3"))
+        #expect(workerDigest.contains("Apex SLA pricing tier 7"))
+        #expect(!workerDigest.contains("Unrelated logistics benchmark topic 1:"))
+        #expect(workerDigest.count < 3_000)
+
+        // 5. renderPreemptorContextDigest strictly enforces maxTotalChars (default 4,200 and tight custom cap)
+        let preemptorDefaultDigest = await store.renderPreemptorContextDigest(
+            maxRecentLines: 18,
+            maxFindings: 8,
+            maxTotalChars: 4_200
+        )
+        #expect(!preemptorDefaultDigest.isEmpty)
+        #expect(preemptorDefaultDigest.count <= 4_200)
+        #expect(preemptorDefaultDigest.contains("Transcript segment 40"))
+
+        let preemptorTightDigest = await store.renderPreemptorContextDigest(
+            maxRecentLines: 18,
+            maxFindings: 8,
+            maxTotalChars: 1_200
+        )
+        #expect(!preemptorTightDigest.isEmpty)
+        #expect(preemptorTightDigest.count <= 1_200)
+        #expect(preemptorTightDigest.contains("Transcript segment 40"))
+
+        // 6. substantiveSegmentCount() increments monotonically and resets cleanly on reset()
+        #expect(await store.substantiveSegmentCount() == 40)
+        await store.appendFinalSegment(TranscriptSegment(channel: .remoteSystem, text: "Segment 41"))
+        #expect(await store.substantiveSegmentCount() == 41)
+
+        await store.reset()
+        #expect(await store.substantiveSegmentCount() == 0)
+        #expect(await store.renderCompactCallHeader().isEmpty)
+        await store.appendFinalSegment(TranscriptSegment(channel: .localMic, text: "Fresh session line 1"))
+        #expect(await store.substantiveSegmentCount() == 1)
+    }
+
+    @Test("PromptTemplates v1.0.5 enforces 2-hop brief, speaker-asymmetric worker gate, and inbound-only preemptor")
+    func promptTemplatesV105QualityRules() {
+        var settings = AppSettings.default
+        settings.userDisplayName = "Sam Rivera"
+
+        // 1. Pre-call brief: 2-hop / 3-turn parallel brief
+        let briefSys = PromptTemplates.preCallBriefSystem(settings: settings)
+        let briefPrompt = PromptTemplates.preCallBriefPrompt(appName: "Zoom", initialContext: "")
+        #expect(briefSys.contains("2-HOP PARALLEL SPEED PROTOCOL"))
+        #expect(briefSys.contains("Turn 1 (Parallel Calendar + Today)"))
+        #expect(briefSys.contains("Turn 2 (Parallel Attendee/Org Intel"))
+        #expect(briefSys.contains("Turn 3 (Hard Stop -> Final JSON)"))
+        #expect(briefPrompt.contains("2-hop parallel brief"))
+        #expect(briefPrompt.contains("Turn 1"))
+        #expect(briefPrompt.contains("Turn 2"))
+        #expect(briefPrompt.contains("Turn 3"))
+
+        // 2. Research worker: speaker-asymmetric value gate banning self-bio / co-founder bio / pitch philosophy
+        let workerSys = PromptTemplates.researchWorkerSystem(settings: settings)
+        let workerPrompt = PromptTemplates.researchWorkerPrompt(
+            query: "Northwind Q3 revenue",
+            reason: "Mentioned on call",
+            contextDigest: "Compact call digest"
+        )
+        #expect(workerSys.contains("SPEAKER ASYMMETRY"))
+        #expect(workerSys.contains("NEVER produce cards telling Sam Rivera their own biography"))
+        #expect(workerSys.contains("co-founder bio"))
+        #expect(workerSys.contains("philosophical pitch talking points"))
+        #expect(workerPrompt.contains("own biography"))
+        #expect(workerPrompt.contains("co-founder bio"))
+        #expect(workerPrompt.contains("philosophical pitch talking points"))
+
+        // 3. Preemptor: strict inbound-only Remote -> local user questions (top 1-2), excluding outbound & already-answered
+        let preemptorSys = PromptTemplates.preemptorSystem(settings: settings)
+        let preemptorPrompt = PromptTemplates.preemptorPrompt(contextDigest: "Compact call digest")
+        #expect(preemptorSys.contains("STRICT INBOUND-ONLY RULE"))
+        #expect(preemptorSys.contains("top 1–2"))
+        #expect(preemptorSys.contains("INCOMING questions"))
+        #expect(preemptorSys.contains("NEVER generate outbound questions"))
+        #expect(preemptorSys.contains("ALREADY-ANSWERED EXCLUSION"))
+        #expect(preemptorPrompt.contains("top 1–2"))
+        #expect(preemptorPrompt.contains("Inbound only"))
+        #expect(preemptorPrompt.contains("NEVER generate outbound questions"))
+        #expect(preemptorPrompt.contains("Exclude already-answered questions"))
     }
 }

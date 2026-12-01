@@ -48,7 +48,7 @@ extension CallOrchestrator {
             self.workers.insert(status, at: 0)
             self.trimWorkersIfNeeded()
 
-            let digest = await self.contextStore.renderContextDigest(maxRecentLines: 15)
+            let digest = await self.contextStore.renderWorkerContextDigest(forQuery: query)
             let currentDossier = await self.contextStore.currentDossier()
             let singleChannelRoomAudio = await self.contextStore.isSingleChannelMicOnly()
             guard self.state == .active, !Task.isCancelled else { return }

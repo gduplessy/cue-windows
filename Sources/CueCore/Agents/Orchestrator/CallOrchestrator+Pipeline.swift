@@ -156,16 +156,16 @@ extension CallOrchestrator {
         // TIER 0: On-device Apple Foundation Models extracts questions AND research topics, splitting multi-topic turns
         if currentSettings.useOnDeviceExtractor && AppleFoundationQuestionExtractor.isAvailable {
             isExtractingIntents = true
-            let cheatSheet = await contextStore.renderEntityCheatSheet()
-            let trackedTopics = await contextStore.allTrackedTopicQueries()
+            let compactHeader = await contextStore.renderCompactCallHeader()
             let currentDossier = await contextStore.currentDossier()
             let activeVocabulary = currentSettings.mergedVocabularyTerms(dossier: currentDossier)
             let extraction = await questionExtractor.extract(
                 recentTail: tail,
                 newDelta: delta,
-                entityCheatSheet: cheatSheet,
-                existingTopics: trackedTopics,
-                vocabularyTerms: activeVocabulary
+                entityCheatSheet: compactHeader,
+                existingTopics: [],
+                vocabularyTerms: activeVocabulary,
+                userDisplayName: currentSettings.userDisplayName
             )
             isExtractingIntents = false
 
@@ -328,14 +328,19 @@ extension CallOrchestrator {
 
     func runPreemptorTurn() async {
         guard state == .active, !isPreempting else { return }
-        let segments = await contextStore.allSegments()
-        guard segments.count >= 2 else { return }
+        let segCount = await contextStore.substantiveSegmentCount()
+        guard state == .active else { return }
+        let isFirstRunEligible = preemptedQuestions.isEmpty && segCount >= 1 && segCount > lastPreemptorSegmentCount
+        guard isFirstRunEligible || (segCount - lastPreemptorSegmentCount >= 3) else {
+            return
+        }
 
         isPreempting = true
         defer { isPreempting = false }
+        lastPreemptorSegmentCount = segCount
 
         let currentSettings = settingsStore.settings
-        let digest = await contextStore.renderContextDigest(maxRecentLines: 35)
+        let digest = await contextStore.renderPreemptorContextDigest()
         let singleChannelRoomAudio = await contextStore.isSingleChannelMicOnly()
         let backend = makeBackend(for: .preemptor, settings: currentSettings)
 
@@ -374,7 +379,7 @@ extension CallOrchestrator {
                     supportingFacts: $0.supportingFacts ?? []
                 )
             }
-            let answered = Array(PreemptedQuestionFilter.filterAnswered(mapped).prefix(3))
+            let answered = Array(PreemptedQuestionFilter.filterAnswered(mapped).prefix(2))
             if !answered.isEmpty {
                 preemptedQuestions = answered
             }
