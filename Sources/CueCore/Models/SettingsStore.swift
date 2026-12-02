@@ -59,21 +59,28 @@ public final class SettingsStore {
         }
     }
 
-    /// Migrates legacy v1 slow defaults to fast v2 defaults once while strictly preserving
-    /// user customizations (prompts, folders, display name, backend choice, and non-default tuning).
+    /// Migrates legacy settings once per schema bump while strictly preserving user customizations
+    /// (prompts, vocabulary, folders, display name, backend choice, and non-default tuning):
+    /// - v1 → v2: upgrades legacy slow default model/intervals to fast defaults.
+    /// - v2 → v3: switches default router from on-device Tier-0 extractor to warm Claude Haiku (`useOnDeviceExtractor = false`).
     nonisolated public static func migrateIfNeeded(_ settings: AppSettings) -> (settings: AppSettings, didMigrate: Bool) {
         guard settings.settingsVersion < AppSettings.currentSettingsVersion else {
             return (settings, false)
         }
         var migrated = settings
-        if migrated.claudeFastModel == "sonnet" {
-            migrated.claudeFastModel = "claude-haiku-4-5"
+        if settings.settingsVersion < 2 {
+            if migrated.claudeFastModel == "sonnet" {
+                migrated.claudeFastModel = "claude-haiku-4-5"
+            }
+            if migrated.coachIntervalSeconds == 10 {
+                migrated.coachIntervalSeconds = 3
+            }
+            if migrated.preemptIntervalSeconds == 60 {
+                migrated.preemptIntervalSeconds = 45
+            }
         }
-        if migrated.coachIntervalSeconds == 10 {
-            migrated.coachIntervalSeconds = 3
-        }
-        if migrated.preemptIntervalSeconds == 60 {
-            migrated.preemptIntervalSeconds = 45
+        if settings.settingsVersion < 3 {
+            migrated.useOnDeviceExtractor = false
         }
         migrated.settingsVersion = AppSettings.currentSettingsVersion
         return (migrated, true)
@@ -87,7 +94,7 @@ public final class SettingsStore {
         updated.claudeFastModel = defaults.claudeFastModel
         updated.claudeDeepModel = defaults.claudeDeepModel
         updated.codexModel = defaults.codexModel
-        updated.useOnDeviceExtractor = true
+        updated.useOnDeviceExtractor = defaults.useOnDeviceExtractor
         updated.logLLMPrompts = defaults.logLLMPrompts
         updated.coachIntervalSeconds = defaults.coachIntervalSeconds
         updated.preemptIntervalSeconds = defaults.preemptIntervalSeconds

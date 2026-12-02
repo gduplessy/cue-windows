@@ -6,6 +6,8 @@ extension CallOrchestrator {
     func dispatchResearchWorker(
         query: String,
         reason: String,
+        targetCardID: String? = nil,
+        topicKey: String? = nil,
         bypassDedupe: Bool = false,
         triggeredByUtteranceAt: Date = Date()
     ) {
@@ -20,7 +22,19 @@ extension CallOrchestrator {
 
         let task = Task { [weak self] in
             guard let self else { return }
+            let myTaskRef = self.activeResearchTasks[workerID]
+            var registeredTopicKey: String?
+            var updatingCardID: UUID?
+
             defer {
+                if let updatingCardID {
+                    self.setCardUpdating(updatingCardID, isUpdating: false)
+                }
+                if let key = registeredTopicKey,
+                   let myTaskRef,
+                   self.inFlightTopicTasks[key] == myTaskRef {
+                    self.inFlightTopicTasks.removeValue(forKey: key)
+                }
                 self.activeResearchTasks.removeValue(forKey: workerID)
                 let store = self.contextStore
                 Task {
@@ -28,21 +42,79 @@ extension CallOrchestrator {
                 }
             }
 
+            // Resolve any existing living topic card first so we can serialize updates per topic
+            var existingCard = await self.contextStore.activeCard(
+                matchingShortID: targetCardID,
+                topicKey: topicKey,
+                query: query
+            )
+            guard self.state == .active, !Task.isCancelled else { return }
+
+            let serializedTopicKey = CallContextStore.normalizeTopicKey(
+                topicKey ?? existingCard?.topicKey ?? ""
+            )
+
+            // Per-topic serialization: chain behind any in-flight update for the same topic so updates never overwrite each other
+            if !serializedTopicKey.isEmpty {
+                while let priorTask = self.inFlightTopicTasks[serializedTopicKey],
+                      priorTask != myTaskRef {
+                    await priorTask.value
+                    guard self.state == .active, !Task.isCancelled else { return }
+                }
+                if let myTaskRef {
+                    self.inFlightTopicTasks[serializedTopicKey] = myTaskRef
+                    registeredTopicKey = serializedTopicKey
+                }
+                existingCard = await self.contextStore.activeCard(
+                    matchingShortID: targetCardID,
+                    topicKey: topicKey ?? serializedTopicKey,
+                    query: query
+                )
+                guard self.state == .active, !Task.isCancelled else { return }
+            }
+
+            let isExplicitCardUpdate = existingCard != nil && (
+                !(targetCardID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                    || !(topicKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            )
+
             if !bypassDedupe {
-                let isNew = await self.contextStore.registerResearchQueryIfNew(query)
-                guard isNew else {
-                    CueLogger.shared.info("research", "Skipped overlapping research query: \(query)")
-                    return
+                if isExplicitCardUpdate {
+                    // Allow fresh angles targeting an existing card while still deduping identical queries
+                    let normalizedRaw = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    let candidateTokens = CallContextStore.semanticTokens(query)
+                    let priorQueries = await self.contextStore.allTrackedTopicQueries()
+                    let priorFindingQueries = await self.contextStore.allFindings().map(\.query)
+                    let isIdenticalQuery = (priorQueries + priorFindingQueries).contains { prior in
+                        prior.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normalizedRaw
+                            || (!candidateTokens.isEmpty && CallContextStore.semanticTokens(prior) == candidateTokens)
+                    }
+                    guard !isIdenticalQuery else {
+                        CueLogger.shared.info("research", "Skipped identical update query for existing card: \(query)")
+                        return
+                    }
+                    _ = await self.contextStore.registerResearchQueryIfNew(query)
+                } else {
+                    let isNew = await self.contextStore.registerResearchQueryIfNew(query)
+                    guard isNew else {
+                        CueLogger.shared.info("research", "Skipped overlapping research query: \(query)")
+                        return
+                    }
                 }
             }
 
             guard self.state == .active, !Task.isCancelled else { return }
 
+            if let target = existingCard {
+                updatingCardID = target.cardID
+                self.setCardUpdating(target.cardID, isUpdating: true)
+            }
+
             await self.contextStore.markQueryInFlight(id: workerID, query: query)
             let status = ResearchWorkerStatus(
                 id: workerID,
                 query: query,
-                sourceHint: "Searching skills & files…",
+                sourceHint: existingCard != nil ? "Updating topic card…" : "Searching skills & files…",
                 backendName: backend.name
             )
             self.workers.insert(status, at: 0)
@@ -59,7 +131,8 @@ extension CallOrchestrator {
                 reason: reason,
                 contextDigest: digest,
                 vocabularyTerms: activeVocabulary,
-                singleChannelRoomAudio: singleChannelRoomAudio
+                singleChannelRoomAudio: singleChannelRoomAudio,
+                existingCard: existingCard
             )
             let req = AgentRunRequest(
                 role: .researchWorker,
@@ -132,13 +205,18 @@ extension CallOrchestrator {
                         let e2eMs = Int(Date().timeIntervalSince(triggeredByUtteranceAt) * 1000)
                         CueLogger.shared.info(
                             "e2e",
-                            "Research card '\(parsed.title)' shown in \(e2eMs)ms from utterance (worker=\(workerWallMs)ms, mode=\(workerMode), links=\(resolvedLinks.count))"
+                            "Research card '\(parsed.title)' shown in \(e2eMs)ms from utterance (worker=\(workerWallMs)ms, mode=\(workerMode), links=\(resolvedLinks.count), update=\(existingCard != nil))"
                         )
                         CueLogger.shared.recordMetric(
                             stage: workerMode,
                             durationMs: workerWallMs,
                             utteranceToCardMs: e2eMs,
-                            fields: ["query": query, "found": "true", "title": parsed.title]
+                            fields: [
+                                "query": query,
+                                "found": "true",
+                                "title": parsed.title,
+                                "update": existingCard != nil ? "true" : "false"
+                            ]
                         )
                         let finding = ResearchFinding(
                             query: query,
@@ -148,18 +226,30 @@ extension CallOrchestrator {
                         await self.contextStore.addFinding(finding)
                         guard self.state == .active, !Task.isCancelled else { return }
 
+                        let resolvedTopicKey: String? = {
+                            let candidate = CallContextStore.normalizeTopicKey(
+                                parsed.topicKey ?? topicKey ?? existingCard?.topicKey ?? parsed.title
+                            )
+                            return candidate.isEmpty ? nil : candidate
+                        }()
                         let card = TipCard(
                             kind: .research,
                             title: parsed.title,
-                            bullets: Array(parsed.bullets.prefix(3)),
+                            bullets: Array(parsed.bullets.prefix(existingCard != nil ? 5 : 3)),
                             detail: parsed.detail,
                             sources: parsed.sources ?? [backend.name],
                             links: resolvedLinks,
                             visual: parsed.visual?.value,
-                            priority: bypassDedupe ? .high : .medium
+                            priority: bypassDedupe ? .high : .medium,
+                            topicKey: resolvedTopicKey
                         )
-                        self.insertTip(card)
-                        self.mergeReferencedLinks(resolvedLinks)
+                        let savedTip = self.upsertTipCard(
+                            targetCardID: existingCard?.cardID,
+                            topicKey: resolvedTopicKey,
+                            newTip: card
+                        )
+                        await self.contextStore.registerOrUpdateActiveCard(savedTip)
+                        self.mergeReferencedLinks(savedTip.links)
                     } else {
                         CueLogger.shared.warn("research", "Worker returned found=false (allowing retry): \(query)")
                         await self.contextStore.unregisterResearchQuery(query)

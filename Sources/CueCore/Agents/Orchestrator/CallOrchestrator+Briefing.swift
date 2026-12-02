@@ -52,6 +52,18 @@ extension CallOrchestrator {
                     likelyTopics: parsed.likelyTopics ?? [],
                     links: resolvedLinks
                 )
+
+                // Guard against empty neutral dossiers returned when no calendar event matches
+                let isEmptyNeutralDossier =
+                    built.meetingTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    && built.attendees.allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                    && built.keyFacts.allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                    && built.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                if isEmptyNeutralDossier {
+                    CueLogger.shared.info("brief", "Pre-call brief returned empty neutral dossier; skipping HUD card")
+                    return
+                }
+
                 await self.contextStore.setDossier(built)
                 let mergedVocabulary = self.settingsStore.settings.mergedVocabularyTerms(dossier: built)
                 await self.speechEngine.updateVocabulary(mergedVocabulary)

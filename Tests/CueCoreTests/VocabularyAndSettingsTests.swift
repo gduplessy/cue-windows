@@ -29,21 +29,105 @@ struct VocabularyAndSettingsTests {
         }
         """
         let decoded = try JSONDecoder().decode(AppSettings.self, from: Data(legacyJSON.utf8))
-        #expect(decoded.useOnDeviceExtractor == true)
+        #expect(decoded.useOnDeviceExtractor == false)
         #expect(decoded.customVocabulary == "")
         #expect(decoded.settingsVersion == 1)
         #expect(decoded.researchInstructions == "Custom prompt")
         #expect(decoded.postCallSyncPrompt == "Custom sync")
 
-        // Migration upgrades slow v1 defaults while strictly preserving custom prompts
+        // Migration upgrades slow v1 defaults and v2->v3 extractor default while strictly preserving custom prompts
         let (migrated, didMigrate) = SettingsStore.migrateIfNeeded(decoded)
         #expect(didMigrate == true)
         #expect(migrated.settingsVersion == AppSettings.currentSettingsVersion)
+        #expect(migrated.settingsVersion == 3)
         #expect(migrated.claudeFastModel == "claude-haiku-4-5")
         #expect(migrated.coachIntervalSeconds == 3)
         #expect(migrated.preemptIntervalSeconds == 45)
+        #expect(migrated.useOnDeviceExtractor == false)
         #expect(migrated.researchInstructions == "Custom prompt")
         #expect(migrated.postCallSyncPrompt == "Custom sync")
+    }
+
+    @Test("SettingsStore.migrateIfNeeded migrates v2 to v3 once, preserving custom fields and leaving v3 opt-in intact")
+    @MainActor
+    func settingsStoreV2ToV3Migration() throws {
+        #expect(AppSettings.currentSettingsVersion == 3)
+        #expect(AppSettings.default.useOnDeviceExtractor == false)
+
+        // 1. v2 settings with useOnDeviceExtractor == true + custom user fields migrate once to v3 with extractor disabled
+        let v2Settings = AppSettings(
+            backendChoice: .hybridClaudeCodex,
+            claudeCLIPath: "/usr/local/bin/claude",
+            codexCLIPath: "/usr/local/bin/codex",
+            claudeFastModel: "claude-haiku-4-5",
+            claudeDeepModel: "opus",
+            codexModel: "o3",
+            stealthModeEnabled: false,
+            autoDetectCalls: false,
+            autoCheckForUpdates: false,
+            allowWebSearch: false,
+            useOnDeviceExtractor: true,
+            logLLMPrompts: true,
+            coachIntervalSeconds: 5,
+            preemptIntervalSeconds: 30,
+            maxConcurrentWorkers: 4,
+            exportDirectory: "/tmp/acme-calls",
+            workingDirectory: "/tmp/acme-workspace",
+            userDisplayName: "Alice",
+            researchInstructions: "Check Acme Corp pricing docs first.",
+            postCallSyncPrompt: "Sync action items to Acme notes.",
+            customVocabulary: "Acme Corp, CloudDB, SOC 2",
+            settingsVersion: 2
+        )
+
+        let (migrated, didMigrate) = SettingsStore.migrateIfNeeded(v2Settings)
+        #expect(didMigrate == true)
+        #expect(migrated.settingsVersion == 3)
+        #expect(migrated.useOnDeviceExtractor == false)
+        #expect(migrated.userDisplayName == "Alice")
+        #expect(migrated.customVocabulary == "Acme Corp, CloudDB, SOC 2")
+        #expect(migrated.researchInstructions == "Check Acme Corp pricing docs first.")
+        #expect(migrated.postCallSyncPrompt == "Sync action items to Acme notes.")
+        #expect(migrated.backendChoice == .hybridClaudeCodex)
+        #expect(migrated.claudeDeepModel == "opus")
+        #expect(migrated.coachIntervalSeconds == 5)
+        #expect(migrated.preemptIntervalSeconds == 30)
+        #expect(migrated.maxConcurrentWorkers == 4)
+
+        // Running migration again on migrated v3 settings is a no-op
+        let (secondPass, didMigrateAgain) = SettingsStore.migrateIfNeeded(migrated)
+        #expect(didMigrateAgain == false)
+        #expect(secondPass == migrated)
+
+        // 2. v3 settings where user explicitly re-enabled useOnDeviceExtractor = true must stay intact
+        var v3OptIn = migrated
+        v3OptIn.useOnDeviceExtractor = true
+        let (unchanged, didMigrateV3) = SettingsStore.migrateIfNeeded(v3OptIn)
+        #expect(didMigrateV3 == false)
+        #expect(unchanged.settingsVersion == 3)
+        #expect(unchanged.useOnDeviceExtractor == true)
+
+        // 3. End-to-end SettingsStore load persists v2 -> v3 migration and respects subsequent v3 opt-in across reload
+        let suiteName = "com.cueapp.tests.v2v3.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let encodedV2 = try JSONEncoder().encode(v2Settings)
+        defaults.set(encodedV2, forKey: SettingsStore.storageKey)
+
+        let store = SettingsStore(userDefaults: defaults)
+        #expect(store.didRecoverFromCorruption == false)
+        #expect(store.settings.settingsVersion == 3)
+        #expect(store.settings.useOnDeviceExtractor == false)
+        #expect(store.settings.userDisplayName == "Alice")
+        #expect(store.settings.customVocabulary == "Acme Corp, CloudDB, SOC 2")
+        #expect(store.settings.researchInstructions == "Check Acme Corp pricing docs first.")
+        #expect(store.settings.postCallSyncPrompt == "Sync action items to Acme notes.")
+
+        store.settings.useOnDeviceExtractor = true
+        let reloaded = SettingsStore(userDefaults: defaults)
+        #expect(reloaded.settings.settingsVersion == 3)
+        #expect(reloaded.settings.useOnDeviceExtractor == true)
     }
 
     @Test("VocabularyHelper parses, deduplicates preserving first casing, caps limits, extracts dossier entities, and merges cleanly")

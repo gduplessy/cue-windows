@@ -99,6 +99,10 @@ public struct TipCard: Identifiable, Codable, Sendable, Equatable {
     public let createdAt: Date
     public var isPinned: Bool
     public var isDismissed: Bool
+    public var topicKey: String?
+    public var revision: Int
+    public var updatedAt: Date
+    public var isUpdating: Bool
 
     public init(
         id: UUID = UUID(),
@@ -112,7 +116,11 @@ public struct TipCard: Identifiable, Codable, Sendable, Equatable {
         priority: TipPriority = .medium,
         createdAt: Date = Date(),
         isPinned: Bool = false,
-        isDismissed: Bool = false
+        isDismissed: Bool = false,
+        topicKey: String? = nil,
+        revision: Int = 1,
+        updatedAt: Date? = nil,
+        isUpdating: Bool = false
     ) {
         self.id = id
         self.kind = kind
@@ -126,6 +134,31 @@ public struct TipCard: Identifiable, Codable, Sendable, Equatable {
         self.createdAt = createdAt
         self.isPinned = isPinned
         self.isDismissed = isDismissed
+        self.topicKey = topicKey
+        self.revision = revision
+        self.updatedAt = updatedAt ?? createdAt
+        self.isUpdating = isUpdating
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(UUID.self, forKey: .id)
+        self.kind = try c.decode(TipKind.self, forKey: .kind)
+        self.title = try c.decode(String.self, forKey: .title)
+        self.bullets = try c.decode([String].self, forKey: .bullets)
+        self.detail = try c.decodeIfPresent(String.self, forKey: .detail)
+        self.sources = try c.decodeIfPresent([String].self, forKey: .sources) ?? []
+        self.links = try c.decodeIfPresent([CardLink].self, forKey: .links) ?? []
+        self.visual = try c.decodeIfPresent(CardVisual.self, forKey: .visual)
+        self.priority = try c.decodeIfPresent(TipPriority.self, forKey: .priority) ?? .medium
+        let createdAt = try c.decode(Date.self, forKey: .createdAt)
+        self.createdAt = createdAt
+        self.isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        self.isDismissed = try c.decodeIfPresent(Bool.self, forKey: .isDismissed) ?? false
+        self.topicKey = try c.decodeIfPresent(String.self, forKey: .topicKey)
+        self.revision = try c.decodeIfPresent(Int.self, forKey: .revision) ?? 1
+        self.updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? createdAt
+        self.isUpdating = try c.decodeIfPresent(Bool.self, forKey: .isUpdating) ?? false
     }
 }
 
@@ -309,7 +342,7 @@ public struct PostCallReport: Identifiable, Codable, Sendable, Equatable {
 }
 
 public struct AppSettings: Codable, Sendable, Equatable {
-    public static let currentSettingsVersion = 2
+    public static let currentSettingsVersion = 3
 
     public var settingsVersion: Int
     public var backendChoice: AgentBackendChoice
@@ -366,7 +399,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
             autoDetectCalls: true,
             autoCheckForUpdates: true,
             allowWebSearch: true,
-            useOnDeviceExtractor: true,
+            useOnDeviceExtractor: false,
             logLLMPrompts: false,
             coachIntervalSeconds: 3,
             preemptIntervalSeconds: 45,
@@ -392,7 +425,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         autoDetectCalls: Bool,
         autoCheckForUpdates: Bool = true,
         allowWebSearch: Bool = true,
-        useOnDeviceExtractor: Bool = true,
+        useOnDeviceExtractor: Bool = false,
         logLLMPrompts: Bool = false,
         coachIntervalSeconds: Double,
         preemptIntervalSeconds: Double,
@@ -443,7 +476,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.autoDetectCalls = try c.decodeIfPresent(Bool.self, forKey: .autoDetectCalls) ?? d.autoDetectCalls
         self.autoCheckForUpdates = try c.decodeIfPresent(Bool.self, forKey: .autoCheckForUpdates) ?? true
         self.allowWebSearch = try c.decodeIfPresent(Bool.self, forKey: .allowWebSearch) ?? d.allowWebSearch
-        self.useOnDeviceExtractor = try c.decodeIfPresent(Bool.self, forKey: .useOnDeviceExtractor) ?? true
+        self.useOnDeviceExtractor = try c.decodeIfPresent(Bool.self, forKey: .useOnDeviceExtractor) ?? false
         self.logLLMPrompts = try c.decodeIfPresent(Bool.self, forKey: .logLLMPrompts) ?? false
         let rawCoach = try c.decodeIfPresent(Double.self, forKey: .coachIntervalSeconds) ?? d.coachIntervalSeconds
         self.coachIntervalSeconds = rawCoach.isFinite ? max(2, rawCoach) : d.coachIntervalSeconds

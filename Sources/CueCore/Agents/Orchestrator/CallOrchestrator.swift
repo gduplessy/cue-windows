@@ -70,6 +70,7 @@ public final class CallOrchestrator {
     @ObservationIgnored var preemptLoopTask: Task<Void, Never>?
     @ObservationIgnored var briefingTask: Task<Void, Never>?
     @ObservationIgnored var activeResearchTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored internal var inFlightTopicTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored var lastPipelineRunAt: Date?
     @ObservationIgnored var isPipelineTurnActive: Bool = false
     @ObservationIgnored var pendingDebounceIsUrgent: Bool = false
@@ -89,7 +90,7 @@ public final class CallOrchestrator {
         tips.filter { !$0.isDismissed }
             .sorted { lhs, rhs in
                 if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
-                if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
+                if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt > rhs.updatedAt }
                 return lhs.priority > rhs.priority
             }
     }
@@ -279,6 +280,10 @@ public final class CallOrchestrator {
             task.cancel()
         }
         activeResearchTasks.removeAll()
+        for task in inFlightTopicTasks.values {
+            task.cancel()
+        }
+        inFlightTopicTasks.removeAll()
 
         await questionExtractor.reset()
 
@@ -320,10 +325,18 @@ public final class CallOrchestrator {
         case .starting, .active:
             errorMessage = nil
             dossier = nil
+            let clearedIDs = tips.map(\.id)
             tips = []
             referencedLinks = []
             preemptedQuestions = []
             lastExtractorSummary = nil
+            if !clearedIDs.isEmpty {
+                Task { [contextStore] in
+                    for id in clearedIDs {
+                        await contextStore.removeActiveCard(id: id)
+                    }
+                }
+            }
         case .finishing:
             break
         }
@@ -332,6 +345,10 @@ public final class CallOrchestrator {
     /// Clears idle session state (cards, transcript preview, dossier, and last post-call report).
     public func clearSession() {
         guard state == .idle else { return }
+        for task in inFlightTopicTasks.values {
+            task.cancel()
+        }
+        inFlightTopicTasks.removeAll()
         activeCallName = "Live Call"
         startedAt = nil
         errorMessage = nil
@@ -377,6 +394,9 @@ public final class CallOrchestrator {
     public func dismissTip(_ tipID: UUID) {
         if let idx = tips.firstIndex(where: { $0.id == tipID }) {
             tips[idx].isDismissed = true
+        }
+        Task { [contextStore] in
+            await contextStore.removeActiveCard(id: tipID)
         }
     }
 
@@ -464,6 +484,211 @@ public final class CallOrchestrator {
     }
 
     // MARK: - Shared Internal Helpers
+
+    /// Inserts or updates a Living Topic Card in place:
+    /// 1. Matches by `targetCardID`, else exact normalized `topicKey`, else fuzzy entity/title overlap
+    ///    against non-dismissed `.research` cards.
+    /// 2. When matched, preserves `id` and `isPinned`, increments `revision`, refreshes `updatedAt`,
+    ///    clears `isUpdating`, merges deduplicated `links` and `sources`, adopts or merges bullets/detail/visual,
+    ///    and bubbles the card to the top of unpinned cards (right below any pinned cards).
+    /// 3. When new, inserts at the top (below pinned cards) and enforces `maxRetainedTips`.
+    @discardableResult
+    public func upsertTipCard(
+        targetCardID: UUID?,
+        topicKey: String?,
+        newTip: TipCard
+    ) -> TipCard {
+        let normalizedRequestedKey = CallContextStore.normalizeTopicKey(topicKey ?? newTip.topicKey ?? "")
+
+        var matchedIndex: Int?
+
+        // 1. Explicit targetCardID match
+        if let targetCardID {
+            matchedIndex = tips.firstIndex(where: { $0.id == targetCardID && !$0.isDismissed })
+        }
+
+        // 2. Exact normalized topicKey match
+        if matchedIndex == nil && !normalizedRequestedKey.isEmpty {
+            matchedIndex = tips.firstIndex { existing in
+                guard !existing.isDismissed else { return false }
+                let existingKey = CallContextStore.normalizeTopicKey(existing.topicKey ?? "")
+                return !existingKey.isEmpty && existingKey == normalizedRequestedKey
+            }
+        }
+
+        // 3. Fuzzy entity/title overlap against non-dismissed `.research` cards
+        if matchedIndex == nil && newTip.kind != .dossier {
+            let newCandidateText = [
+                newTip.title,
+                normalizedRequestedKey.replacingOccurrences(of: "-", with: " ")
+            ]
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+
+            matchedIndex = tips.firstIndex { existing in
+                guard !existing.isDismissed, existing.kind == .research else { return false }
+                if CallContextStore.areQueriesOverlapping(newTip.title, existing.title) {
+                    return true
+                }
+                if !newCandidateText.isEmpty {
+                    let existingCandidateText = [
+                        existing.title,
+                        (existing.topicKey ?? "").replacingOccurrences(of: "-", with: " ")
+                    ]
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                        .joined(separator: " ")
+                    if !existingCandidateText.isEmpty
+                        && CallContextStore.areQueriesOverlapping(newCandidateText, existingCandidateText) {
+                        return true
+                    }
+                }
+                return false
+            }
+        }
+
+        if let idx = matchedIndex {
+            let existing = tips[idx]
+            let isReactiveCollisionMerge = (targetCardID == nil)
+
+            let existingNormalizedKey = CallContextStore.normalizeTopicKey(existing.topicKey ?? "")
+            let titleNormalizedKey = CallContextStore.normalizeTopicKey(newTip.title)
+            let resolvedKey: String? = {
+                if !normalizedRequestedKey.isEmpty { return normalizedRequestedKey }
+                if !existingNormalizedKey.isEmpty { return existingNormalizedKey }
+                if !titleNormalizedKey.isEmpty { return titleNormalizedKey }
+                return nil
+            }()
+
+            // Merge & deduplicate links by canonical normalized URL
+            var mergedLinks: [CardLink] = []
+            var seenLinkKeys: Set<String> = []
+            for link in existing.links + newTip.links {
+                if seenLinkKeys.insert(link.canonicalKey).inserted {
+                    mergedLinks.append(link)
+                }
+            }
+
+            // Merge & deduplicate sources case-insensitively
+            var mergedSources: [String] = []
+            var seenSources: Set<String> = []
+            for source in existing.sources + newTip.sources {
+                let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { continue }
+                if seenSources.insert(trimmed.lowercased()).inserted {
+                    mergedSources.append(trimmed)
+                }
+            }
+
+            let trimmedNewTitle = newTip.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedTitle = trimmedNewTitle.isEmpty ? existing.title : newTip.title
+
+            let resolvedBullets: [String]
+            if isReactiveCollisionMerge {
+                var mergedBullets: [String] = []
+                var seenBullets: Set<String> = []
+                for bullet in existing.bullets + newTip.bullets {
+                    let trimmed = bullet.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty else { continue }
+                    if seenBullets.insert(trimmed.lowercased()).inserted {
+                        mergedBullets.append(trimmed)
+                        if mergedBullets.count >= 5 { break }
+                    }
+                }
+                resolvedBullets = mergedBullets
+            } else {
+                let cleanedNewBullets = newTip.bullets
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                resolvedBullets = cleanedNewBullets.isEmpty ? existing.bullets : Array(cleanedNewBullets.prefix(5))
+            }
+
+            let existingDetail = existing.detail?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let newDetail = newTip.detail?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedDetail: String?
+            if isReactiveCollisionMerge,
+               let existingDetail, !existingDetail.isEmpty,
+               let newDetail, !newDetail.isEmpty,
+               existingDetail.lowercased() != newDetail.lowercased() {
+                resolvedDetail = "\(existingDetail)\n\n\(newDetail)"
+            } else if let newDetail, !newDetail.isEmpty {
+                resolvedDetail = newDetail
+            } else {
+                resolvedDetail = existing.detail
+            }
+
+            let updated = TipCard(
+                id: existing.id,
+                kind: existing.kind,
+                title: resolvedTitle,
+                bullets: resolvedBullets,
+                detail: resolvedDetail,
+                sources: mergedSources,
+                links: mergedLinks,
+                visual: newTip.visual ?? existing.visual,
+                priority: max(existing.priority, newTip.priority),
+                createdAt: existing.createdAt,
+                isPinned: existing.isPinned,
+                isDismissed: false,
+                topicKey: resolvedKey,
+                revision: existing.revision + 1,
+                updatedAt: Date(),
+                isUpdating: false
+            )
+
+            tips.remove(at: idx)
+            if updated.isPinned {
+                tips.insert(updated, at: 0)
+            } else {
+                let insertIndex = tips.firstIndex(where: { !$0.isPinned }) ?? tips.count
+                tips.insert(updated, at: insertIndex)
+            }
+            pruneTipsIfNeeded()
+            return updated
+        }
+
+        // Insert new card at the top of unpinned cards (or top if pinned)
+        let fallbackTitleKey = CallContextStore.normalizeTopicKey(newTip.title)
+        let resolvedKey: String? = {
+            if !normalizedRequestedKey.isEmpty { return normalizedRequestedKey }
+            if !fallbackTitleKey.isEmpty { return fallbackTitleKey }
+            return nil
+        }()
+
+        let inserted = TipCard(
+            id: newTip.id,
+            kind: newTip.kind,
+            title: newTip.title,
+            bullets: newTip.bullets,
+            detail: newTip.detail,
+            sources: newTip.sources,
+            links: newTip.links,
+            visual: newTip.visual,
+            priority: newTip.priority,
+            createdAt: newTip.createdAt,
+            isPinned: newTip.isPinned,
+            isDismissed: newTip.isDismissed,
+            topicKey: resolvedKey,
+            revision: newTip.revision,
+            updatedAt: newTip.updatedAt,
+            isUpdating: false
+        )
+
+        if inserted.isPinned {
+            tips.insert(inserted, at: 0)
+        } else {
+            let insertIndex = tips.firstIndex(where: { !$0.isPinned }) ?? tips.count
+            tips.insert(inserted, at: insertIndex)
+        }
+        pruneTipsIfNeeded()
+        return inserted
+    }
+
+    internal func setCardUpdating(_ cardID: UUID, isUpdating: Bool) {
+        guard let idx = tips.firstIndex(where: { $0.id == cardID }) else { return }
+        tips[idx].isUpdating = isUpdating
+    }
 
     /// Inserts a new tip card at the front and enforces `maxRetainedTips` by evicting
     /// oldest dismissed tips first, then oldest unpinned tips, preserving pinned & latest cards.

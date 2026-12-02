@@ -142,35 +142,38 @@ struct HUDView: View {
                         )
                         .transition(.opacity)
                     } else {
-                        ForEach(orchestrator.visibleTips) { card in
-                            if card.kind == .dossier {
-                                HUDDossierCardView(
-                                    card: card,
-                                    dossier: orchestrator.dossier,
-                                    isExpanded: expandedTipIDs.contains(card.id),
-                                    onToggleExpand: { toggleExpand(card.id) },
-                                    onTogglePin: { orchestrator.togglePin(card.id) },
-                                    onDismiss: { orchestrator.dismissTip(card.id) },
-                                    onToggleChecklistItem: { itemID in
-                                        orchestrator.toggleChecklistItem(cardID: card.id, itemID: itemID)
-                                    }
-                                )
-                                .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
-                            } else {
-                                HUDTipCardView(
-                                    card: card,
-                                    accent: HUDTheme.accentColor(for: card.kind),
-                                    isExpanded: expandedTipIDs.contains(card.id),
-                                    onToggleExpand: { toggleExpand(card.id) },
-                                    onTogglePin: { orchestrator.togglePin(card.id) },
-                                    onDismiss: { orchestrator.dismissTip(card.id) },
-                                    onToggleChecklistItem: { itemID in
-                                        orchestrator.toggleChecklistItem(cardID: card.id, itemID: itemID)
-                                    }
-                                )
-                                .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+                        VStack(alignment: .leading, spacing: HUDTheme.sectionSpacing) {
+                            ForEach(orchestrator.visibleTips) { card in
+                                if card.kind == .dossier {
+                                    HUDDossierCardView(
+                                        card: card,
+                                        dossier: orchestrator.dossier,
+                                        isExpanded: expandedTipIDs.contains(card.id),
+                                        onToggleExpand: { toggleExpand(card.id) },
+                                        onTogglePin: { orchestrator.togglePin(card.id) },
+                                        onDismiss: { orchestrator.dismissTip(card.id) },
+                                        onToggleChecklistItem: { itemID in
+                                            orchestrator.toggleChecklistItem(cardID: card.id, itemID: itemID)
+                                        }
+                                    )
+                                    .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+                                } else {
+                                    HUDTipCardView(
+                                        card: card,
+                                        accent: HUDTheme.accentColor(for: card.kind),
+                                        isExpanded: expandedTipIDs.contains(card.id),
+                                        onToggleExpand: { toggleExpand(card.id) },
+                                        onTogglePin: { orchestrator.togglePin(card.id) },
+                                        onDismiss: { orchestrator.dismissTip(card.id) },
+                                        onToggleChecklistItem: { itemID in
+                                            orchestrator.toggleChecklistItem(cardID: card.id, itemID: itemID)
+                                        }
+                                    )
+                                    .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+                                }
                             }
                         }
+                        .animation(.snappy(duration: 0.25), value: orchestrator.visibleTips.map(\.id))
                     }
                 }
                 .padding(HUDTheme.horizontalPadding)
@@ -206,7 +209,7 @@ struct HUDView: View {
         .onChange(of: settingsStore.settings.codexCLIPath) { _, _ in
             refreshReadiness()
         }
-        .animation(.snappy(duration: 0.22), value: orchestrator.visibleTips.map(\.id))
+        .animation(.snappy(duration: 0.25), value: orchestrator.visibleTips.map(\.id))
         .animation(.snappy(duration: 0.22), value: expandedTipIDs)
         .animation(.snappy(duration: 0.22), value: orchestrator.workers)
         .animation(.snappy(duration: 0.22), value: orchestrator.isBriefingLoading)

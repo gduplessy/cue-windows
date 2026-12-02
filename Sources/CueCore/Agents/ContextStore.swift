@@ -32,6 +32,52 @@ public actor CallContextStore {
     public static let maxDispatchedQueries = 300
     public static let maxReferencedLinks = 200
     public static let maxShownTipKeys = 500
+    public static let maxActiveCards = 40
+
+    public struct ActiveCardSummary: Sendable, Equatable {
+        public let shortID: String
+        public let cardID: UUID
+        public var topicKey: String
+        public var title: String
+        public var bullets: [String]
+        public var detail: String?
+        public var sources: [String]
+        public var links: [CardLink]
+        public var visual: CardVisual?
+        public var revision: Int
+
+        public init(
+            shortID: String,
+            cardID: UUID,
+            topicKey: String,
+            title: String,
+            bullets: [String],
+            detail: String? = nil,
+            sources: [String] = [],
+            links: [CardLink] = [],
+            visual: CardVisual? = nil,
+            revision: Int = 1
+        ) {
+            self.shortID = shortID
+            self.cardID = cardID
+            self.topicKey = topicKey
+            self.title = title
+            self.bullets = bullets
+            self.detail = detail
+            self.sources = sources
+            self.links = links
+            self.visual = visual
+            self.revision = revision
+        }
+    }
+
+    private static let leadingTopicStopPrefixes: [String] = [
+        "what-is-",
+        "who-is-",
+        "the-",
+        "a-",
+        "an-"
+    ]
 
     private static let stopwords: Set<String> = [
         "a", "an", "the", "and", "or", "but", "for", "of", "on", "in", "to", "from", "with",
@@ -135,6 +181,8 @@ public actor CallContextStore {
     private var lastSentDossierTimestamp: Date?
     private var lastSentFindingCount: Int = 0
     private var lastSentLinkCount: Int = 0
+    private var activeCards: [ActiveCardSummary] = []
+    private var nextCardNumber: Int = 1
 
     public init() {}
 
@@ -158,6 +206,8 @@ public actor CallContextStore {
         lastSentDossierTimestamp = nil
         lastSentFindingCount = 0
         lastSentLinkCount = 0
+        activeCards = []
+        nextCardNumber = 1
     }
 
     public func appendFinalSegment(_ segment: TranscriptSegment) {
@@ -334,6 +384,200 @@ public actor CallContextStore {
         }
         lastCoachTipAt = Date()
         return true
+    }
+
+    // MARK: - Living Topic Card Registry
+
+    /// Normalizes a topic label into a clean kebab-case slug (lowercase, hyphen-separated alphanumerics,
+    /// leading generic stop prefixes stripped, capped at 48 chars).
+    public static func normalizeTopicKey(_ raw: String) -> String {
+        let lowered = raw.lowercased()
+        var slug = ""
+        slug.reserveCapacity(min(lowered.count, 64))
+        var lastWasDash = true
+
+        for scalar in lowered.unicodeScalars {
+            if CharacterSet.alphanumerics.contains(scalar) {
+                slug.unicodeScalars.append(scalar)
+                lastWasDash = false
+            } else if !lastWasDash {
+                slug.append("-")
+                lastWasDash = true
+            }
+        }
+
+        while slug.hasSuffix("-") {
+            slug.removeLast()
+        }
+
+        var stripped = true
+        while stripped {
+            stripped = false
+            for prefix in leadingTopicStopPrefixes where slug.hasPrefix(prefix) {
+                slug.removeFirst(prefix.count)
+                stripped = true
+                break
+            }
+        }
+
+        if slug.count > 48 {
+            slug = String(slug.prefix(48))
+            while slug.hasSuffix("-") {
+                slug.removeLast()
+            }
+        }
+
+        return slug
+    }
+
+    /// Registers a new living topic card or updates an existing entry in place (matching by `card.id` first,
+    /// then by normalized `card.topicKey` when non-empty). Assigns sequential short IDs (`"C1"`, `"C2"`, ...),
+    /// caps the registry at `maxActiveCards`, and returns the card's stable `shortID`.
+    @discardableResult
+    public func registerOrUpdateActiveCard(_ card: TipCard) -> String {
+        let normalizedExplicitKey = card.topicKey.map(Self.normalizeTopicKey) ?? ""
+
+        let existingIndex: Int?
+        if let idIdx = activeCards.firstIndex(where: { $0.cardID == card.id }) {
+            existingIndex = idIdx
+        } else if !normalizedExplicitKey.isEmpty,
+                  let topicIdx = activeCards.firstIndex(where: { !$0.topicKey.isEmpty && $0.topicKey == normalizedExplicitKey }) {
+            existingIndex = topicIdx
+        } else {
+            existingIndex = nil
+        }
+
+        if let idx = existingIndex {
+            let existing = activeCards.remove(at: idx)
+            let resolvedTopicKey: String
+            if !normalizedExplicitKey.isEmpty {
+                resolvedTopicKey = normalizedExplicitKey
+            } else if !existing.topicKey.isEmpty {
+                resolvedTopicKey = existing.topicKey
+            } else {
+                resolvedTopicKey = Self.normalizeTopicKey(card.title)
+            }
+            let updated = ActiveCardSummary(
+                shortID: existing.shortID,
+                cardID: card.id,
+                topicKey: resolvedTopicKey,
+                title: card.title,
+                bullets: card.bullets,
+                detail: card.detail,
+                sources: card.sources,
+                links: card.links,
+                visual: card.visual,
+                revision: card.revision
+            )
+            activeCards.append(updated)
+            return updated.shortID
+        }
+
+        let shortID = "C\(nextCardNumber)"
+        nextCardNumber += 1
+        let resolvedTopicKey = normalizedExplicitKey.isEmpty
+            ? Self.normalizeTopicKey(card.title)
+            : normalizedExplicitKey
+        let entry = ActiveCardSummary(
+            shortID: shortID,
+            cardID: card.id,
+            topicKey: resolvedTopicKey,
+            title: card.title,
+            bullets: card.bullets,
+            detail: card.detail,
+            sources: card.sources,
+            links: card.links,
+            visual: card.visual,
+            revision: card.revision
+        )
+        activeCards.append(entry)
+
+        if activeCards.count > Self.maxActiveCards {
+            activeCards.removeFirst(activeCards.count - Self.maxActiveCards)
+        }
+        return shortID
+    }
+
+    /// Removes a dismissed or retired card from the living topic registry.
+    public func removeActiveCard(id: UUID) {
+        activeCards.removeAll { $0.cardID == id }
+    }
+
+    /// Resolves an existing active card in priority order:
+    /// 1. Exact `shortID` match (case-insensitive, e.g. `"C2"` or `"c2"`).
+    /// 2. Exact normalized `topicKey` match (when non-empty).
+    /// 3. Fuzzy entity/topic overlap against active cards' `title` + `topicKey` via `areQueriesOverlapping`.
+    public func activeCard(matchingShortID shortID: String?, topicKey: String?, query: String?) -> ActiveCardSummary? {
+        guard !activeCards.isEmpty else { return nil }
+
+        // 1. Exact shortID match (case-insensitive)
+        if let rawShortID = shortID {
+            let cleaned = rawShortID
+                .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "[]")))
+            if !cleaned.isEmpty,
+               cleaned.lowercased() != "null",
+               cleaned.lowercased() != "none",
+               let match = activeCards.last(where: { $0.shortID.caseInsensitiveCompare(cleaned) == .orderedSame }) {
+                return match
+            }
+        }
+
+        // 2. Exact normalized topicKey match
+        let normalizedTopic = topicKey.map(Self.normalizeTopicKey) ?? ""
+        if !normalizedTopic.isEmpty,
+           let match = activeCards.last(where: { !$0.topicKey.isEmpty && $0.topicKey == normalizedTopic }) {
+            return match
+        }
+
+        // 3. Fuzzy entity/topic overlap against active cards' title + topicKey
+        let candidateStrings: [String] = [
+            query?.trimmingCharacters(in: .whitespacesAndNewlines),
+            topicKey?.replacingOccurrences(of: "-", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        ].compactMap { value in
+            guard let value, !value.isEmpty else { return nil }
+            return value
+        }
+
+        guard !candidateStrings.isEmpty else { return nil }
+
+        for card in activeCards.reversed() {
+            let cardTopicPhrase = card.topicKey.replacingOccurrences(of: "-", with: " ")
+            let cardCombined = cardTopicPhrase.isEmpty ? card.title : "\(card.title) \(cardTopicPhrase)"
+            for candidate in candidateStrings {
+                if Self.areQueriesOverlapping(candidate, card.title)
+                    || (!cardTopicPhrase.isEmpty && Self.areQueriesOverlapping(candidate, cardTopicPhrase))
+                    || Self.areQueriesOverlapping(candidate, cardCombined) {
+                    return card
+                }
+            }
+        }
+
+        return nil
+    }
+
+    /// Renders a compact, token-efficient index of active topic cards for the warm fast router.
+    /// Returns an empty string when no active cards exist.
+    public func renderActiveCardsIndex(maxCards: Int = 18) -> String {
+        guard !activeCards.isEmpty, maxCards > 0 else { return "" }
+
+        var lines: [String] = [
+            "ACTIVE_CARDS (pass target_card_id to expand an existing card instead of creating a duplicate):"
+        ]
+        for card in activeCards.suffix(maxCards) {
+            let topic = card.topicKey.isEmpty ? Self.normalizeTopicKey(card.title) : card.topicKey
+            let title = Self.compactLine(card.title, maxChars: 60)
+            let bulletPreview = card.bullets
+                .prefix(2)
+                .map { Self.compactLine($0, maxChars: 65) }
+                .filter { !$0.isEmpty }
+                .joined(separator: "; ")
+            if bulletPreview.isEmpty {
+                lines.append("[\(card.shortID)] topic=\"\(topic)\" | \"\(title)\"")
+            } else {
+                lines.append("[\(card.shortID)] topic=\"\(topic)\" | \"\(title)\" | \(bulletPreview)")
+            }
+        }
+        return lines.joined(separator: "\n")
     }
 
     /// Renders a compact (<= 6 lines) entity cheat sheet for Tier 0 Apple FoundationModels (~4k context window):

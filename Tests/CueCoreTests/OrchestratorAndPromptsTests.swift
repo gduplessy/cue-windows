@@ -1121,4 +1121,479 @@ struct OrchestratorAndPromptsTests {
         #expect(preemptorPrompt.contains("NEVER generate outbound questions"))
         #expect(preemptorPrompt.contains("Exclude already-answered questions"))
     }
+
+    // MARK: - Cue v1.1.0 Living Topic Cards, Registry, Prompts & Payloads
+
+    @Test("CallContextStore Living Topic Registry normalizes keys, registers/updates/removes cards, matches by ID/topic/fuzzy, and renders index")
+    func contextStoreLivingTopicRegistry() async {
+        // 1. normalizeTopicKey: kebab-case, leading stop-prefix stripping, and 48-char cap
+        #expect(CallContextStore.normalizeTopicKey("Acme Corp Pricing Tiers") == "acme-corp-pricing-tiers")
+        #expect(CallContextStore.normalizeTopicKey("What is the CloudDB SLA?") == "clouddb-sla")
+        #expect(CallContextStore.normalizeTopicKey("Who is Alice Chen?!") == "alice-chen")
+        #expect(CallContextStore.normalizeTopicKey("  The  An  Enterprise   Plan  ") == "enterprise-plan")
+        #expect(CallContextStore.normalizeTopicKey("   ---   ") == "")
+
+        let overlong = CallContextStore.normalizeTopicKey(
+            "enterprise-multi-region-replication-architecture-and-disaster-recovery-plan"
+        )
+        #expect(overlong.count <= 48)
+        #expect(!overlong.hasSuffix("-"))
+
+        let store = CallContextStore()
+
+        // Empty registry behavior
+        #expect(await store.renderActiveCardsIndex().isEmpty)
+        #expect(await store.activeCard(matchingShortID: "C1", topicKey: "acme-pricing", query: "Acme pricing") == nil)
+
+        // 2. registerOrUpdateActiveCard assigns sequential short IDs (C1, C2) and falls back to title slug
+        let pricingID = UUID()
+        let pricingCard = TipCard(
+            id: pricingID,
+            kind: .research,
+            title: "Acme Corp Enterprise Pricing",
+            bullets: ["Base enterprise tier starts at $48k/yr.", "Volume discounts begin at 100 seats."],
+            detail: "Pulled from Acme pricing sheet.",
+            sources: ["Acme Pricing Sheet"],
+            links: [CardLink(label: "Pricing Sheet", urlString: "https://docs.google.com/spreadsheets/d/acme-pricing/edit", kind: .googleSheet)],
+            topicKey: "Acme Pricing",
+            revision: 1
+        )
+        let shortID1 = await store.registerOrUpdateActiveCard(pricingCard)
+        #expect(shortID1 == "C1")
+
+        let slaID = UUID()
+        let slaCard = TipCard(
+            id: slaID,
+            kind: .research,
+            title: "CloudDB Uptime SLA",
+            bullets: ["99.95% monthly uptime commitment.", "4-hour critical incident response.", "Third bullet excluded from 2-bullet index preview."],
+            topicKey: nil,
+            revision: 1
+        )
+        let shortID2 = await store.registerOrUpdateActiveCard(slaCard)
+        #expect(shortID2 == "C2")
+
+        // 3. activeCard matching order: shortID (case-insensitive & bracketed), normalized topicKey, fuzzy overlap, miss
+        let byShortID = await store.activeCard(matchingShortID: "c1", topicKey: nil, query: nil)
+        #expect(byShortID?.cardID == pricingID)
+        #expect(byShortID?.shortID == "C1")
+        #expect(byShortID?.topicKey == "acme-pricing")
+
+        let byBracketedShortID = await store.activeCard(matchingShortID: "[C2]", topicKey: nil, query: nil)
+        #expect(byBracketedShortID?.cardID == slaID)
+        #expect(byBracketedShortID?.topicKey == "clouddb-uptime-sla")
+
+        // "null" / "none" shortID falls through cleanly to normalized topicKey match
+        let byTopicKey = await store.activeCard(matchingShortID: "null", topicKey: "The Acme Pricing!", query: nil)
+        #expect(byTopicKey?.cardID == pricingID)
+
+        // Fuzzy query overlap matches existing topic card without shortID or topicKey
+        let byFuzzy = await store.activeCard(matchingShortID: nil, topicKey: nil, query: "CloudDB uptime SLA guarantees")
+        #expect(byFuzzy?.cardID == slaID)
+
+        // Unrelated query/topic/shortID misses cleanly
+        let miss = await store.activeCard(matchingShortID: "C99", topicKey: "office-catering", query: "Quarterly catering budget")
+        #expect(miss == nil)
+
+        // 4. Updating existing card preserves its shortID and refreshes metadata/revision
+        let updatedPricing = TipCard(
+            id: pricingID,
+            kind: .research,
+            title: "Acme Corp Enterprise Pricing & Discounts",
+            bullets: ["Base enterprise tier starts at $48k/yr.", "Multi-year deals add 15% discount."],
+            topicKey: "acme-pricing",
+            revision: 2
+        )
+        let retainedShortID = await store.registerOrUpdateActiveCard(updatedPricing)
+        #expect(retainedShortID == "C1")
+        let fetchedUpdated = await store.activeCard(matchingShortID: "C1", topicKey: nil, query: nil)
+        #expect(fetchedUpdated?.revision == 2)
+        #expect(fetchedUpdated?.title == "Acme Corp Enterprise Pricing & Discounts")
+
+        // 5. renderActiveCardsIndex formats short IDs, topics, titles, and previews; respects maxCards
+        let index = await store.renderActiveCardsIndex()
+        #expect(index.contains("ACTIVE_CARDS"))
+        #expect(index.contains("[C1] topic=\"acme-pricing\""))
+        #expect(index.contains("[C2] topic=\"clouddb-uptime-sla\""))
+        #expect(index.contains("Multi-year deals add 15% discount."))
+        #expect(!index.contains("Third bullet excluded from 2-bullet index preview."))
+
+        let singleCardIndex = await store.renderActiveCardsIndex(maxCards: 1)
+        #expect(singleCardIndex.contains("[C1]")) // C1 was most recently updated
+        #expect(!singleCardIndex.contains("[C2]"))
+        #expect(await store.renderActiveCardsIndex(maxCards: 0).isEmpty)
+
+        // 6. removeActiveCard removes card from registry and index
+        await store.removeActiveCard(id: pricingID)
+        #expect(await store.activeCard(matchingShortID: "C1", topicKey: "acme-pricing", query: "Acme pricing") == nil)
+        let indexAfterRemove = await store.renderActiveCardsIndex()
+        #expect(!indexAfterRemove.contains("[C1]"))
+        #expect(indexAfterRemove.contains("[C2]"))
+
+        // 7. reset() clears registry and resets sequential short IDs back to C1
+        await store.reset()
+        #expect(await store.renderActiveCardsIndex().isEmpty)
+        let freshCard = TipCard(kind: .research, title: "CloudDB Benchmarks", bullets: ["12ms p99 latency."])
+        #expect(await store.registerOrUpdateActiveCard(freshCard) == "C1")
+    }
+
+    @Test("CallOrchestrator.upsertTipCard updates in place, merges reactive collisions, bubbles below pinned cards, and syncs dismissTip/clearUI")
+    @MainActor
+    func orchestratorLivingCardsUpsertAndRegistrySync() async throws {
+        let suiteName = "com.cueapp.tests.livingcards.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = SettingsStore(userDefaults: defaults)
+        let orchestrator = CallOrchestrator(settingsStore: store, speechEngine: MockTranscriptionEngine())
+
+        let olderDate = Date().addingTimeInterval(-120)
+        let midDate = Date().addingTimeInterval(-60)
+
+        let pinnedCard = TipCard(
+            kind: .research,
+            title: "Pinned Executive Brief",
+            bullets: ["Key Q4 target is $4M ARR."],
+            createdAt: olderDate,
+            isPinned: true,
+            topicKey: "exec-brief",
+            updatedAt: olderDate
+        )
+        let targetID = UUID()
+        let linkA = CardLink(
+            label: "Acme Pricing Doc",
+            urlString: "https://docs.google.com/document/d/acme-pricing/edit",
+            kind: .googleDoc
+        )
+        let linkB = CardLink(
+            label: "CloudDB Benchmark Sheet",
+            urlString: "https://docs.google.com/spreadsheets/d/clouddb-bench/edit",
+            kind: .googleSheet
+        )
+        let initialTarget = TipCard(
+            id: targetID,
+            kind: .research,
+            title: "Acme Corp Pricing",
+            bullets: ["Enterprise tier starts at $48k/yr."],
+            detail: "Initial pricing note.",
+            sources: ["Pricing Sheet", "Sales Notes"],
+            links: [linkA],
+            createdAt: olderDate,
+            isPinned: false,
+            topicKey: "acme-pricing",
+            revision: 1,
+            updatedAt: olderDate
+        )
+        let newerUnpinned = TipCard(
+            kind: .research,
+            title: "CloudDB Migration Timeline",
+            bullets: ["Phase 1 rollout begins in Q3."],
+            createdAt: midDate,
+            isPinned: false,
+            topicKey: "clouddb-migration",
+            updatedAt: midDate
+        )
+
+        orchestrator.upsertTipCard(targetCardID: nil, topicKey: pinnedCard.topicKey, newTip: pinnedCard)
+        orchestrator.upsertTipCard(targetCardID: nil, topicKey: initialTarget.topicKey, newTip: initialTarget)
+        orchestrator.upsertTipCard(targetCardID: nil, topicKey: newerUnpinned.topicKey, newTip: newerUnpinned)
+
+        // Confirm initial ordering: pinned first, then newerUnpinned, then initialTarget
+        #expect(orchestrator.visibleTips.map(\.id) == [pinnedCard.id, newerUnpinned.id, targetID])
+
+        // Mark target card as updating, then update in place by targetCardID
+        orchestrator.setCardUpdating(targetID, isUpdating: true)
+        #expect(orchestrator.tips.first(where: { $0.id == targetID })?.isUpdating == true)
+
+        let replacementTip = TipCard(
+            kind: .research,
+            title: "Acme Corp Pricing & Volume Tiers",
+            bullets: [
+                "Enterprise tier starts at $48k/yr.",
+                "Volume discount of 15% applies above 100 seats.",
+                "Annual prepay includes dedicated onboarding."
+            ],
+            detail: "Updated with volume tier schedule.",
+            sources: ["sales notes", "Enterprise Rate Card"],
+            links: [
+                CardLink(label: "Acme Pricing Duplicate", urlString: "https://docs.google.com/document/d/acme-pricing/edit", kind: .googleDoc),
+                linkB
+            ],
+            priority: .high,
+            topicKey: "acme-pricing"
+        )
+        let updated = orchestrator.upsertTipCard(
+            targetCardID: targetID,
+            topicKey: "acme-pricing",
+            newTip: replacementTip
+        )
+
+        #expect(updated.id == targetID)
+        #expect(updated.isPinned == false)
+        #expect(updated.revision == 2)
+        #expect(updated.updatedAt > olderDate)
+        #expect(updated.isUpdating == false)
+        #expect(updated.links.count == 2)
+        #expect(updated.sources == ["Pricing Sheet", "Sales Notes", "Enterprise Rate Card"])
+        #expect(updated.bullets.count == 3)
+        #expect(orchestrator.tips.count == 3)
+        // Unpinned updated card bubbles to top below pinned cards
+        #expect(orchestrator.visibleTips.map(\.id) == [pinnedCard.id, targetID, newerUnpinned.id])
+
+        // Updating a pinned card preserves isPinned == true and stays at top
+        let pinnedUpdate = orchestrator.upsertTipCard(
+            targetCardID: pinnedCard.id,
+            topicKey: "exec-brief",
+            newTip: TipCard(kind: .research, title: "Pinned Executive Brief", bullets: ["Q4 target updated to $4.2M ARR."])
+        )
+        #expect(pinnedUpdate.id == pinnedCard.id)
+        #expect(pinnedUpdate.isPinned == true)
+        #expect(pinnedUpdate.revision == 2)
+        #expect(orchestrator.visibleTips.first?.id == pinnedCard.id)
+
+        // Reactive collision merge by normalized topicKey (targetCardID == nil): merges unique bullets capped at 5 without duplicating
+        let topicCollisionTip = TipCard(
+            kind: .research,
+            title: "Acme Pricing Add-ons",
+            bullets: [
+                "Enterprise tier starts at $48k/yr.", // duplicate (case-insensitive)
+                "SSO add-on is bundled in Enterprise.",
+                "EU data residency adds 8% uplift.",
+                "Dedicated support engineer costs $12k/yr." // 6th unique bullet -> should cap at 5
+            ],
+            detail: "Add-on schedule from Q4 deck.",
+            topicKey: "The Acme Pricing"
+        )
+        let topicMerged = orchestrator.upsertTipCard(
+            targetCardID: nil,
+            topicKey: "The Acme Pricing",
+            newTip: topicCollisionTip
+        )
+        #expect(topicMerged.id == targetID)
+        #expect(topicMerged.revision == 3)
+        #expect(orchestrator.tips.count == 3)
+        #expect(topicMerged.bullets.count == 5)
+        #expect(topicMerged.bullets.contains("SSO add-on is bundled in Enterprise."))
+        #expect(topicMerged.bullets.contains("EU data residency adds 8% uplift."))
+        #expect(!topicMerged.bullets.contains("Dedicated support engineer costs $12k/yr."))
+        #expect(topicMerged.detail?.contains("Updated with volume tier schedule.") == true)
+        #expect(topicMerged.detail?.contains("Add-on schedule from Q4 deck.") == true)
+
+        // Reactive collision merge by fuzzy title overlap (targetCardID == nil, no topicKey)
+        let fuzzyCollisionTip = TipCard(
+            kind: .research,
+            title: "CloudDB Migration Timeline Risks",
+            bullets: [
+                "Phase 1 rollout begins in Q3.", // duplicate
+                "Zero-downtime cutover requires dual-write window.",
+                "Schema freeze scheduled 2 weeks prior."
+            ]
+        )
+        let fuzzyMerged = orchestrator.upsertTipCard(
+            targetCardID: nil,
+            topicKey: nil,
+            newTip: fuzzyCollisionTip
+        )
+        #expect(fuzzyMerged.id == newerUnpinned.id)
+        #expect(fuzzyMerged.revision == 2)
+        #expect(orchestrator.tips.count == 3)
+        #expect(fuzzyMerged.bullets == [
+            "Phase 1 rollout begins in Q3.",
+            "Zero-downtime cutover requires dual-write window.",
+            "Schema freeze scheduled 2 weeks prior."
+        ])
+
+        // Register all cards in contextStore and verify dismissTip removes from active registry
+        for tip in orchestrator.tips {
+            await orchestrator.contextStore.registerOrUpdateActiveCard(tip)
+        }
+        #expect(await orchestrator.contextStore.activeCard(matchingShortID: nil, topicKey: "acme-pricing", query: nil)?.cardID == targetID)
+
+        orchestrator.dismissTip(targetID)
+        var removedAfterDismiss = false
+        for _ in 0..<50 {
+            if await orchestrator.contextStore.activeCard(matchingShortID: nil, topicKey: "acme-pricing", query: nil) == nil {
+                removedAfterDismiss = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(removedAfterDismiss == true)
+        #expect(!orchestrator.visibleTips.contains(where: { $0.id == targetID }))
+
+        // clearUI in .active state removes remaining cards from contextStore's active registry
+        orchestrator.state = .active
+        orchestrator.clearUI()
+        #expect(orchestrator.tips.isEmpty)
+        var clearedActiveRegistry = false
+        for _ in 0..<50 {
+            if await orchestrator.contextStore.renderActiveCardsIndex().isEmpty {
+                clearedActiveRegistry = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(clearedActiveRegistry == true)
+
+        // Legacy TipCard JSON without v1.1.0 fields decodes cleanly with backward-compatible defaults
+        let legacyCardJSON = """
+        {
+          "id": "11111111-1111-1111-1111-111111111111",
+          "kind": "research",
+          "title": "Legacy Pricing Card",
+          "bullets": ["Standard rate is $20k."],
+          "createdAt": 1000
+        }
+        """
+        let decodedLegacyCard = try JSONDecoder().decode(TipCard.self, from: Data(legacyCardJSON.utf8))
+        #expect(decodedLegacyCard.topicKey == nil)
+        #expect(decodedLegacyCard.revision == 1)
+        #expect(decodedLegacyCard.updatedAt == decodedLegacyCard.createdAt)
+        #expect(decodedLegacyCard.isUpdating == false)
+    }
+
+    @Test("PromptTemplates v1.1.0 supports living-card payloads, activeCardsIndex injection, update-in-place prompt, and worker/brief guards")
+    func promptTemplatesV110LivingCardsAndGuards() throws {
+        // 1. ResearchRequestPayload decoding: with target_card_id + topic_key AND backward-compatible omission
+        let modernCoachJSON = """
+        {
+          "should_speak": false,
+          "tip": null,
+          "research_requests": [
+            {
+              "query": "Acme Corp volume discount tiers above 100 seats",
+              "reason": "Remote asked about volume discounts",
+              "target_card_id": "C2",
+              "topic_key": "acme-pricing"
+            },
+            {
+              "query": "CloudDB SOC 2 certification date",
+              "reason": "Compliance check"
+            }
+          ]
+        }
+        """
+        let decodedCoach = try #require(PromptTemplates.decodeJSON(CoachTurnOutput.self, from: modernCoachJSON))
+        let requests = try #require(decodedCoach.researchRequests)
+        #expect(requests.count == 2)
+        #expect(requests[0].targetCardID == "C2")
+        #expect(requests[0].topicKey == "acme-pricing")
+        #expect(requests[1].targetCardID == nil)
+        #expect(requests[1].topicKey == nil)
+
+        // 2. ResearchWorkerOutput decoding: with topic_key AND backward-compatible omission
+        let workerWithTopicJSON = """
+        {
+          "found": true,
+          "topic_key": "acme-pricing",
+          "title": "Acme Pricing Tiers",
+          "bullets": ["15% discount above 100 seats."],
+          "context_fact": "Acme offers 15% volume discount above 100 seats."
+        }
+        """
+        let decodedWorker = try #require(PromptTemplates.decodeJSON(ResearchWorkerOutput.self, from: workerWithTopicJSON))
+        #expect(decodedWorker.found == true)
+        #expect(decodedWorker.topicKey == "acme-pricing")
+
+        let bareFalseWorker = try #require(PromptTemplates.decodeJSON(ResearchWorkerOutput.self, from: #"{"found": false}"#))
+        #expect(bareFalseWorker.found == false)
+        #expect(bareFalseWorker.topicKey == nil)
+
+        // 3. fastCoachTurnPrompt & fastCoachDeltaTurnPrompt inject activeCardsIndex when non-empty and omit when empty
+        let sampleDelta = [TranscriptSegment(channel: .remoteSystem, text: "Do you offer volume discounts on Acme pricing?")]
+        let activeIndex = """
+        ACTIVE_CARDS (pass target_card_id to expand an existing card instead of creating a duplicate):
+        [C1] topic="acme-pricing" | "Acme Corp Pricing" | Base tier $48k/yr
+        """
+
+        let fullPromptWithCards = PromptTemplates.fastCoachTurnPrompt(
+            contextDigest: "Meeting: Acme Sync",
+            recentTail: [],
+            newDelta: sampleDelta,
+            activeCardsIndex: activeIndex
+        )
+        #expect(fullPromptWithCards.contains("ACTIVE_CARDS"))
+        #expect(fullPromptWithCards.contains(#"[C1] topic="acme-pricing""#))
+        #expect(fullPromptWithCards.contains("target_card_id"))
+        #expect(fullPromptWithCards.contains("topic_key"))
+
+        let fullPromptNoCards = PromptTemplates.fastCoachTurnPrompt(
+            contextDigest: "Meeting: Acme Sync",
+            recentTail: [],
+            newDelta: sampleDelta,
+            activeCardsIndex: ""
+        )
+        #expect(!fullPromptNoCards.contains("ACTIVE_CARDS"))
+
+        let deltaPromptWithCards = PromptTemplates.fastCoachDeltaTurnPrompt(
+            newContextUpdates: "",
+            newDelta: sampleDelta,
+            activeCardsIndex: activeIndex
+        )
+        #expect(deltaPromptWithCards.contains("ACTIVE_CARDS"))
+        #expect(deltaPromptWithCards.contains(#"[C1] topic="acme-pricing""#))
+        #expect(deltaPromptWithCards.contains("target_card_id"))
+        #expect(deltaPromptWithCards.contains("topic_key"))
+
+        let deltaPromptNoCards = PromptTemplates.fastCoachDeltaTurnPrompt(
+            newContextUpdates: "",
+            newDelta: sampleDelta,
+            activeCardsIndex: "   "
+        )
+        #expect(!deltaPromptNoCards.contains("ACTIVE_CARDS"))
+
+        // 4. researchWorkerPrompt renders EXISTING CARD TO UPDATE IN PLACE when existingCard != nil
+        let existingSummary = CallContextStore.ActiveCardSummary(
+            shortID: "C1",
+            cardID: UUID(),
+            topicKey: "acme-pricing",
+            title: "Acme Corp Pricing",
+            bullets: ["Enterprise starts at $48k/yr."],
+            links: [CardLink(label: "Pricing Sheet", urlString: "https://docs.google.com/spreadsheets/d/acme/edit", kind: .googleSheet)],
+            revision: 2
+        )
+        let updateWorkerPrompt = PromptTemplates.researchWorkerPrompt(
+            query: "Acme Corp volume discounts",
+            reason: "Follow-up on pricing",
+            contextDigest: "Meeting: Acme Sync",
+            existingCard: existingSummary
+        )
+        #expect(updateWorkerPrompt.contains("EXISTING CARD TO UPDATE IN PLACE"))
+        #expect(updateWorkerPrompt.contains(#"[C1] topic="acme-pricing", rev v2"#))
+        #expect(updateWorkerPrompt.contains("Title: Acme Corp Pricing"))
+        #expect(updateWorkerPrompt.contains("- Enterprise starts at $48k/yr."))
+        #expect(updateWorkerPrompt.contains("Existing links: Pricing Sheet: https://docs.google.com/spreadsheets/d/acme/edit"))
+        #expect(updateWorkerPrompt.contains("UPDATE-IN-PLACE INSTRUCTIONS"))
+
+        let freshWorkerPrompt = PromptTemplates.researchWorkerPrompt(
+            query: "CloudDB SOC 2 status",
+            reason: "New topic",
+            contextDigest: "Meeting: Acme Sync",
+            existingCard: nil
+        )
+        #expect(!freshWorkerPrompt.contains("EXISTING CARD TO UPDATE IN PLACE"))
+
+        // 5. researchWorkerSystem enforces "no figure on file" anti-spam guard and dummy-tool guard
+        var settings = AppSettings.default
+        settings.userDisplayName = "Alice"
+        let workerSys = PromptTemplates.researchWorkerSystem(settings: settings)
+        #expect(workerSys.contains("no figure on file"))
+        #expect(workerSys.contains("not documented"))
+        #expect(workerSys.contains("no analysis found"))
+        #expect(workerSys.contains("never invoke nonexistent or dummy tools"))
+        #expect(workerSys.contains("`json`"))
+        #expect(workerSys.contains("`spec`"))
+        #expect(workerSys.contains("`noop`"))
+
+        // 6. preCallBriefSystem & preCallBriefPrompt enforce .items calendar key and neutral-dossier guards
+        let briefSys = PromptTemplates.preCallBriefSystem(settings: settings)
+        let briefPrompt = PromptTemplates.preCallBriefPrompt(appName: "Zoom", initialContext: "")
+        #expect(briefSys.contains(".items"))
+        #expect(briefSys.contains(".events"))
+        #expect(briefSys.contains("NEUTRAL DOSSIER"))
+        #expect(briefSys.contains("minimal empty neutral dossier"))
+        #expect(briefPrompt.contains(".items"))
+        #expect(briefPrompt.contains(".events"))
+        #expect(briefPrompt.contains("minimal empty neutral dossier"))
+    }
 }

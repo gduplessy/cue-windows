@@ -12,6 +12,8 @@ struct HUDTipCardView: View {
     let onToggleChecklistItem: (UUID) -> Void
 
     @State private var isHovering = false
+    @State private var showUpdatedGlow = false
+    @State private var updatedGlowTask: Task<Void, Never>?
 
     private var hasExpandableContent: Bool {
         if let detail = card.detail, !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -23,7 +25,7 @@ struct HUDTipCardView: View {
     var body: some View {
         HStack(spacing: 0) {
             Rectangle()
-                .fill(accent.opacity(0.85))
+                .fill(accent.opacity(showUpdatedGlow ? 1.0 : 0.85))
                 .frame(width: 2.5)
 
             VStack(alignment: .leading, spacing: 7) {
@@ -44,8 +46,64 @@ struct HUDTipCardView: View {
                         Capsule()
                             .strokeBorder(accent.opacity(0.24), lineWidth: 0.5)
                     )
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
 
-                    HUDRelativeTimestampText(date: card.createdAt)
+                    if card.isUpdating {
+                        HUDCardUpdatingPill(accent: accent)
+                    } else if card.revision > 1 {
+                        if showUpdatedGlow {
+                            HStack(spacing: 3.5) {
+                                Circle()
+                                    .fill(Color.mint)
+                                    .frame(width: 4.5, height: 4.5)
+                                Text("Updated")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(.white)
+                            }
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 2.5)
+                            .background(
+                                Capsule()
+                                    .fill(Color.black.opacity(0.36))
+                                    .overlay(
+                                        Capsule()
+                                            .fill(
+                                                LinearGradient(
+                                                    colors: [Color.mint.opacity(0.32), Color.cyan.opacity(0.28)],
+                                                    startPoint: .leading,
+                                                    endPoint: .trailing
+                                                )
+                                            )
+                                    )
+                            )
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(Color.mint.opacity(0.55), lineWidth: 0.5)
+                            )
+                            .shadow(color: Color.cyan.opacity(0.24), radius: 4, y: 0)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                        } else {
+                            Text("v\(card.revision)")
+                                .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(.primary.opacity(0.78))
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 2)
+                                .background(Color.white.opacity(0.08))
+                                .clipShape(Capsule())
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
+                                )
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                        }
+                    }
+
+                    HUDRelativeTimestampText(date: card.updatedAt)
 
                     Spacer(minLength: 4)
 
@@ -142,10 +200,12 @@ struct HUDTipCardView: View {
         .overlay(
             RoundedRectangle(cornerRadius: HUDTheme.cardCornerRadius, style: .continuous)
                 .strokeBorder(
-                    card.isPinned
-                        ? Color.yellow.opacity(0.32)
-                        : (isHovering ? HUDTheme.subtleBorderHover : HUDTheme.subtleBorder),
-                    lineWidth: 0.75
+                    showUpdatedGlow
+                        ? accent.opacity(0.55)
+                        : (card.isPinned
+                            ? Color.yellow.opacity(0.32)
+                            : (isHovering ? HUDTheme.subtleBorderHover : HUDTheme.subtleBorder)),
+                    lineWidth: showUpdatedGlow ? 1.0 : 0.75
                 )
         )
         .contentShape(RoundedRectangle(cornerRadius: HUDTheme.cardCornerRadius, style: .continuous))
@@ -154,8 +214,64 @@ struct HUDTipCardView: View {
             guard hasExpandableContent else { return }
             onToggleExpand()
         }
+        .onChange(of: card.revision) { _, newValue in
+            guard newValue > 1 else { return }
+            triggerUpdatedGlow()
+        }
+        .onDisappear {
+            updatedGlowTask?.cancel()
+            updatedGlowTask = nil
+        }
         .animation(.snappy(duration: 0.16), value: isHovering)
         .animation(.snappy(duration: 0.22), value: isExpanded)
+        .animation(.snappy(duration: 0.25), value: showUpdatedGlow)
+        .animation(.snappy(duration: 0.2), value: card.isUpdating)
+        .animation(.snappy(duration: 0.2), value: card.revision)
+    }
+
+    @MainActor
+    private func triggerUpdatedGlow() {
+        updatedGlowTask?.cancel()
+        showUpdatedGlow = true
+        updatedGlowTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(4.5))
+            guard !Task.isCancelled else { return }
+            showUpdatedGlow = false
+            updatedGlowTask = nil
+        }
+    }
+}
+
+// MARK: - Inline Card Updating Pill
+
+struct HUDCardUpdatingPill: View {
+    let accent: Color
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ProgressView()
+                .controlSize(.mini)
+                .scaleEffect(0.62)
+                .frame(width: 10, height: 10)
+                .tint(.white)
+            Text("Updating…")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(.white)
+        }
+        .padding(.horizontal, 6.5)
+        .padding(.vertical, 2.5)
+        .background(
+            Capsule()
+                .fill(Color.black.opacity(0.45))
+                .overlay(Capsule().fill(accent.opacity(0.32)))
+        )
+        .overlay(
+            Capsule()
+                .strokeBorder(accent.opacity(0.55), lineWidth: 0.5)
+        )
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
+        .transition(.opacity.combined(with: .scale(scale: 0.92)))
     }
 }
 

@@ -62,8 +62,14 @@ struct HUDDossierCardView: View {
                         Capsule()
                             .strokeBorder(accent.opacity(0.24), lineWidth: 0.5)
                     )
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
 
-                    HUDRelativeTimestampText(date: card.createdAt)
+                    if card.isUpdating {
+                        HUDCardUpdatingPill(accent: accent)
+                    }
+
+                    HUDRelativeTimestampText(date: card.updatedAt)
 
                     Spacer(minLength: 4)
 
@@ -215,5 +221,6 @@ struct HUDDossierCardView: View {
         }
         .animation(.snappy(duration: 0.16), value: isHovering)
         .animation(.snappy(duration: 0.22), value: isExpanded)
+        .animation(.snappy(duration: 0.2), value: card.isUpdating)
     }
 }

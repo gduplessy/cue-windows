@@ -187,7 +187,7 @@ struct SettingsView: View {
                     Toggle(isOn: binding(\.useOnDeviceExtractor)) {
                         toggleLabel(
                             title: "On-device question & topic extractor (Apple Foundation Models)",
-                            subtitle: AppleFoundationQuestionExtractor.availabilityDescription
+                            subtitle: "Optional offline Tier-0 pre-filter (off by default — warm Claude Haiku routes faster and more accurately)."
                         )
                     }
 

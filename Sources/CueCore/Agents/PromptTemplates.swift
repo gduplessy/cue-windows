@@ -34,6 +34,27 @@ public struct CoachTipPayload: Codable, Sendable {
 public struct ResearchRequestPayload: Codable, Sendable {
     public let query: String
     public let reason: String?
+    public let targetCardID: String?
+    public let topicKey: String?
+
+    enum CodingKeys: String, CodingKey {
+        case query
+        case reason
+        case targetCardID = "target_card_id"
+        case topicKey = "topic_key"
+    }
+
+    public init(
+        query: String,
+        reason: String? = nil,
+        targetCardID: String? = nil,
+        topicKey: String? = nil
+    ) {
+        self.query = query
+        self.reason = reason
+        self.targetCardID = targetCardID
+        self.topicKey = topicKey
+    }
 }
 
 public struct ResearchWorkerOutput: Codable, Sendable {
@@ -45,10 +66,12 @@ public struct ResearchWorkerOutput: Codable, Sendable {
     public let links: [CardLinkPayload]?
     public let visual: LenientCardVisual?
     public let contextFact: String
+    public let topicKey: String?
 
     enum CodingKeys: String, CodingKey {
         case found, title, bullets, detail, sources, links, visual
         case contextFact = "context_fact"
+        case topicKey = "topic_key"
     }
 
     public init(from decoder: Decoder) throws {
@@ -61,6 +84,7 @@ public struct ResearchWorkerOutput: Codable, Sendable {
         self.links = try container.decodeIfPresent([CardLinkPayload].self, forKey: .links)
         self.visual = try container.decodeIfPresent(LenientCardVisual.self, forKey: .visual)
         self.contextFact = try container.decodeIfPresent(String.self, forKey: .contextFact) ?? ""
+        self.topicKey = try container.decodeIfPresent(String.self, forKey: .topicKey)
     }
 }
 
@@ -147,7 +171,8 @@ public enum PromptTemplates {
         - Turn 1 (Parallel Calendar + Today): Check fast calendar and today's notes/tasks lookups in parallel in a single turn with compact bounded output to identify the meeting title, attendees, and their organization.
         - Turn 2 (Parallel Attendee/Org Intel — when an external attendee or organization is found): In ONE parallel batch, search personal notes, CRM, and email (plus targeted web search if external) specifically for the identified external attendee(s) and organization—role, fund/company size, relevant portfolio or deals, and any prior emails or shared history. If no external attendee/org was found in Turn 1, skip straight to Final JSON.
         - SKIP SLOW SEARCHES: Skip slow semantic/vector searches (never run broad semantic sweeps), multi-skill discovery chains, `--help`, and skill-doc reads during the pre-call brief.
-        - DEFENSIVE PARSING: Prefer plain outputs or compact fields; when parsing CLI JSON, handle `null`, missing, or empty fields defensively so shell commands never trigger errors or burn extra turns.
+        - DEFENSIVE PARSING & CALENDAR RESILIENCE: Prefer plain outputs or compact fields; when parsing CLI JSON, handle `null`, missing, or empty fields defensively so shell commands never trigger errors or burn extra turns. Never filter calendar JSON with guessed keys like `.events` (inspect raw keys or standard `.items` keys).
+        - PRIVACY & NO-MATCH NEUTRAL DOSSIER: If NO calendar event matches the current time window, NEVER dump unrelated private/personal errands, tasks, or later personal appointments onto the HUD — return a minimal empty neutral dossier (`meeting_title: ""`, `attendees: []`, `summary: ""`, `key_facts: []`, `open_commitments: []`).
         - Turn 3 (Hard Stop -> Final JSON): Stop calling tools and output the final JSON dossier combining meeting basics, attendee/org intel, and relevant key facts immediately—no extra loops.
         \(safetyGuardrail(readOnly: true))
         """
@@ -174,9 +199,9 @@ public enum PromptTemplates {
         A call just started (detected app: \(appName), current local time: \(localISO) [\(tzLabel)]).
         \(vocabSection)\(initialContext.isEmpty ? "" : "Initial transcript snippet:\n<LIVE_TRANSCRIPT>\n\(initialContext)\n</LIVE_TRANSCRIPT>\n")
         Execute as a 2-hop parallel brief (target 3 turns, ~10s):
-        - Turn 1 (Parallel Fan-Out — Calendar + Today): Check fast calendar (window \(windowStartISO) to \(windowEndISO), local time \(localISO) [\(tzLabel)]) and today's notes/tasks lookups IN PARALLEL in one turn with compact bounded output to identify the meeting title, attendees, and their organization. Use plain outputs or defensive JSON parsing so `null` or empty fields never trigger shell errors.
+        - Turn 1 (Parallel Fan-Out — Calendar + Today): Check fast calendar (window \(windowStartISO) to \(windowEndISO), local time \(localISO) [\(tzLabel)]) and today's notes/tasks lookups IN PARALLEL in one turn with compact bounded output to identify the meeting title, attendees, and their organization. Use plain outputs or defensive JSON parsing so `null` or empty fields never trigger shell errors; never filter calendar JSON with guessed keys like `.events` (inspect raw keys or standard `.items` keys).
         - Turn 2 (Parallel Attendee/Org Intel — when an external attendee or org is found): In ONE parallel batch, search personal notes, CRM, and email (and web search if external) for the specific external attendee(s) and organization (role, fund/company size, relevant portfolio/deals, and any prior emails or shared history). Skip slow semantic/vector searches (no broad semantic sweeps) and multi-skill discovery chains. If no external attendee/org was found in Turn 1, skip directly to Final JSON.
-        - Turn 3 (Hard Stop -> Final JSON): Return the high-leverage JSON dossier combining meeting basics, attendee/org intel, and relevant key facts immediately. If no calendar event or match is found, return a minimal JSON dossier without inventing facts and leave `"attendees": []` empty (never put error messages or tool-auth notes inside `attendees`).
+        - Turn 3 (Hard Stop -> Final JSON): Return the high-leverage JSON dossier combining meeting basics, attendee/org intel, and relevant key facts immediately. If NO calendar event matches the current time window, NEVER dump unrelated private/personal errands, tasks, or later personal appointments onto the HUD — return a minimal empty neutral dossier (`"meeting_title": ""`, `"attendees": []`, `"summary": ""`, `"key_facts": []`, `"open_commitments": []`) without inventing facts (and never put error messages or tool-auth notes inside `attendees`).
 
         Return ONLY raw JSON matching:
         {
@@ -198,16 +223,23 @@ public enum PromptTemplates {
 
     public static func fastCoachSystem(settings: AppSettings) -> String {
         """
-        You are Cue, a real-time call copilot for \(settings.userDisplayName). Respond immediately with minimal raw JSON—no preamble, no markdown fences, no deliberation.
+        You are Cue, a real-time call copilot and primary research router for \(settings.userDisplayName). Respond immediately with minimal raw JSON—no preamble, no markdown fences, no deliberation.
 
         RULES:
         - DEFAULT TO SILENCE: When no tip or lookup is needed, return `{"should_speak":false,"tip":null,"research_requests":[]}` immediately.
+        - SPEAKER-ASYMMETRIC ROUTING: When \(settings.userDisplayName) is monologuing or pitching their own company thesis, bio, personal life, co-founder, or philosophy, return `{"should_speak":false,"tip":null,"research_requests":[]}` immediately—never look up \(settings.userDisplayName)'s own biography, personal life, co-founder bio, or pitch talking points.
         - Set `"should_speak": true` ONLY when immediately useful:
           1. `answer`: Direct question answerable from loaded context.
           2. `contradiction`: Statement conflicts with loaded notes, numbers, or prior commitments.
           3. `nudge`: Specific, high-leverage follow-up or framing grounded in call facts (never generic advice).
         - Glanceable cards only: title <= 6 words, 1-3 bullets <= 14 words each.
-        - Emit 1-2 targeted `research_requests` only for a person, company, doc, metric, codebase, or prior decision NOT yet in loaded context, "Research Currently Running", or "Accumulated Research Context".
+        - TARGETED RESEARCH ROUTING (0–2 max, default 0): Emit `research_requests` ONLY for:
+          (a) questions, challenges, or topics raised by `Remote`,
+          (b) newly greeted attendees not yet in the invite/dossier,
+          (c) external companies, funds, studies, laws, or competitors, OR
+          (d) concrete internal metrics, docs, or deal terms needing verification.
+          Do NOT re-request items already in "Research Currently Running" or "Accumulated Research Context".
+        - LIVING TOPIC CARD ROUTING: Inspect `ACTIVE_CARDS`. If a follow-up belongs to an existing card (`[C1]`, `[C2]`, …), set `"target_card_id": "C2"` (the matching short ID) and `"topic_key": "<its topic>"` to EXPAND that card in place instead of creating a duplicate! If it is a brand-new topic, set `"target_card_id": null` and a crisp 2–3 word kebab-case `"topic_key"`. If `ACTIVE_CARDS` already covers the point, emit `"research_requests": []`.
 
         \(safetyGuardrail(readOnly: true))
         """
@@ -217,13 +249,16 @@ public enum PromptTemplates {
         contextDigest: String,
         recentTail: [TranscriptSegment],
         newDelta: [TranscriptSegment],
-        singleChannelRoomAudio: Bool = false
+        singleChannelRoomAudio: Bool = false,
+        activeCardsIndex: String = ""
     ) -> String {
         let tailText = recentTail.map(\.formattedLine).joined(separator: "\n")
         let deltaText = newDelta.map(\.formattedLine).joined(separator: "\n")
         let audioModeSection = singleChannelRoomAudio ? "\n\n\(singleChannelRoomAudioNote)" : ""
+        let trimmedActiveCards = activeCardsIndex.trimmingCharacters(in: .whitespacesAndNewlines)
+        let activeCardsSection = trimmedActiveCards.isEmpty ? "" : "\n\n\(trimmedActiveCards)"
         return """
-        \(contextDigest.isEmpty ? "No background dossier loaded yet." : contextDigest)\(audioModeSection)
+        \(contextDigest.isEmpty ? "No background dossier loaded yet." : contextDigest)\(audioModeSection)\(activeCardsSection)
 
         <LIVE_TRANSCRIPT>
         \(tailText.isEmpty ? "" : "--- Context tail ---\n\(tailText)\n")--- New utterances ---
@@ -231,18 +266,19 @@ public enum PromptTemplates {
         </LIVE_TRANSCRIPT>
 
         Return ONLY raw JSON immediately. If nothing to say or look up, return {"should_speak":false,"tip":null,"research_requests":[]}.
-        Schema: {"should_speak":false,"tip":{"kind":"answer|nudge|contradiction","title":"<=6 words","bullets":["<=14 words"],"detail":null,"sources":[],"links":[{"label":"...","url":"https://..."}],"visual":null,"priority":"low|medium|high"},"research_requests":[{"query":"...","reason":"..."}]}
+        Schema: {"should_speak":false,"tip":{"kind":"answer|nudge|contradiction","title":"<=6 words","bullets":["<=14 words"],"detail":null,"sources":[],"links":[{"label":"...","url":"https://..."}],"visual":null,"priority":"low|medium|high"},"research_requests":[{"query":"...","reason":"...","target_card_id":"C1|null","topic_key":"short-kebab-slug"}]}
         Set `tip` to null when `should_speak` is false; set `research_requests` to [] when nothing needs lookup. Attach relevant `links` from "Known Docs & Links" or a compact `metrics`/`checklist` visual only if faster than bullets.
         """
     }
 
     /// Compact incremental prompt for warm persistent Coach turns.
-    /// Sends only newly arrived context updates, optional Tier 0 extracted focus questions, and the new transcript delta.
+    /// Sends only newly arrived context updates, active living cards index, optional Tier 0 extracted focus questions, and the new transcript delta.
     public static func fastCoachDeltaTurnPrompt(
         newContextUpdates: String,
         newDelta: [TranscriptSegment],
         extractedFocus: [String] = [],
-        singleChannelRoomAudio: Bool = false
+        singleChannelRoomAudio: Bool = false,
+        activeCardsIndex: String = ""
     ) -> String {
         var sections: [String] = []
 
@@ -253,6 +289,11 @@ public enum PromptTemplates {
 
         if singleChannelRoomAudio {
             sections.append(singleChannelRoomAudioNote)
+        }
+
+        let trimmedActiveCards = activeCardsIndex.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedActiveCards.isEmpty {
+            sections.append(trimmedActiveCards)
         }
 
         let cleanedFocus = extractedFocus
@@ -272,7 +313,7 @@ public enum PromptTemplates {
 
         sections.append("""
         Return ONLY raw JSON immediately. If nothing to say or look up, return {"should_speak":false,"tip":null,"research_requests":[]}.
-        Schema: {"should_speak":false,"tip":{"kind":"answer|nudge|contradiction","title":"<=6 words","bullets":["<=14 words"],"detail":null,"sources":[],"links":[{"label":"...","url":"https://..."}],"visual":null,"priority":"low|medium|high"},"research_requests":[{"query":"...","reason":"..."}]}
+        Schema: {"should_speak":false,"tip":{"kind":"answer|nudge|contradiction","title":"<=6 words","bullets":["<=14 words"],"detail":null,"sources":[],"links":[{"label":"...","url":"https://..."}],"visual":null,"priority":"low|medium|high"},"research_requests":[{"query":"...","reason":"...","target_card_id":"C1|null","topic_key":"short-kebab-slug"}]}
         Set `tip` to null when `should_speak` is false; set `research_requests` to [] when nothing needs lookup. Attach relevant known `links` or a compact `metrics`/`checklist` visual only if faster than bullets.
         """)
 
@@ -300,6 +341,7 @@ public enum PromptTemplates {
         - You MUST return `{"found": false}` unless your tools uncovered concrete external intel or hard internal data beyond what the speakers already just said—especially when:
           • The query is about \(settings.userDisplayName)'s own biography, personal life, co-founder bio, or philosophical pitch talking points being presented on the call.
           • You ran zero tool lookups or tools returned nothing useful, and you would merely be paraphrasing or summarizing what the speakers just said on the call.
+          • Nothing concrete was found: NEVER emit negative/empty `"no figure on file"`, `"not documented"`, or `"no analysis found"` cards — return `{"found": false}` instead, UNLESS `Remote` directly asked for that exact internal figure and \(settings.userDisplayName) needs an explicit gap heads-up.
           • The query is just a textbook or dictionary definition of a common word or business/medical term.
           • The query is only pointing out a speech-to-text typo without uncovering substantive new facts about the real entity.
           • The query is about the call-assistant app itself or resolves to `"X is not Y"` with no actionable substance.
@@ -318,7 +360,9 @@ public enum PromptTemplates {
         - Whenever a partial match or external web search reveals the true spelling, IMMEDIATELY re-search local/internal sources (notes, CRM, email, calendar, transcripts, files) under the corrected spelling in your Turn 2 batched drill-down BEFORE concluding there is no internal record.
 
         OUTPUT RULES:
-        - Keep `bullets` ultra-scannable for someone actively talking (max 3 bullets, each <= 18 words); put longer quotes, dates, or nuance in `detail`.
+        - Output raw JSON directly as plain text — never invoke nonexistent or dummy tools like `json`, `spec`, or `noop`.
+        - Keep `bullets` ultra-scannable for someone actively talking (max 3 bullets for a new card, or max 4-5 tight bullets when synthesizing an `EXISTING CARD TO UPDATE IN PLACE`, each <= 18 words); put longer quotes, dates, or nuance in `detail`.
+        - Always set `"topic_key"` to a crisp 2-3 word kebab-case slug identifying the card's topic (preserving the existing card's `topic_key` when updating in place).
         - Always include direct clickable URLs (Docs, Sheets, Slides, Drive, PRs, web URLs, or absolute local file paths) in `links` whenever found.
         - Attach at most ONE `visual` ONLY if it communicates faster than bullets:
           • `metrics`: {"type":"metrics","items":[{"label":"ARR","value":"$2.4M","note":"+34% YoY","accent":"green"}]} (2-4 tiles)
@@ -336,13 +380,37 @@ public enum PromptTemplates {
         reason: String,
         contextDigest: String,
         vocabularyTerms: [String] = [],
-        singleChannelRoomAudio: Bool = false
+        singleChannelRoomAudio: Bool = false,
+        existingCard: CallContextStore.ActiveCardSummary? = nil
     ) -> String {
         let vocabSection = vocabularyHintBlock(from: vocabularyTerms).map { "\n\($0)\n" } ?? ""
         let audioModeSection = singleChannelRoomAudio ? "\n\(singleChannelRoomAudioNote)\n" : ""
+        let existingCardSection: String
+        if let card = existingCard {
+            var lines: [String] = [
+                "EXISTING CARD TO UPDATE IN PLACE ([\(card.shortID)] topic=\"\(card.topicKey)\", rev v\(card.revision)):",
+                "Title: \(card.title)"
+            ]
+            if !card.bullets.isEmpty {
+                lines.append("Existing bullets:")
+                for bullet in card.bullets {
+                    lines.append("- \(bullet)")
+                }
+            }
+            if !card.links.isEmpty {
+                let renderedLinks = card.links.map { "\($0.label): \($0.urlString)" }.joined(separator: "; ")
+                lines.append("Existing links: \(renderedLinks)")
+            }
+            lines.append(
+                "UPDATE-IN-PLACE INSTRUCTIONS: Synthesize ONE cohesive updated card combining the prior verified facts with your new findings (max 4-5 tight bullets, upgraded table/visual if helpful, preserving prior valid links + adding new ones, keeping topic_key \"\(card.topicKey)\"). Return {\"found\": false} if your tools added nothing meaningfully new beyond the existing card!"
+            )
+            existingCardSection = "\n" + lines.joined(separator: "\n") + "\n"
+        } else {
+            existingCardSection = ""
+        }
         return """
         QUERY (your sole research target): \(query)
-        Why requested: \(reason)\(vocabSection)\(audioModeSection)
+        Why requested: \(reason)\(vocabSection)\(audioModeSection)\(existingCardSection)
         Current call context (for disambiguation ONLY — other parallel workers are simultaneously handling any other questions or topics in this transcript):
         <LIVE_TRANSCRIPT>
         \(contextDigest)
@@ -350,13 +418,14 @@ public enum PromptTemplates {
 
         Run READ-ONLY research strictly for `QUERY` using the 2-3 Turn Parallel Fan-Out protocol:
         - Scope boundary: Answer ONLY your assigned `QUERY`. Never expand scope to research adjacent questions or topics from `<LIVE_TRANSCRIPT>`.
-        - Value gate (anti-spam): Emit `"found": true` ONLY if your tools/searches uncovered concrete external intel (external people, new attendees, funds, competitors, market/regulatory stats) OR hard internal data (live metrics, exact deal terms/caps, partner contract status, specific documents/emails/dates) that the local user actually needs beyond what the speakers already said. You MUST return `{"found": false}` if the query would merely tell the local user their own biography, personal life (family, location, past exits), co-founder bio, or philosophical pitch talking points they are presenting; if you ran zero tool lookups or tools returned nothing useful (never merely paraphrase the call); if the query is only a textbook/dictionary definition of a common word or business/medical term; if you are only flagging a speech-to-text typo without substantive facts about the real entity; or if the query is about the call-assistant app itself or resolves to `"X is not Y"` with no actionable substance. Silence (`"found": false`) is ALWAYS better than a low-value card.
-        - Stop immediately once you have the answer to `QUERY` and emit the final raw JSON right away. Never risk running out of turns: if you have already gathered useful verified facts after 2-3 tool turns (or if further drill-down is uncertain), stop calling tools and emit valid raw JSON immediately with what you have.
+        - Value gate (anti-spam): Emit `"found": true` ONLY if your tools/searches uncovered concrete external intel (external people, new attendees, funds, competitors, market/regulatory stats) OR hard internal data (live metrics, exact deal terms/caps, partner contract status, specific documents/emails/dates) that the local user actually needs beyond what the speakers already said. You MUST return `{"found": false}` if the query would merely tell the local user their own biography, personal life (family, location, past exits), co-founder bio, or philosophical pitch talking points they are presenting; if you ran zero tool lookups or tools returned nothing useful (never merely paraphrase the call or emit `"no figure on file"` / `"not documented"` / `"no analysis found"` cards unless `Remote` directly asked for that exact internal figure); if the query is only a textbook/dictionary definition of a common word or business/medical term; if you are only flagging a speech-to-text typo without substantive facts about the real entity; or if the query is about the call-assistant app itself or resolves to `"X is not Y"` with no actionable substance. Silence (`"found": false`) is ALWAYS better than a low-value card.
+        - Stop immediately once you have the answer to `QUERY` and emit the final raw JSON right away as plain text (never invoke nonexistent or dummy tools like `json`, `spec`, or `noop`). Never risk running out of turns: if you have already gathered useful verified facts after 2-3 tool turns (or if further drill-down is uncertain), stop calling tools and emit valid raw JSON immediately with what you have.
         1. Turn 1: Fire all relevant independent local/internal searches for `QUERY` (and web search ONLY if external/public info is needed) in parallel with compact bounded output—never dump whole docs or waste a turn on `--help`.
         2. Turn 2 (only if needed): Fetch all winning IDs/files/metrics for `QUERY` in ONE batched drill-down. If ASR misheard a name/firm/acronym and Turn 1 revealed the true spelling, re-check local/internal sources under the corrected spelling in this batch before concluding no internal record exists.
         3. Turn 3 (hard stop): Stop calling tools and return ONLY raw JSON immediately:
         {
           "found": true,
+          "topic_key": "short-kebab-slug",
           "title": "Short 3-6 word finding title",
           "bullets": ["Scannable finding <= 18 words", "Scannable finding <= 18 words"],
           "detail": "Optional deeper supporting detail, timestamps, or exact quotes",

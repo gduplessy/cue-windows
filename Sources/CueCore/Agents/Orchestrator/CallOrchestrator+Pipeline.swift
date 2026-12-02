@@ -68,14 +68,20 @@ extension CallOrchestrator {
 
     // MARK: - Workstream 2: Event-Driven 3-Tier Extractor + Fast Reflex Coach
 
-    /// Schedules an event-driven pipeline pass as soon as a question, research topic, or substantive pause finishes.
+    /// Schedules an event-driven pipeline pass with adaptive debounce:
+    /// - Fast trigger (~0.6–1.5s) when `Remote` speaks or a `?` question arrives.
+    /// - Wider batch window (`max(5.0, coachIntervalSeconds)`) when only the local user is monologuing
+    ///   without a `?`, so warm Haiku evaluates complete thoughts instead of 2-second fragments.
     func scheduleEventDrivenPipeline(for segment: TranscriptSegment) {
         guard state == .active else { return }
 
+        let isRemote = segment.channel == .remoteSystem
+        let hasQuestionMark = segment.text.contains("?")
         let isQuestion = HeuristicSpeechTrigger.containsLikelyQuestion([segment])
         let isResearchSignal = HeuristicSpeechTrigger.containsResearchSignal([segment])
-        let isUrgent = isQuestion || isResearchSignal
-        guard isUrgent || HeuristicSpeechTrigger.isSubstantive([segment]) else {
+        let isFastTriggerChannel = isRemote || hasQuestionMark
+        let isUrgent = hasQuestionMark || (isRemote && (isQuestion || isResearchSignal))
+        guard isUrgent || isQuestion || isResearchSignal || HeuristicSpeechTrigger.isSubstantive([segment]) else {
             return
         }
 
@@ -89,13 +95,23 @@ extension CallOrchestrator {
             return
         }
 
-        let baseDebounce: Double = isQuestion ? 0.55 : (isResearchSignal ? 0.75 : 1.40)
-        let minGap = max(1.5, settingsStore.settings.coachIntervalSeconds)
-        var delay = baseDebounce
-        if !isUrgent, let lastRun = lastPipelineRunAt {
-            let remainingCooldown = minGap - Date().timeIntervalSince(lastRun)
-            if remainingCooldown > delay {
-                delay = remainingCooldown
+        var delay: Double
+        if isFastTriggerChannel {
+            delay = (hasQuestionMark || isQuestion) ? 0.60 : (isResearchSignal ? 0.90 : 1.50)
+            if !isUrgent, let lastRun = lastPipelineRunAt {
+                let remainingCooldown = 1.50 - Date().timeIntervalSince(lastRun)
+                if remainingCooldown > delay {
+                    delay = remainingCooldown
+                }
+            }
+        } else {
+            let wideBatchWindow = max(5.0, settingsStore.settings.coachIntervalSeconds)
+            delay = wideBatchWindow
+            if let lastRun = lastPipelineRunAt {
+                let remainingCooldown = wideBatchWindow - Date().timeIntervalSince(lastRun)
+                if remainingCooldown > delay {
+                    delay = remainingCooldown
+                }
             }
         }
 
@@ -203,6 +219,7 @@ extension CallOrchestrator {
         let turnStart = Date()
         do {
             let singleChannelRoomAudio = await contextStore.isSingleChannelMicOnly()
+            let activeCardsIndex = await contextStore.renderActiveCardsIndex()
             let rawText: String
             if let persistent = persistentCoachSession, currentSettings.backendChoice != .codexOnly {
                 let genBefore = await persistent.currentGeneration()
@@ -215,7 +232,8 @@ extension CallOrchestrator {
                     newContextUpdates: deltaContext,
                     newDelta: delta,
                     extractedFocus: quickFocusForTier1,
-                    singleChannelRoomAudio: singleChannelRoomAudio
+                    singleChannelRoomAudio: singleChannelRoomAudio,
+                    activeCardsIndex: activeCardsIndex
                 )
                 rawText = try await persistent.sendTurn(prompt, timeoutSeconds: 25)
                 let genAfter = await persistent.currentGeneration()
@@ -232,7 +250,8 @@ extension CallOrchestrator {
                     contextDigest: digest,
                     recentTail: tail,
                     newDelta: delta,
-                    singleChannelRoomAudio: singleChannelRoomAudio
+                    singleChannelRoomAudio: singleChannelRoomAudio,
+                    activeCardsIndex: activeCardsIndex
                 )
                 let backend = makeBackend(for: .fastCoach, settings: currentSettings)
                 let req = AgentRunRequest(
@@ -276,6 +295,7 @@ extension CallOrchestrator {
 
             if parsed.shouldSpeak, let payload = parsed.tip {
                 let resolvedLinks = PromptTemplates.resolveLinks(payloads: payload.links, fallbackSources: payload.sources)
+                let normalizedKey = CallContextStore.normalizeTopicKey(payload.title)
                 let card = TipCard(
                     kind: TipKind(rawValue: payload.kind) ?? .nudge,
                     title: payload.title,
@@ -284,10 +304,12 @@ extension CallOrchestrator {
                     sources: payload.sources ?? [],
                     links: resolvedLinks,
                     visual: payload.visual?.value,
-                    priority: parsePriority(payload.priority)
+                    priority: parsePriority(payload.priority),
+                    topicKey: normalizedKey.isEmpty ? nil : normalizedKey
                 )
                 if await contextStore.shouldAcceptTip(card) {
                     insertTip(card)
+                    await contextStore.registerOrUpdateActiveCard(card)
                     mergeReferencedLinks(resolvedLinks)
                     if let e2eMs {
                         CueLogger.shared.info("e2e", "Coach card '\(card.title)' shown in \(e2eMs)ms from utterance")
@@ -299,6 +321,8 @@ extension CallOrchestrator {
                 dispatchResearchWorker(
                     query: req.query,
                     reason: req.reason ?? "Mentioned in conversation",
+                    targetCardID: req.targetCardID,
+                    topicKey: req.topicKey,
                     triggeredByUtteranceAt: newestUtteranceTime
                 )
             }
@@ -387,7 +411,9 @@ extension CallOrchestrator {
             for prefetch in (parsed.prefetchQueries ?? []).prefix(1) {
                 dispatchResearchWorker(
                     query: prefetch.query,
-                    reason: "Pre-fetching for anticipated question: \(prefetch.reason ?? "")"
+                    reason: "Pre-fetching for anticipated question: \(prefetch.reason ?? "")",
+                    targetCardID: prefetch.targetCardID,
+                    topicKey: prefetch.topicKey
                 )
             }
         } catch {
