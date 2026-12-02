@@ -48,6 +48,8 @@ struct SettingsView: View {
 
     private var generalTab: some View {
         Form {
+            updatesSection
+
             assistantSection
 
             duringCallsSection
@@ -55,8 +57,6 @@ struct SettingsView: View {
             notesAndIdentitySection
 
             vocabularySection
-
-            updatesSection
 
             Section {
                 DisclosureGroup("Advanced", isExpanded: $showAdvanced) {
