@@ -396,6 +396,8 @@ extension CallOrchestrator {
         let digest = await contextStore.renderPreemptorContextDigest()
         let singleChannelRoomAudio = await contextStore.isSingleChannelMicOnly()
         let activeCardsIndex = await contextStore.renderActiveCardsIndex()
+        let currentDossier = await contextStore.currentDossier()
+        let activeVocabulary = currentSettings.mergedVocabularyTerms(dossier: currentDossier)
         let backend = makeBackend(for: .preemptor, settings: currentSettings)
 
         let req = AgentRunRequest(
@@ -403,7 +405,8 @@ extension CallOrchestrator {
             prompt: PromptTemplates.preemptorPrompt(
                 contextDigest: digest,
                 singleChannelRoomAudio: singleChannelRoomAudio,
-                activeCardsIndex: activeCardsIndex
+                activeCardsIndex: activeCardsIndex,
+                vocabularyTerms: activeVocabulary
             ),
             systemPrompt: PromptTemplates.preemptorSystem(settings: currentSettings),
             allowTools: false,

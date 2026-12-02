@@ -110,64 +110,9 @@ struct SettingsView: View {
                 }
             }
 
-            Section("Notes & Identity") {
-                TextField("Your Name", text: binding(\.userDisplayName), prompt: Text("How Cue refers to you"))
+            notesAndIdentitySection
 
-                folderPickerRow(
-                    title: "Saved Calls",
-                    path: settingsStore.settings.exportDirectory,
-                    panelTitle: "Choose Saved Calls Folder",
-                    createBeforeReveal: true
-                ) { selected in
-                    var updated = settingsStore.settings
-                    updated.exportDirectory = selected
-                    settingsStore.settings = updated
-                }
-            }
-
-            Section("Vocabulary") {
-                VStack(alignment: .leading, spacing: 6) {
-                    ZStack(alignment: .topLeading) {
-                        TextEditor(text: binding(\.customVocabulary))
-                            .font(.system(size: 12.5))
-                            .scrollContentBackground(.hidden)
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 4)
-                            .frame(minHeight: 68, maxHeight: 84)
-
-                        if settingsStore.settings.customVocabulary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Text("Acme Corp, Priya Nair, ARR, SOC 2")
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(.tertiary)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 6)
-                                .allowsHitTesting(false)
-                        }
-                    }
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Color(nsColor: .textBackgroundColor))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
-                    )
-
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("Names, companies, and acronyms (comma or line separated) to improve live transcription accuracy.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        let termCount = settingsStore.settings.parsedVocabularyTerms().count
-                        if termCount > 0 {
-                            Text("\(termCount)/\(VocabularyHelper.defaultLimit)")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(termCount >= VocabularyHelper.defaultLimit ? .orange : .secondary)
-                        }
-                    }
-                }
-                .padding(.vertical, 2)
-            }
+            vocabularySection
 
             updatesSection
 
@@ -235,6 +180,70 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    // MARK: - Notes & Identity Section
+
+    private var notesAndIdentitySection: some View {
+        Section("Notes & Identity") {
+            TextField("Your Name", text: binding(\.userDisplayName), prompt: Text("How Cue refers to you"))
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("About You & Your Company")
+
+                multilineTextEditor(
+                    text: binding(\.userContext),
+                    placeholder: "e.g. Founder of Acme — B2B analytics platform.",
+                    minHeight: 68,
+                    maxHeight: 88
+                )
+
+                Text("Brief bio & company context. Grounds live cards, anticipated questions, and external vs. internal research from the start of every call.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 2)
+
+            folderPickerRow(
+                title: "Saved Calls",
+                path: settingsStore.settings.exportDirectory,
+                panelTitle: "Choose Saved Calls Folder",
+                createBeforeReveal: true
+            ) { selected in
+                var updated = settingsStore.settings
+                updated.exportDirectory = selected
+                settingsStore.settings = updated
+            }
+        }
+    }
+
+    // MARK: - Vocabulary Section
+
+    private var vocabularySection: some View {
+        Section("Vocabulary") {
+            VStack(alignment: .leading, spacing: 6) {
+                multilineTextEditor(
+                    text: binding(\.customVocabulary),
+                    placeholder: "Acme Corp, Priya Nair, ARR, SOC 2",
+                    minHeight: 68,
+                    maxHeight: 84
+                )
+
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("Names, companies, and acronyms (comma or line separated) to improve live transcription accuracy.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    let termCount = settingsStore.settings.parsedVocabularyTerms().count
+                    if termCount > 0 {
+                        Text("\(termCount)/\(VocabularyHelper.defaultLimit)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(termCount >= VocabularyHelper.defaultLimit ? .orange : .secondary)
+                    }
+                }
+            }
+            .padding(.vertical, 2)
+        }
     }
 
     // MARK: - Updates Section
@@ -536,6 +545,39 @@ struct SettingsView: View {
                 .help("Reveal in Finder")
             }
         }
+    }
+
+    private func multilineTextEditor(
+        text: Binding<String>,
+        placeholder: String,
+        minHeight: CGFloat,
+        maxHeight: CGFloat
+    ) -> some View {
+        ZStack(alignment: .topLeading) {
+            TextEditor(text: text)
+                .font(.system(size: 12.5))
+                .scrollContentBackground(.hidden)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 4)
+                .frame(minHeight: minHeight, maxHeight: maxHeight)
+
+            if text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(placeholder)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .allowsHitTesting(false)
+            }
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color(nsColor: .textBackgroundColor))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+        )
     }
 
     private func promptEditor(text: Binding<String>, minHeight: CGFloat) -> some View {

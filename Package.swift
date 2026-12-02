@@ -15,6 +15,7 @@ let package = Package(
             name: "CueCore",
             path: "Sources/CueCore",
             linkerSettings: [
+                .linkedFramework("Accelerate"),
                 .linkedFramework("CoreAudio"),
                 .linkedFramework("AudioToolbox"),
                 .linkedFramework("AVFoundation"),

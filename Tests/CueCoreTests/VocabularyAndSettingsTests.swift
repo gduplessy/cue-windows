@@ -251,5 +251,47 @@ struct VocabularyAndSettingsTests {
         """
         let decoded = try JSONDecoder().decode(AppSettings.self, from: Data(legacyJSON.utf8))
         #expect(decoded.logLLMPrompts == false)
+        #expect(decoded.userContext == "")
+    }
+
+    @Test("AppSettings.userContext defaults to empty for legacy JSON and persists across SettingsStore save/reload")
+    @MainActor
+    func appSettingsUserContextDefaultAndPersistence() throws {
+        #expect(AppSettings.default.userContext == "")
+
+        // Legacy JSON missing `userContext` decodes cleanly with empty default
+        let legacyJSON = """
+        {
+          "backendChoice": "claude",
+          "claudeFastModel": "claude-haiku-4-5",
+          "claudeDeepModel": "sonnet",
+          "codexModel": "",
+          "stealthModeEnabled": true,
+          "autoDetectCalls": true,
+          "coachIntervalSeconds": 3,
+          "preemptIntervalSeconds": 45,
+          "maxConcurrentWorkers": 3,
+          "exportDirectory": "/tmp/cue",
+          "workingDirectory": "/tmp",
+          "userDisplayName": "Alice"
+        }
+        """
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: Data(legacyJSON.utf8))
+        #expect(decoded.userContext == "")
+
+        // Persist userContext via SettingsStore and verify reload round-trip
+        let suiteName = "com.cueapp.tests.userContext.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let expectedContext = "Alice is CEO of Acme Corp, building CloudDB (managed Postgres for SaaS teams)."
+        let store = SettingsStore(userDefaults: defaults)
+        store.settings.userDisplayName = "Alice"
+        store.settings.userContext = expectedContext
+
+        let reloaded = SettingsStore(userDefaults: defaults)
+        #expect(reloaded.didRecoverFromCorruption == false)
+        #expect(reloaded.settings.userDisplayName == "Alice")
+        #expect(reloaded.settings.userContext == expectedContext)
     }
 }

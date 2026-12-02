@@ -1,3 +1,5 @@
+@preconcurrency import AVFoundation
+import CoreAudio
 import Foundation
 import Testing
 @testable import CueCore
@@ -317,5 +319,371 @@ struct AudioAndDetectorTests {
             AudioProcessSnapshot(pid: 502, bundleID: "com.obsproject.obs-studio", isRunningInput: true, isRunningOutput: true)
         ]
         #expect(CallDetector.evaluateActiveCall(processes: obsRecording, cameraHot: true) == nil)
+    }
+
+    // MARK: - Cue v1.2.0 Output Route Monitor & Acoustic Echo Canceller
+
+    @Test("AudioOutputRouteMonitor.isLikelyHeadphones classifies headphones, headsets, and loudspeakers accurately")
+    func audioOutputRouteHeadphoneClassification() {
+        // 1. Wired headphone jack ('hdpn') -> headphones (bypass AEC)
+        #expect(
+            AudioOutputRouteMonitor.isLikelyHeadphones(
+                transportType: kAudioDeviceTransportTypeBuiltIn,
+                dataSource: AudioOutputRouteMonitor.headphoneDataSource,
+                deviceName: "External Headphones"
+            ) == true
+        )
+        #expect(
+            AudioOutputRouteMonitor.isLikelyHeadphones(
+                transportType: kAudioDeviceTransportTypeBuiltIn,
+                dataSource: AudioOutputRouteMonitor.headphoneDataSource,
+                deviceName: "MacBook Pro Speakers"
+            ) == true
+        )
+
+        // 2. Bluetooth AirPods and headsets -> headphones (bypass AEC)
+        #expect(
+            AudioOutputRouteMonitor.isLikelyHeadphones(
+                transportType: kAudioDeviceTransportTypeBluetooth,
+                dataSource: nil,
+                deviceName: "Alice's AirPods Pro"
+            ) == true
+        )
+        #expect(
+            AudioOutputRouteMonitor.isLikelyHeadphones(
+                transportType: kAudioDeviceTransportTypeBluetoothLE,
+                dataSource: nil,
+                deviceName: "Office Bluetooth Headset"
+            ) == true
+        )
+
+        // 3. USB headphones / headsets -> headphones (bypass AEC)
+        #expect(
+            AudioOutputRouteMonitor.isLikelyHeadphones(
+                transportType: kAudioDeviceTransportTypeUSB,
+                dataSource: nil,
+                deviceName: "USB-C Headphones"
+            ) == true
+        )
+        #expect(
+            AudioOutputRouteMonitor.isLikelyHeadphones(
+                transportType: kAudioDeviceTransportTypeUSB,
+                dataSource: nil,
+                deviceName: "Jabra Evolve2 Headset"
+            ) == true
+        )
+        #expect(
+            AudioOutputRouteMonitor.isLikelyHeadphones(
+                transportType: kAudioDeviceTransportTypeUSB,
+                dataSource: nil,
+                deviceName: "Studio In-Ear Monitor"
+            ) == true
+        )
+
+        // 4. Built-in internal speakers ('ispk') -> loudspeakers (enable AEC)
+        #expect(
+            AudioOutputRouteMonitor.isLikelyHeadphones(
+                transportType: kAudioDeviceTransportTypeBuiltIn,
+                dataSource: AudioOutputRouteMonitor.internalSpeakerDataSource,
+                deviceName: "MacBook Pro Speakers"
+            ) == false
+        )
+
+        // 5. Studio Display, HDMI, HomePod, and Bluetooth speakers -> loudspeakers (enable AEC)
+        #expect(
+            AudioOutputRouteMonitor.isLikelyHeadphones(
+                transportType: kAudioDeviceTransportTypeDisplayPort,
+                dataSource: nil,
+                deviceName: "Studio Display Speakers"
+            ) == false
+        )
+        #expect(
+            AudioOutputRouteMonitor.isLikelyHeadphones(
+                transportType: kAudioDeviceTransportTypeHDMI,
+                dataSource: nil,
+                deviceName: "LG UltraFine HDMI"
+            ) == false
+        )
+        #expect(
+            AudioOutputRouteMonitor.isLikelyHeadphones(
+                transportType: kAudioDeviceTransportTypeAirPlay,
+                dataSource: nil,
+                deviceName: "Conference Room HomePod"
+            ) == false
+        )
+        #expect(
+            AudioOutputRouteMonitor.isLikelyHeadphones(
+                transportType: kAudioDeviceTransportTypeBluetooth,
+                dataSource: nil,
+                deviceName: "Bose Portable Speaker"
+            ) == false
+        )
+
+        // 6. AudioOutputRouteInfo.shouldEnableAEC is the exact inverse of isHeadphones
+        let headphonesRoute = AudioOutputRouteInfo(
+            deviceID: 42,
+            deviceName: "AirPods Pro",
+            transportType: kAudioDeviceTransportTypeBluetooth,
+            dataSource: nil,
+            isHeadphones: true
+        )
+        let speakerRoute = AudioOutputRouteInfo(
+            deviceID: 43,
+            deviceName: "MacBook Pro Speakers",
+            transportType: kAudioDeviceTransportTypeBuiltIn,
+            dataSource: AudioOutputRouteMonitor.internalSpeakerDataSource,
+            isHeadphones: false
+        )
+        #expect(headphonesRoute.shouldEnableAEC == false)
+        #expect(speakerRoute.shouldEnableAEC == true)
+    }
+
+    /// Deterministic PRNG (SplitMix64) so synthetic acoustic echo tests are 100% reproducible across runs.
+    private struct DeterministicNoiseGenerator {
+        private var state: UInt64
+
+        init(seed: UInt64) {
+            self.state = seed
+        }
+
+        mutating func nextUniformSigned() -> Float {
+            state &+= 0x9E3779B97F4A7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+            z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+            z = z ^ (z >> 31)
+            let unit = Double(z >> 11) / Double(1 << 53)
+            return Float(unit * 2.0 - 1.0)
+        }
+    }
+
+    /// Generates a deterministic 48 kHz speech-like broadband test signal (band-shaped noise + multi-formant carrier
+    /// with gentle speech-like amplitude modulation).
+    private static func makeSyntheticSpeechLikeSignal(
+        sampleRate: Double,
+        durationSeconds: Double,
+        seed: UInt64
+    ) -> [Float] {
+        let count = Int(sampleRate * durationSeconds)
+        var rng = DeterministicNoiseGenerator(seed: seed)
+        var signal = [Float](repeating: 0, count: count)
+        var lp1: Float = 0
+        var lp2: Float = 0
+
+        for n in 0..<count {
+            let t = Double(n) / sampleRate
+            // Mild low-pass shaping (keeps strong broadband content across 150 Hz...4 kHz)
+            let white = rng.nextUniformSigned()
+            lp1 = 0.72 * lp1 + 0.28 * white
+            lp2 = 0.55 * lp2 + 0.45 * lp1
+            let formant = Float(
+                0.18 * sin(2.0 * Double.pi * 260.0 * t)
+                    + 0.12 * sin(2.0 * Double.pi * 780.0 * t)
+                    + 0.08 * sin(2.0 * Double.pi * 1_640.0 * t)
+            )
+            // Speech-like syllable envelope staying active enough for continuous adaptation
+            let envelope = Float(0.65 + 0.35 * sin(2.0 * Double.pi * 3.2 * t))
+            signal[n] = max(-0.9, min(0.9, (lp2 * 0.85 + formant) * envelope))
+        }
+        return signal
+    }
+
+    @Test("AcousticEchoCanceller converges on 48 kHz 60ms delayed echo with >12 dB ERLE and accurate delay estimate")
+    func acousticEchoCancellerSyntheticEchoConvergence() {
+        let sampleRate: Double = 48_000
+        let durationSeconds: Double = 4.0
+        let delayMs: Double = 60.0
+        let delaySamples = Int(sampleRate * (delayMs / 1000.0)) // 2880 samples at 48 kHz
+        let echoGain: Float = 0.5
+
+        let farEnd = Self.makeSyntheticSpeechLikeSignal(
+            sampleRate: sampleRate,
+            durationSeconds: durationSeconds,
+            seed: 0xC0FFEE_1201
+        )
+        var mic = [Float](repeating: 0, count: farEnd.count)
+        for i in delaySamples..<farEnd.count {
+            mic[i] = farEnd[i - delaySamples] * echoGain
+        }
+
+        let aec = AcousticEchoCanceller()
+        let chunkSize = 960 // 20 ms chunks at 48 kHz -> 320 samples at 16 kHz
+        var allOutputs: [Float] = []
+        allOutputs.reserveCapacity(Int(AcousticEchoCanceller.processingSampleRate * durationSeconds))
+
+        var offset = 0
+        while offset < farEnd.count {
+            let end = min(offset + chunkSize, farEnd.count)
+            let refChunk = Array(farEnd[offset..<end])
+            let micChunk = Array(mic[offset..<end])
+            aec.feedReference(refChunk, sampleRate: sampleRate)
+            let cleaned = aec.processMicrophone(micChunk, sampleRate: sampleRate)
+            allOutputs.append(contentsOf: cleaned)
+            offset = end
+        }
+
+        let stats = aec.snapshotStats()
+        #expect(stats.framesProcessed > 0)
+        #expect(stats.farEndActiveFrames > 0)
+        #expect(stats.erleDB > 12.0, "Expected ERLE > 12 dB after convergence, got \(stats.erleDB) dB")
+        #expect(
+            abs(stats.estimatedDelayMs - delayMs) <= 8.0,
+            "Expected estimated delay near \(delayMs) ms, got \(stats.estimatedDelayMs) ms"
+        )
+
+        // Verify post-convergence residual output energy dropped dramatically vs raw mic echo energy
+        let tailSamples16k = Int(AcousticEchoCanceller.processingSampleRate * 1.0) // final 1.0 s
+        let outTail = allOutputs.suffix(tailSamples16k)
+        let micTailStart48k = farEnd.count - Int(sampleRate * 1.0)
+        var rawMicEnergy: Double = 0
+        for i in micTailStart48k..<farEnd.count {
+            let v = Double(mic[i])
+            rawMicEnergy += v * v
+        }
+        let rawMicMeanPower = rawMicEnergy / Double(farEnd.count - micTailStart48k)
+
+        var outEnergy: Double = 0
+        for s in outTail {
+            let v = Double(s)
+            outEnergy += v * v
+        }
+        let outMeanPower = outEnergy / Double(outTail.count)
+        let empiricalERLE = 10.0 * log10((rawMicMeanPower + 1e-12) / (outMeanPower + 1e-12))
+        #expect(
+            empiricalERLE > 12.0,
+            "Expected post-convergence empirical echo reduction > 12 dB, got \(empiricalERLE) dB"
+        )
+    }
+
+    @Test("AcousticEchoCanceller preserves uncorrelated near-end voice during double-talk")
+    func acousticEchoCancellerDoubleTalkPreservation() {
+        let sampleRate: Double = 48_000
+        let convergeSeconds: Double = 2.5
+        let doubleTalkSeconds: Double = 1.5
+        let totalSeconds = convergeSeconds + doubleTalkSeconds
+        let delaySamples = Int(sampleRate * 0.060) // 60 ms
+        let echoGain: Float = 0.5
+
+        let farEnd = Self.makeSyntheticSpeechLikeSignal(
+            sampleRate: sampleRate,
+            durationSeconds: totalSeconds,
+            seed: 0xABCD_1202
+        )
+        let nearEndFull = Self.makeSyntheticSpeechLikeSignal(
+            sampleRate: sampleRate,
+            durationSeconds: doubleTalkSeconds,
+            seed: 0xDEAD_BEEF_1203
+        )
+
+        let convergeSamples48k = Int(sampleRate * convergeSeconds)
+        let totalSamples48k = farEnd.count
+        var mic = [Float](repeating: 0, count: totalSamples48k)
+        var nearEndAligned = [Float](repeating: 0, count: totalSamples48k)
+
+        for i in 0..<totalSamples48k {
+            let echo: Float = i >= delaySamples ? farEnd[i - delaySamples] * echoGain : 0
+            let near: Float
+            if i >= convergeSamples48k {
+                let nearIdx = i - convergeSamples48k
+                near = nearIdx < nearEndFull.count ? nearEndFull[nearIdx] * 0.75 : 0
+            } else {
+                near = 0
+            }
+            nearEndAligned[i] = near
+            mic[i] = max(-0.98, min(0.98, echo + near))
+        }
+
+        let aec = AcousticEchoCanceller()
+        let chunkSize = 960 // 20 ms at 48 kHz
+        var echoOnlyOutputs: [Float] = []
+        var doubleTalkOutputs: [Float] = []
+
+        var offset = 0
+        while offset < totalSamples48k {
+            let end = min(offset + chunkSize, totalSamples48k)
+            let refChunk = Array(farEnd[offset..<end])
+            let micChunk = Array(mic[offset..<end])
+            aec.feedReference(refChunk, sampleRate: sampleRate)
+            let cleaned = aec.processMicrophone(micChunk, sampleRate: sampleRate)
+            if offset < convergeSamples48k {
+                echoOnlyOutputs.append(contentsOf: cleaned)
+            } else {
+                doubleTalkOutputs.append(contentsOf: cleaned)
+            }
+            offset = end
+        }
+
+        // Compare RMS of double-talk output against expected near-end voice RMS and echo-only residual RMS
+        func rms(_ values: ArraySlice<Float>) -> Double {
+            guard !values.isEmpty else { return 0 }
+            let sumSq = values.reduce(0.0) { $0 + Double($1) * Double($1) }
+            return sqrt(sumSq / Double(values.count))
+        }
+
+        let nearEndRMS = rms(nearEndAligned[convergeSamples48k..<totalSamples48k])
+        let echoOnlyResidualRMS = rms(echoOnlyOutputs.suffix(8_000)) // last 0.5 s of echo-only phase
+        let doubleTalkOutRMS = rms(doubleTalkOutputs.suffix(16_000)) // last 1.0 s of double-talk phase
+
+        #expect(nearEndRMS > 0.05)
+        // Near-end voice energy must be clearly preserved (never collapsed to silence)
+        #expect(
+            doubleTalkOutRMS > nearEndRMS * 0.45,
+            "Expected double-talk output RMS (\(doubleTalkOutRMS)) to preserve near-end RMS (\(nearEndRMS))"
+        )
+        // Double-talk output must remain substantially louder than echo-only residual
+        #expect(
+            doubleTalkOutRMS > echoOnlyResidualRMS * 3.0,
+            "Expected double-talk output RMS (\(doubleTalkOutRMS)) >> echo-only residual RMS (\(echoOnlyResidualRMS))"
+        )
+    }
+
+    @Test("AcousticEchoCanceller round-trips 48 kHz AVAudioPCMBuffer and zeroes snapshotStats() on reset()")
+    func acousticEchoCancellerPCMBufferRoundTripAndReset() throws {
+        let aec = AcousticEchoCanceller()
+        #expect(aec.snapshotStats() == AECStats(framesProcessed: 0, estimatedDelayMs: 0, erleDB: 0, farEndActiveFrames: 0))
+
+        let stereo48k = try #require(
+            AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: false)
+        )
+        let mono48k = try #require(
+            AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false)
+        )
+
+        let frameCount: AVAudioFrameCount = 1_920 // 40 ms at 48 kHz -> 640 samples at 16 kHz (5 hops)
+        let refBuffer = try #require(AVAudioPCMBuffer(pcmFormat: stereo48k, frameCapacity: frameCount))
+        let micBuffer = try #require(AVAudioPCMBuffer(pcmFormat: mono48k, frameCapacity: frameCount))
+        refBuffer.frameLength = frameCount
+        micBuffer.frameLength = frameCount
+
+        let refChannels = try #require(refBuffer.floatChannelData)
+        let micChannels = try #require(micBuffer.floatChannelData)
+        for i in 0..<Int(frameCount) {
+            let phase = 2.0 * Float.pi * 440.0 * Float(i) / 48_000.0
+            let sample = 0.35 * sinf(phase)
+            refChannels[0][i] = sample
+            refChannels[1][i] = sample * 0.8
+            micChannels[0][i] = sample * 0.5
+        }
+
+        aec.feedReference(refBuffer)
+        let outputBuffer = try #require(aec.processMicrophone(micBuffer))
+        #expect(outputBuffer.format.sampleRate == AcousticEchoCanceller.processingSampleRate)
+        #expect(outputBuffer.format.channelCount == 1)
+        #expect(outputBuffer.frameLength > 0)
+        #expect(Int(outputBuffer.frameLength) % AcousticEchoCanceller.hopSize == 0)
+
+        let outSamples = try #require(outputBuffer.floatChannelData?[0])
+        for i in 0..<Int(outputBuffer.frameLength) {
+            let sample = outSamples[i]
+            #expect(sample.isFinite)
+            #expect(sample >= -1.0 && sample <= 1.0)
+        }
+
+        let statsBeforeReset = aec.snapshotStats()
+        #expect(statsBeforeReset.framesProcessed > 0)
+
+        aec.reset()
+        let statsAfterReset = aec.snapshotStats()
+        #expect(statsAfterReset == AECStats(framesProcessed: 0, estimatedDelayMs: 0, erleDB: 0, farEndActiveFrames: 0))
     }
 }

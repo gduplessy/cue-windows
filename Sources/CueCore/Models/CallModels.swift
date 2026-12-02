@@ -365,6 +365,9 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var exportDirectory: String
     public var workingDirectory: String
     public var userDisplayName: String
+    /// Brief local profile of the user's role, company, and current focus injected into live-call
+    /// agents so they stay grounded from second 0.
+    public var userContext: String
     /// User-customizable prompt instructions telling the CLI agent how to use their installed skills, notes, calendar, CRM, and local files.
     public var researchInstructions: String
     /// Optional prompt run on demand after a call ends (e.g. to sync the saved Markdown report into the user's preferred CRM or notes skill).
@@ -407,6 +410,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
             exportDirectory: "\(home)/Documents/Cue Calls",
             workingDirectory: home,
             userDisplayName: firstName,
+            userContext: "",
             researchInstructions: defaultResearchInstructions,
             postCallSyncPrompt: defaultPostCallSyncPrompt,
             customVocabulary: "",
@@ -433,6 +437,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         exportDirectory: String,
         workingDirectory: String,
         userDisplayName: String,
+        userContext: String = "",
         researchInstructions: String = AppSettings.defaultResearchInstructions,
         postCallSyncPrompt: String = AppSettings.defaultPostCallSyncPrompt,
         customVocabulary: String = "",
@@ -457,6 +462,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.exportDirectory = exportDirectory
         self.workingDirectory = workingDirectory
         self.userDisplayName = userDisplayName
+        self.userContext = userContext
         self.researchInstructions = researchInstructions
         self.postCallSyncPrompt = postCallSyncPrompt
         self.customVocabulary = customVocabulary
@@ -486,6 +492,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.exportDirectory = try c.decodeIfPresent(String.self, forKey: .exportDirectory) ?? d.exportDirectory
         self.workingDirectory = try c.decodeIfPresent(String.self, forKey: .workingDirectory) ?? d.workingDirectory
         self.userDisplayName = try c.decodeIfPresent(String.self, forKey: .userDisplayName) ?? d.userDisplayName
+        self.userContext = try c.decodeIfPresent(String.self, forKey: .userContext) ?? ""
         self.researchInstructions = try c.decodeIfPresent(String.self, forKey: .researchInstructions) ?? d.researchInstructions
         self.postCallSyncPrompt = try c.decodeIfPresent(String.self, forKey: .postCallSyncPrompt) ?? d.postCallSyncPrompt
         self.customVocabulary = try c.decodeIfPresent(String.self, forKey: .customVocabulary) ?? ""

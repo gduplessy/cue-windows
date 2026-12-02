@@ -1713,4 +1713,126 @@ struct OrchestratorAndPromptsTests {
         #expect(await session.needsFreshContext() == true)
         #expect(await session.currentGeneration() == 0)
     }
+
+    // MARK: - Cue v1.2.0 User Profile, External Research Triggers, Parallel WebSearch & Preemptor Vocabulary
+
+    @Test("PromptTemplates injects <USER_PROFILE> across all 4 system prompts when populated and omits when empty")
+    func promptTemplatesUserProfileInjectionAndOmission() {
+        var populated = AppSettings.default
+        populated.userDisplayName = "Alice"
+        populated.userContext = "CEO of Acme Corp, building CloudDB (managed serverless database for enterprise teams)."
+
+        var empty = populated
+        empty.userContext = ""
+
+        var whitespaceOnly = populated
+        whitespaceOnly.userContext = "   \n\t  "
+
+        let populatedPrompts = [
+            PromptTemplates.fastCoachSystem(settings: populated),
+            PromptTemplates.preemptorSystem(settings: populated),
+            PromptTemplates.preCallBriefSystem(settings: populated),
+            PromptTemplates.researchWorkerSystem(settings: populated)
+        ]
+        for prompt in populatedPrompts {
+            #expect(prompt.contains("<USER_PROFILE>\n"))
+            #expect(prompt.contains("</USER_PROFILE>"))
+            #expect(prompt.contains("LOCAL user (Alice)"))
+            #expect(prompt.contains("CEO of Acme Corp, building CloudDB"))
+        }
+
+        let emptyPrompts = [
+            PromptTemplates.fastCoachSystem(settings: empty),
+            PromptTemplates.preemptorSystem(settings: empty),
+            PromptTemplates.preCallBriefSystem(settings: empty),
+            PromptTemplates.researchWorkerSystem(settings: empty),
+            PromptTemplates.fastCoachSystem(settings: whitespaceOnly),
+            PromptTemplates.preemptorSystem(settings: whitespaceOnly),
+            PromptTemplates.preCallBriefSystem(settings: whitespaceOnly),
+            PromptTemplates.researchWorkerSystem(settings: whitespaceOnly)
+        ]
+        for prompt in emptyPrompts {
+            #expect(!prompt.contains("<USER_PROFILE>\n"))
+            #expect(!prompt.contains("</USER_PROFILE>"))
+            #expect(!prompt.contains("This is the LOCAL user"))
+        }
+        // fastCoachSystem, preCallBriefSystem, and researchWorkerSystem do not even reference <USER_PROFILE> when empty
+        for prompt in [
+            PromptTemplates.fastCoachSystem(settings: empty),
+            PromptTemplates.preCallBriefSystem(settings: empty),
+            PromptTemplates.researchWorkerSystem(settings: empty)
+        ] {
+            #expect(!prompt.contains("<USER_PROFILE>"))
+        }
+    }
+
+    @Test("fastCoachSystem includes 3-bucket external research triggers and timestamp-aware contradiction guard")
+    func fastCoachSystemExternalResearchTriggersAndContradictionGuard() {
+        var settings = AppSettings.default
+        settings.userDisplayName = "Alice"
+
+        let coachSys = PromptTemplates.fastCoachSystem(settings: settings)
+
+        // 3-bucket live external research triggers
+        #expect(coachSys.contains("LIVE EXTERNAL RESEARCH TRIGGERS"))
+        #expect(coachSys.contains("1. Counterparty / Firm / Partner Intel"))
+        #expect(coachSys.contains("2. Competitor / Market Reality Check"))
+        #expect(coachSys.contains("3. Factual / Technical / Clinical Objection Verification"))
+
+        // Timestamp-aware contradiction guard
+        #expect(coachSys.contains("TIMESTAMP-AWARE CONTRADICTION GUARD"))
+        #expect(coachSys.contains("dated snapshots from the past"))
+        #expect(coachSys.contains("updated live progress — NOT a contradiction"))
+        #expect(coachSys.contains("Reserve `contradiction` / `Check` cards for genuine factual errors"))
+    }
+
+    @Test("researchWorkerSystem enables parallel Turn 1 WebSearch for external entities only when allowWebSearch is true")
+    func researchWorkerSystemConditionalWebSearchRouting() {
+        var webEnabled = AppSettings.default
+        webEnabled.userDisplayName = "Alice"
+        webEnabled.allowWebSearch = true
+
+        var webDisabled = webEnabled
+        webDisabled.allowWebSearch = false
+
+        let enabledSys = PromptTemplates.researchWorkerSystem(settings: webEnabled)
+        #expect(enabledSys.contains("run `WebSearch` in parallel on Turn 1"))
+        #expect(enabledSys.contains("skip WebSearch"))
+        #expect(enabledSys.contains("multiple parallel search/file/shell/web calls"))
+        #expect(enabledSys.contains("partial match or external lookup"))
+
+        let disabledSys = PromptTemplates.researchWorkerSystem(settings: webDisabled)
+        #expect(!disabledSys.contains("WebSearch"))
+        #expect(!disabledSys.contains("search/file/shell/web calls"))
+        #expect(disabledSys.contains("multiple parallel search/file/shell calls"))
+        #expect(disabledSys.contains("Search all relevant local/internal sources"))
+        #expect(disabledSys.contains("partial match or local lookup"))
+    }
+
+    @Test("preemptorPrompt injects vocabularyTerms spelling hints when provided and anchors answers to <USER_PROFILE>")
+    func preemptorPromptVocabularyHintsAndUserProfileAnchoring() {
+        let vocab = ["Acme Corp", "acme corp", "CloudDB", "SOC 2"]
+
+        let promptWithVocab = PromptTemplates.preemptorPrompt(
+            contextDigest: "Remote: How does CloudDB handle multi-region failover?",
+            vocabularyTerms: vocab
+        )
+        #expect(promptWithVocab.contains("Known spelling hints"))
+        #expect(promptWithVocab.contains("Acme Corp, CloudDB, SOC 2"))
+        #expect(promptWithVocab.contains("<USER_PROFILE>"))
+        #expect(promptWithVocab.contains("NEVER flip or invert"))
+
+        let promptWithoutVocab = PromptTemplates.preemptorPrompt(
+            contextDigest: "Remote: How does CloudDB handle multi-region failover?",
+            vocabularyTerms: []
+        )
+        #expect(!promptWithoutVocab.contains("Known spelling hints"))
+        #expect(promptWithoutVocab.contains("<USER_PROFILE>"))
+
+        var settings = AppSettings.default
+        settings.userDisplayName = "Alice"
+        let preemptorSys = PromptTemplates.preemptorSystem(settings: settings)
+        #expect(preemptorSys.contains("<USER_PROFILE>"))
+        #expect(preemptorSys.contains("NEVER flip or invert"))
+    }
 }
