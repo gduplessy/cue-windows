@@ -237,8 +237,23 @@ enum ReadinessStatus: Equatable, Sendable {
 struct SystemReadinessSnapshot: Equatable, Sendable {
     let microphone: ReadinessStatus
     let speechRecognition: ReadinessStatus
+    let calendar: ReadinessStatus
     let claudePath: String?
     let codexPath: String?
+
+    init(
+        microphone: ReadinessStatus,
+        speechRecognition: ReadinessStatus,
+        calendar: ReadinessStatus = .pending,
+        claudePath: String?,
+        codexPath: String?
+    ) {
+        self.microphone = microphone
+        self.speechRecognition = speechRecognition
+        self.calendar = calendar
+        self.claudePath = claudePath
+        self.codexPath = codexPath
+    }
 
     var hasAnyCLI: Bool {
         claudePath != nil || codexPath != nil
@@ -284,12 +299,24 @@ struct SystemReadinessSnapshot: Equatable, Sendable {
         @unknown default: .pending
         }
 
+        let calendarStatus: ReadinessStatus
+        if settings.useAppleCalendar {
+            calendarStatus = switch CalendarEventProvider.authorizationStatus() {
+            case .authorized: .ready
+            case .notDetermined: .pending
+            case .denied: .needsAttention
+            }
+        } else {
+            calendarStatus = .pending
+        }
+
         let claude = CLIEnvironment.resolveExecutable(named: "claude", overridePath: settings.claudeCLIPath)
         let codex = CLIEnvironment.resolveExecutable(named: "codex", overridePath: settings.codexCLIPath)
 
         return SystemReadinessSnapshot(
             microphone: micStatus,
             speechRecognition: speechStatus,
+            calendar: calendarStatus,
             claudePath: claude,
             codexPath: codex
         )
@@ -298,6 +325,13 @@ struct SystemReadinessSnapshot: Equatable, Sendable {
     @MainActor
     static func openPrivacySettings(for snapshot: SystemReadinessSnapshot) {
         if let url = snapshot.privacySettingsURL {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    @MainActor
+    static func openCalendarPrivacySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
             NSWorkspace.shared.open(url)
         }
     }

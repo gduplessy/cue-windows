@@ -19,9 +19,9 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.2.0</string>
+    <string>1.3.0</string>
     <key>CFBundleVersion</key>
-    <string>9</string>
+    <string>10</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.productivity</string>
     <key>LSMinimumSystemVersion</key>
@@ -30,6 +30,8 @@
     <true/>
     <key>NSAudioCaptureUsageDescription</key>
     <string>Cue captures system call audio locally via Core Audio Process Taps (including over headphones) so remote participants can be transcribed on-device.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>Cue reads your active calendar meeting title and attendees locally so pre-call briefs and live transcription start with accurate names and context.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSHumanReadableCopyright</key>

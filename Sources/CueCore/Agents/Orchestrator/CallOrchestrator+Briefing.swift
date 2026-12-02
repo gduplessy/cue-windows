@@ -12,13 +12,41 @@ extension CallOrchestrator {
             guard let self else { return }
             defer { self.isBriefingLoading = false }
 
+            var initialCalendarContext = ""
+            var seededVocabulary = initialVocabulary
+            var calendarVocabulary: [String] = []
+
+            if currentSettings.useAppleCalendar {
+                let calendarMeeting = await CalendarEventProvider.fetchCurrentMeeting(
+                    now: Date(),
+                    requestPermissionIfNeeded: true
+                )
+                guard self.state == .active, !Task.isCancelled else { return }
+
+                if let meeting = calendarMeeting {
+                    CueLogger.shared.info(
+                        "brief",
+                        "Apple Calendar matched '\(meeting.title)' (\(meeting.externalAttendees.count) external attendees, calendar='\(meeting.calendarName)')"
+                    )
+                    let trimmedTitle = meeting.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmedTitle.isEmpty {
+                        self.activeCallName = meeting.title
+                    }
+                    calendarVocabulary = meeting.vocabularyTerms
+                    seededVocabulary = VocabularyHelper.normalize(initialVocabulary + calendarVocabulary)
+                    await self.speechEngine.updateVocabulary(seededVocabulary)
+                    guard self.state == .active, !Task.isCancelled else { return }
+                    initialCalendarContext = meeting.formattedPromptBlock()
+                }
+            }
+
             let backend = self.makeBackend(for: .preCallBrief, settings: currentSettings)
             let req = AgentRunRequest(
                 role: .preCallBrief,
                 prompt: PromptTemplates.preCallBriefPrompt(
                     appName: appName,
-                    initialContext: "",
-                    vocabularyTerms: initialVocabulary
+                    initialContext: initialCalendarContext,
+                    vocabularyTerms: seededVocabulary
                 ),
                 systemPrompt: PromptTemplates.preCallBriefSystem(settings: currentSettings),
                 allowTools: true,
@@ -65,7 +93,10 @@ extension CallOrchestrator {
                 }
 
                 await self.contextStore.setDossier(built)
-                let mergedVocabulary = self.settingsStore.settings.mergedVocabularyTerms(dossier: built)
+                let dossierVocabulary = self.settingsStore.settings.mergedVocabularyTerms(dossier: built)
+                let mergedVocabulary = calendarVocabulary.isEmpty
+                    ? dossierVocabulary
+                    : VocabularyHelper.normalize(dossierVocabulary + calendarVocabulary)
                 await self.speechEngine.updateVocabulary(mergedVocabulary)
                 guard self.state == .active, !Task.isCancelled else { return }
 

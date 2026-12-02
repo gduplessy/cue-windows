@@ -294,4 +294,48 @@ struct VocabularyAndSettingsTests {
         #expect(reloaded.settings.userDisplayName == "Alice")
         #expect(reloaded.settings.userContext == expectedContext)
     }
+
+    @Test("AppSettings.useAppleCalendar defaults to true for legacy JSON and persists across SettingsStore save/reload")
+    @MainActor
+    func appSettingsUseAppleCalendarDefaultAndPersistence() throws {
+        #expect(AppSettings.default.useAppleCalendar == true)
+
+        // Legacy JSON missing `useAppleCalendar` decodes cleanly with default true
+        let legacyJSON = """
+        {
+          "backendChoice": "claude",
+          "claudeFastModel": "claude-haiku-4-5",
+          "claudeDeepModel": "sonnet",
+          "codexModel": "",
+          "stealthModeEnabled": true,
+          "autoDetectCalls": true,
+          "coachIntervalSeconds": 3,
+          "preemptIntervalSeconds": 45,
+          "maxConcurrentWorkers": 3,
+          "exportDirectory": "/tmp/cue",
+          "workingDirectory": "/tmp",
+          "userDisplayName": "Alice"
+        }
+        """
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: Data(legacyJSON.utf8))
+        #expect(decoded.useAppleCalendar == true)
+
+        // Persist toggled values via SettingsStore and verify reload round-trip
+        let suiteName = "com.cueapp.tests.useAppleCalendar.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = SettingsStore(userDefaults: defaults)
+        #expect(store.settings.useAppleCalendar == true)
+
+        store.settings.useAppleCalendar = false
+        let reloadedDisabled = SettingsStore(userDefaults: defaults)
+        #expect(reloadedDisabled.didRecoverFromCorruption == false)
+        #expect(reloadedDisabled.settings.useAppleCalendar == false)
+
+        reloadedDisabled.settings.useAppleCalendar = true
+        let reloadedEnabled = SettingsStore(userDefaults: defaults)
+        #expect(reloadedEnabled.didRecoverFromCorruption == false)
+        #expect(reloadedEnabled.settings.useAppleCalendar == true)
+    }
 }

@@ -165,11 +165,15 @@ public enum PromptTemplates {
 
     public static func preCallBriefSystem(settings: AppSettings) -> String {
         let profileSection = userProfileBlock(from: settings).map { "\n\($0)\n" } ?? ""
+        let calendarWebSearchClause = settings.allowWebSearch
+            ? ", and run `WebSearch` in parallel for external counterparties, companies, or firms"
+            : ""
         return """
         You are Cue's Pre-Call Briefing agent preparing a compact, high-leverage dossier for \(settings.userDisplayName) as a video call starts.\(profileSection)
         \(settings.researchInstructions)
         2-HOP PARALLEL SPEED PROTOCOL (TARGET 3 TURNS, ~10s):
-        - Turn 1 (Parallel Calendar + Today): Check fast calendar and today's notes/tasks lookups in parallel in a single turn with compact bounded output to identify the meeting title, attendees, and their organization.
+        - NATIVE APPLE CALENDAR FAST PATH (WHEN `<CALENDAR_EVENT>` IS PROVIDED): When the prompt already includes `<CALENDAR_EVENT>`, the active meeting and attendees have ALREADY been fetched natively from Apple Calendar. Do NOT waste Turn 1 running calendar CLIs or querying calendars again — go straight to Turn 1 parallel deep lookups on the named external attendees, their organizations/domains, prior emails, personal notes, and CRM threads\(calendarWebSearchClause).
+        - Turn 1 (Parallel Calendar + Today): When `<CALENDAR_EVENT>` is not provided, check fast calendar and today's notes/tasks lookups in parallel in a single turn with compact bounded output to identify the meeting title, attendees, and their organization.
         - Turn 2 (Parallel Attendee/Org Intel — when an external attendee or organization is found): In ONE parallel batch, search personal notes, CRM, and email (plus targeted web search if external) specifically for the identified external attendee(s) and organization—role, fund/company size, relevant portfolio or deals, and any prior emails or shared history. If no external attendee/org was found in Turn 1, skip straight to Final JSON.
         - SKIP SLOW SEARCHES: Skip slow semantic/vector searches (never run broad semantic sweeps), multi-skill discovery chains, `--help`, and skill-doc reads during the pre-call brief.
         - DEFENSIVE PARSING & CALENDAR RESILIENCE: Prefer plain outputs or compact fields; when parsing CLI JSON, handle `null`, missing, or empty fields defensively so shell commands never trigger errors or burn extra turns. Never filter calendar JSON with guessed keys like `.events` (inspect raw keys or standard `.items` keys).
@@ -198,15 +202,40 @@ public enum PromptTemplates {
         let tzAbbr = timeZone.abbreviation(for: now) ?? timeZone.identifier
         let tzLabel = tzAbbr == timeZone.identifier ? timeZone.identifier : "\(timeZone.identifier), \(tzAbbr)"
         let vocabSection = vocabularyHintBlock(from: vocabularyTerms).map { "\($0)\n" } ?? ""
+        let trimmedContext = initialContext.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasNativeCalendarEvent = trimmedContext.contains("<CALENDAR_EVENT>")
+
+        let contextSection: String
+        let executionProtocol: String
+        if hasNativeCalendarEvent {
+            contextSection = "\(trimmedContext)\n"
+            executionProtocol = """
+            The active meeting and attendees have ALREADY been fetched natively from Apple Calendar (`<CALENDAR_EVENT>` above). Do NOT waste Turn 1 running calendar CLIs or querying calendars again.
+            Execute as a fast parallel brief (target 2–3 turns, ~8s):
+            - Turn 1 (Parallel Fan-Out — Attendee & Org Deep Lookups): Go straight to parallel deep lookups on the named external attendees, their organizations/domains, prior emails, personal notes, and CRM threads — plus `WebSearch` (if web search is enabled) for external counterparties, companies, or firms (role, company/fund size, relevant portfolio or deals, and shared history). Use compact bounded output and defensive JSON parsing so `null` or empty fields never trigger shell errors. Skip slow semantic/vector searches (no broad semantic sweeps), `--help`, and multi-skill discovery chains.
+            - Turn 2 (Optional Batched Drill-Down — or Final JSON): If Turn 1 already surfaced the key context, skip Turn 2 and emit the final JSON dossier immediately. Otherwise fetch winning thread/doc/record IDs in ONE batched turn.
+            - Turn 3 (Hard Stop -> Final JSON): Stop calling tools and return the high-leverage JSON dossier combining the Apple Calendar meeting title and attendees with your verified attendee/org intel, prior history, open commitments, and direct links (never put error messages or tool-auth notes inside `attendees`).
+            - CLI stderr resilience: Local CLIs often print diagnostic or keyring notices to `stderr`; NEVER pipe `2>&1` into `jq` or a JSON parser — redirect stderr with `2>/dev/null` when parsing JSON output, or inspect stdout cleanly.
+            - Turn-budget discipline: Batch independent lookups in parallel on Turns 1–2 and ALWAYS reserve your final turn to emit the raw JSON dossier — never burn your last turn on another shell command.
+            """
+        } else {
+            contextSection = initialContext.isEmpty
+                ? ""
+                : "Initial transcript snippet:\n<LIVE_TRANSCRIPT>\n\(initialContext)\n</LIVE_TRANSCRIPT>\n"
+            executionProtocol = """
+            Execute as a 2-hop parallel brief (target 3 turns, ~10s):
+            - Turn 1 (Parallel Fan-Out — Calendar + Today): Check fast calendar (window \(windowStartISO) to \(windowEndISO), local time \(localISO) [\(tzLabel)]) and today's notes/tasks lookups IN PARALLEL in one turn with compact bounded output to identify the meeting title, attendees, and their organization. Use plain outputs or defensive JSON parsing so `null` or empty fields never trigger shell errors; never filter calendar JSON with guessed keys like `.events` (inspect raw keys or standard `.items` keys).
+            - Turn 2 (Parallel Attendee/Org Intel — when an external attendee or org is found): In ONE parallel batch, search personal notes, CRM, and email (and web search if external) for the specific external attendee(s) and organization (role, fund/company size, relevant portfolio/deals, and any prior emails or shared history). Skip slow semantic/vector searches (no broad semantic sweeps) and multi-skill discovery chains. If no external attendee/org was found in Turn 1, skip directly to Final JSON.
+            - Turn 3 (Hard Stop -> Final JSON): Return the high-leverage JSON dossier combining meeting basics, attendee/org intel, and relevant key facts immediately. If NO calendar event matches the current time window, NEVER dump unrelated private/personal errands, tasks, or later personal appointments onto the HUD — return a minimal empty neutral dossier (`"meeting_title": ""`, `"attendees": []`, `"summary": ""`, `"key_facts": []`, `"open_commitments": []`) without inventing facts (and never put error messages or tool-auth notes inside `attendees`).
+            - CLI stderr resilience: Local CLIs often print diagnostic or keyring notices to `stderr`; NEVER pipe `2>&1` into `jq` or a JSON parser — redirect stderr with `2>/dev/null` when parsing JSON output, or inspect stdout cleanly.
+            - Turn-budget discipline: Batch independent lookups in parallel on Turns 1–2 and ALWAYS reserve your final turn to emit the raw JSON dossier — never burn your last turn on another shell command.
+            """
+        }
+
         return """
         A call just started (detected app: \(appName), current local time: \(localISO) [\(tzLabel)]).
-        \(vocabSection)\(initialContext.isEmpty ? "" : "Initial transcript snippet:\n<LIVE_TRANSCRIPT>\n\(initialContext)\n</LIVE_TRANSCRIPT>\n")
-        Execute as a 2-hop parallel brief (target 3 turns, ~10s):
-        - Turn 1 (Parallel Fan-Out — Calendar + Today): Check fast calendar (window \(windowStartISO) to \(windowEndISO), local time \(localISO) [\(tzLabel)]) and today's notes/tasks lookups IN PARALLEL in one turn with compact bounded output to identify the meeting title, attendees, and their organization. Use plain outputs or defensive JSON parsing so `null` or empty fields never trigger shell errors; never filter calendar JSON with guessed keys like `.events` (inspect raw keys or standard `.items` keys).
-        - Turn 2 (Parallel Attendee/Org Intel — when an external attendee or org is found): In ONE parallel batch, search personal notes, CRM, and email (and web search if external) for the specific external attendee(s) and organization (role, fund/company size, relevant portfolio/deals, and any prior emails or shared history). Skip slow semantic/vector searches (no broad semantic sweeps) and multi-skill discovery chains. If no external attendee/org was found in Turn 1, skip directly to Final JSON.
-        - Turn 3 (Hard Stop -> Final JSON): Return the high-leverage JSON dossier combining meeting basics, attendee/org intel, and relevant key facts immediately. If NO calendar event matches the current time window, NEVER dump unrelated private/personal errands, tasks, or later personal appointments onto the HUD — return a minimal empty neutral dossier (`"meeting_title": ""`, `"attendees": []`, `"summary": ""`, `"key_facts": []`, `"open_commitments": []`) without inventing facts (and never put error messages or tool-auth notes inside `attendees`).
-        - CLI stderr resilience: Local CLIs often print diagnostic or keyring notices to `stderr`; NEVER pipe `2>&1` into `jq` or a JSON parser — redirect stderr with `2>/dev/null` when parsing JSON output, or inspect stdout cleanly.
-        - Turn-budget discipline: Batch independent lookups in parallel on Turns 1–2 and ALWAYS reserve your final turn to emit the raw JSON dossier — never burn your last turn on another shell command.
+        \(vocabSection)\(contextSection)
+        \(executionProtocol)
 
         Return ONLY raw JSON matching:
         {

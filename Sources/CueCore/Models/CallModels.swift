@@ -355,6 +355,9 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var autoDetectCalls: Bool
     public var autoCheckForUpdates: Bool
     public var allowWebSearch: Bool
+    /// When enabled, reads active macOS Calendar meetings via EventKit for instant call titles,
+    /// attendee vocabulary, and faster pre-call briefs.
+    public var useAppleCalendar: Bool
     public var useOnDeviceExtractor: Bool
     /// When enabled, writes full LLM system prompts, contexts, tool inputs/outputs, and raw responses
     /// to owner-only (`0600`) per-session JSONL files under `~/Library/Logs/Cue/sessions/` for debugging.
@@ -402,6 +405,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
             autoDetectCalls: true,
             autoCheckForUpdates: true,
             allowWebSearch: true,
+            useAppleCalendar: true,
             useOnDeviceExtractor: false,
             logLLMPrompts: false,
             coachIntervalSeconds: 3,
@@ -429,6 +433,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         autoDetectCalls: Bool,
         autoCheckForUpdates: Bool = true,
         allowWebSearch: Bool = true,
+        useAppleCalendar: Bool = true,
         useOnDeviceExtractor: Bool = false,
         logLLMPrompts: Bool = false,
         coachIntervalSeconds: Double,
@@ -454,6 +459,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.autoDetectCalls = autoDetectCalls
         self.autoCheckForUpdates = autoCheckForUpdates
         self.allowWebSearch = allowWebSearch
+        self.useAppleCalendar = useAppleCalendar
         self.useOnDeviceExtractor = useOnDeviceExtractor
         self.logLLMPrompts = logLLMPrompts
         self.coachIntervalSeconds = coachIntervalSeconds.isFinite ? max(2, coachIntervalSeconds) : 3
@@ -482,6 +488,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.autoDetectCalls = try c.decodeIfPresent(Bool.self, forKey: .autoDetectCalls) ?? d.autoDetectCalls
         self.autoCheckForUpdates = try c.decodeIfPresent(Bool.self, forKey: .autoCheckForUpdates) ?? true
         self.allowWebSearch = try c.decodeIfPresent(Bool.self, forKey: .allowWebSearch) ?? d.allowWebSearch
+        self.useAppleCalendar = try c.decodeIfPresent(Bool.self, forKey: .useAppleCalendar) ?? true
         self.useOnDeviceExtractor = try c.decodeIfPresent(Bool.self, forKey: .useOnDeviceExtractor) ?? false
         self.logLLMPrompts = try c.decodeIfPresent(Bool.self, forKey: .logLLMPrompts) ?? false
         let rawCoach = try c.decodeIfPresent(Double.self, forKey: .coachIntervalSeconds) ?? d.coachIntervalSeconds

@@ -21,6 +21,7 @@ let package = Package(
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("CoreMedia"),
                 .linkedFramework("CoreMediaIO"),
+                .linkedFramework("EventKit"),
                 .linkedFramework("Speech"),
                 .linkedFramework("AppKit"),
                 .linkedFramework("FoundationModels")

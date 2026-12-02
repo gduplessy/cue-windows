@@ -8,9 +8,11 @@ struct SettingsView: View {
     let onStealthChanged: (Bool) -> Void
 
     @State private var showAdvanced = false
+    @State private var isRequestingCalendarAccess = false
     @State private var readiness = SystemReadinessSnapshot(
         microphone: .pending,
         speechRecognition: .pending,
+        calendar: .pending,
         claudePath: nil,
         codexPath: nil
     )
@@ -37,78 +39,18 @@ struct SettingsView: View {
         .onChange(of: settingsStore.settings.codexCLIPath) { _, _ in
             refreshReadiness()
         }
+        .onChange(of: settingsStore.settings.useAppleCalendar) { _, _ in
+            refreshReadiness()
+        }
     }
 
     // MARK: - General Tab
 
     private var generalTab: some View {
         Form {
-            Section("Assistant") {
-                Picker("Backend", selection: binding(\.backendChoice)) {
-                    ForEach(AgentBackendChoice.allCases) { choice in
-                        Text(backendLabel(for: choice)).tag(choice)
-                    }
-                }
-                .pickerStyle(.segmented)
+            assistantSection
 
-                LabeledContent("System Readiness") {
-                    VStack(alignment: .trailing, spacing: 6) {
-                        HStack(spacing: 6) {
-                            readinessPill(
-                                title: "Mic",
-                                status: readiness.microphone,
-                                helpText: permissionHelpText(name: "Microphone", status: readiness.microphone)
-                            )
-                            readinessPill(
-                                title: "Speech",
-                                status: readiness.speechRecognition,
-                                helpText: permissionHelpText(name: "Speech Recognition", status: readiness.speechRecognition)
-                            )
-                            readinessPill(
-                                title: "Claude",
-                                status: cliStatus(path: readiness.claudePath, required: settingsStore.settings.backendChoice != .codexOnly),
-                                helpText: readiness.claudePath ?? "Claude CLI not found on PATH"
-                            )
-                            readinessPill(
-                                title: "Codex",
-                                status: cliStatus(path: readiness.codexPath, required: settingsStore.settings.backendChoice == .codexOnly),
-                                helpText: readiness.codexPath ?? "Codex CLI not found on PATH"
-                            )
-                        }
-
-                        if readiness.hasDeniedPermission {
-                            Button("Open Privacy Settings") {
-                                SystemReadinessSnapshot.openPrivacySettings(for: readiness)
-                            }
-                            .buttonStyle(.link)
-                            .controlSize(.small)
-                        }
-                    }
-                }
-            }
-
-            Section("During Calls") {
-                Toggle(isOn: binding(\.autoDetectCalls)) {
-                    toggleLabel(
-                        title: "Auto-detect video calls",
-                        subtitle: "Prompts when a call app uses your mic & audio; ignores dictation apps."
-                    )
-                }
-
-                Toggle(isOn: stealthBinding) {
-                    toggleLabel(
-                        title: "Stealth mode",
-                        subtitle: "Hide HUD from screen shares and screenshots."
-                    )
-                }
-
-                Toggle(isOn: binding(\.allowWebSearch)) {
-                    toggleLabel(
-                        title: "Live web search",
-                        subtitle: "Allow read-only web lookups during calls."
-                    )
-                }
-            }
+            duringCallsSection
 
             notesAndIdentitySection
 
@@ -180,6 +122,134 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private var assistantSection: some View {
+        Section("Assistant") {
+            Picker("Backend", selection: binding(\.backendChoice)) {
+                ForEach(AgentBackendChoice.allCases) { choice in
+                    Text(backendLabel(for: choice)).tag(choice)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            LabeledContent("System Readiness") {
+                VStack(alignment: .trailing, spacing: 6) {
+                    HStack(spacing: 5) {
+                        readinessPill(
+                            title: "Mic",
+                            status: readiness.microphone,
+                            helpText: permissionHelpText(name: "Microphone", status: readiness.microphone)
+                        )
+                        readinessPill(
+                            title: "Speech",
+                            status: readiness.speechRecognition,
+                            helpText: permissionHelpText(name: "Speech Recognition", status: readiness.speechRecognition)
+                        )
+                        readinessPill(
+                            title: "Calendar",
+                            status: readiness.calendar,
+                            helpText: calendarHelpText(status: readiness.calendar)
+                        )
+                        readinessPill(
+                            title: "Claude",
+                            status: cliStatus(path: readiness.claudePath, required: settingsStore.settings.backendChoice != .codexOnly),
+                            helpText: readiness.claudePath ?? "Claude CLI not found on PATH"
+                        )
+                        readinessPill(
+                            title: "Codex",
+                            status: cliStatus(path: readiness.codexPath, required: settingsStore.settings.backendChoice == .codexOnly),
+                            helpText: readiness.codexPath ?? "Codex CLI not found on PATH"
+                        )
+                    }
+
+                    if readiness.hasDeniedPermission {
+                        Button("Open Privacy Settings") {
+                            SystemReadinessSnapshot.openPrivacySettings(for: readiness)
+                        }
+                        .buttonStyle(.link)
+                        .controlSize(.small)
+                    }
+                }
+            }
+        }
+    }
+
+    private var duringCallsSection: some View {
+        Section("During Calls") {
+            Toggle(isOn: binding(\.autoDetectCalls)) {
+                toggleLabel(
+                    title: "Auto-detect video calls",
+                    subtitle: "Prompts when a call app uses your mic & audio; ignores dictation apps."
+                )
+            }
+
+            Toggle(isOn: stealthBinding) {
+                toggleLabel(
+                    title: "Stealth mode",
+                    subtitle: "Hide HUD from screen shares and screenshots."
+                )
+            }
+
+            Toggle(isOn: binding(\.allowWebSearch)) {
+                toggleLabel(
+                    title: "Live web search",
+                    subtitle: "Allow read-only web lookups during calls."
+                )
+            }
+
+            Toggle(isOn: binding(\.useAppleCalendar)) {
+                toggleLabel(
+                    title: "Apple Calendar",
+                    subtitle: "Detect active meetings & attendees natively via macOS Calendar for instant pre-call briefs."
+                )
+            }
+
+            if settingsStore.settings.useAppleCalendar && readiness.calendar != .ready {
+                calendarPermissionRow
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var calendarPermissionRow: some View {
+        if readiness.calendar == .pending {
+            HStack(spacing: 8) {
+                Image(systemName: "calendar.badge.plus")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text("Allow macOS Calendar access to match active meetings automatically.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Grant Calendar Access") {
+                    guard !isRequestingCalendarAccess else { return }
+                    isRequestingCalendarAccess = true
+                    Task {
+                        _ = await CalendarEventProvider.requestAccess()
+                        isRequestingCalendarAccess = false
+                        refreshReadiness()
+                    }
+                }
+                .controlSize(.small)
+                .disabled(isRequestingCalendarAccess)
+            }
+        } else if readiness.calendar == .needsAttention {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                Text("Calendar access is denied in macOS Privacy settings.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Open Calendar Privacy") {
+                    SystemReadinessSnapshot.openCalendarPrivacySettings()
+                }
+                .buttonStyle(.link)
+                .controlSize(.small)
+            }
+        }
     }
 
     // MARK: - Notes & Identity Section
@@ -496,7 +566,8 @@ struct SettingsView: View {
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(status == .pending ? .secondary : .primary)
         }
-        .padding(.horizontal, 7.5)
+        .fixedSize(horizontal: true, vertical: false)
+        .padding(.horizontal, 7)
         .padding(.vertical, 3)
         .background(
             Capsule(style: .continuous)
@@ -617,6 +688,20 @@ struct SettingsView: View {
             return "\(name) will be requested when you start your first call"
         case .needsAttention:
             return "\(name) access denied — enable Cue in System Settings → Privacy & Security"
+        }
+    }
+
+    private func calendarHelpText(status: ReadinessStatus) -> String {
+        guard settingsStore.settings.useAppleCalendar else {
+            return "Apple Calendar integration is turned off in Settings"
+        }
+        switch status {
+        case .ready:
+            return "Apple Calendar access granted — active meetings and attendees are detected instantly"
+        case .pending:
+            return "Optional — grant Apple Calendar access for instant meeting detection, attendee vocabulary, and faster pre-call briefs"
+        case .needsAttention:
+            return "Apple Calendar access denied — enable Cue in System Settings → Privacy & Security → Calendars"
         }
     }
 

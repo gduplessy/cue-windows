@@ -1835,4 +1835,75 @@ struct OrchestratorAndPromptsTests {
         #expect(preemptorSys.contains("<USER_PROFILE>"))
         #expect(preemptorSys.contains("NEVER flip or invert"))
     }
+
+    @Test("PromptTemplates preCallBriefPrompt and preCallBriefSystem support native Apple Calendar <CALENDAR_EVENT> fast path and fallback")
+    func preCallBriefNativeAppleCalendarFastPathAndFallback() {
+        var webEnabledSettings = AppSettings.default
+        webEnabledSettings.userDisplayName = "Alice"
+        webEnabledSettings.allowWebSearch = true
+
+        var webDisabledSettings = webEnabledSettings
+        webDisabledSettings.allowWebSearch = false
+
+        // 1. preCallBriefSystem mentions native Apple Calendar <CALENDAR_EVENT> fast path
+        let systemWithWeb = PromptTemplates.preCallBriefSystem(settings: webEnabledSettings)
+        #expect(systemWithWeb.contains("NATIVE APPLE CALENDAR FAST PATH"))
+        #expect(systemWithWeb.contains("<CALENDAR_EVENT>"))
+        #expect(systemWithWeb.contains("fetched natively from Apple Calendar"))
+        #expect(systemWithWeb.contains("Do NOT waste Turn 1 running calendar CLIs or querying calendars again"))
+        #expect(systemWithWeb.contains("`WebSearch` in parallel"))
+
+        let systemWithoutWeb = PromptTemplates.preCallBriefSystem(settings: webDisabledSettings)
+        #expect(systemWithoutWeb.contains("NATIVE APPLE CALENDAR FAST PATH"))
+        #expect(systemWithoutWeb.contains("<CALENDAR_EVENT>"))
+        #expect(!systemWithoutWeb.contains("`WebSearch` in parallel"))
+
+        // 2. preCallBriefPrompt with <CALENDAR_EVENT> injects block directly (NOT inside <LIVE_TRANSCRIPT>) and skips calendar CLIs
+        let calendarBlock = """
+        <CALENDAR_EVENT>
+        Title: Northwind Enterprise Demo
+        When: May 14, 2026 3:00 PM – 3:45 PM (PDT) [in progress]
+        Calendar: Work
+        Attendees:
+        - Alice Smith <alice@northwind.io> [accepted] (organizer)
+        URL: https://zoom.us/j/1234567890
+        </CALENDAR_EVENT>
+        """
+        let fastPathPrompt = PromptTemplates.preCallBriefPrompt(
+            appName: "Zoom",
+            initialContext: calendarBlock,
+            vocabularyTerms: ["Alice Smith", "Northwind"]
+        )
+        #expect(fastPathPrompt.contains("<CALENDAR_EVENT>"))
+        #expect(fastPathPrompt.contains("</CALENDAR_EVENT>"))
+        #expect(fastPathPrompt.contains("Title: Northwind Enterprise Demo"))
+        #expect(fastPathPrompt.contains("Alice Smith <alice@northwind.io>"))
+        #expect(!fastPathPrompt.contains("<LIVE_TRANSCRIPT>"))
+        #expect(!fastPathPrompt.contains("</LIVE_TRANSCRIPT>"))
+        #expect(fastPathPrompt.contains("ALREADY been fetched natively from Apple Calendar"))
+        #expect(fastPathPrompt.contains("Do NOT waste Turn 1 running calendar CLIs or querying calendars again"))
+        #expect(fastPathPrompt.contains("Known spelling hints"))
+        #expect(fastPathPrompt.contains("Alice Smith, Northwind"))
+
+        // 3. preCallBriefPrompt without <CALENDAR_EVENT> preserves fallback calendar lookup guidance
+        let fallbackEmptyPrompt = PromptTemplates.preCallBriefPrompt(
+            appName: "Zoom",
+            initialContext: ""
+        )
+        #expect(!fallbackEmptyPrompt.contains("<CALENDAR_EVENT>"))
+        #expect(!fallbackEmptyPrompt.contains("<LIVE_TRANSCRIPT>"))
+        #expect(fallbackEmptyPrompt.contains("Turn 1 (Parallel Fan-Out — Calendar + Today)"))
+        #expect(fallbackEmptyPrompt.contains("Check fast calendar"))
+        #expect(fallbackEmptyPrompt.contains("standard `.items` keys"))
+
+        let fallbackTranscriptPrompt = PromptTemplates.preCallBriefPrompt(
+            appName: "Zoom",
+            initialContext: "Remote: Hi, glad we could connect on Acme Corp."
+        )
+        #expect(!fallbackTranscriptPrompt.contains("<CALENDAR_EVENT>"))
+        #expect(fallbackTranscriptPrompt.contains("<LIVE_TRANSCRIPT>"))
+        #expect(fallbackTranscriptPrompt.contains("Remote: Hi, glad we could connect on Acme Corp."))
+        #expect(fallbackTranscriptPrompt.contains("</LIVE_TRANSCRIPT>"))
+        #expect(fallbackTranscriptPrompt.contains("Turn 1 (Parallel Fan-Out — Calendar + Today)"))
+    }
 }
