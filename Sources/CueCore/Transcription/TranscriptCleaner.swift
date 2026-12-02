@@ -7,6 +7,8 @@ public enum TranscriptCleaningDecision: Equatable, Sendable {
     case drop(reason: String)
     /// Accept the incoming `.remoteSystem` segment and remove a previously recorded `.localMic` echo segment.
     case acceptAndRemoveEcho(echoSegmentID: UUID)
+    /// Accept the incoming `.remoteSystem` segment and remove multiple previously recorded `.localMic` echo segments.
+    case acceptAndRemoveEchoes(echoSegmentIDs: [UUID])
 }
 
 /// Cleans live dual-channel transcripts by suppressing:
@@ -17,7 +19,7 @@ public enum TranscriptCleaner: Sendable {
     public static func evaluate(
         incoming: TranscriptSegment,
         recentHistory: [TranscriptSegment],
-        echoWindowSeconds: TimeInterval = 3.0,
+        echoWindowSeconds: TimeInterval = 4.5,
         repeatWindowSeconds: TimeInterval = 2.5
     ) -> TranscriptCleaningDecision {
         let incomingTokens = normalizedTokens(incoming.text)
@@ -29,7 +31,7 @@ public enum TranscriptCleaner: Sendable {
         let safeEchoWindow = max(0, echoWindowSeconds)
 
         // Check most recent segments within a small bounded window
-        let windowSegments = recentHistory.suffix(10)
+        let windowSegments = recentHistory.suffix(12)
 
         // 1. Same-channel immediate repeat or suffix repeat
         for existing in windowSegments.reversed() where existing.channel == incoming.channel {
@@ -50,19 +52,36 @@ public enum TranscriptCleaner: Sendable {
         }
 
         // 2. Cross-channel acoustic echo (speaker output leaking into local microphone)
-        for existing in windowSegments.reversed() where existing.channel != incoming.channel {
-            let dt = abs(incoming.timestamp.timeIntervalSince(existing.timestamp))
-            guard dt <= safeEchoWindow else { continue }
-            let existingTokens = normalizedTokens(existing.text)
-            guard !existingTokens.isEmpty else { continue }
-            guard isLikelyEcho(incomingTokens, existingTokens) else { continue }
-
-            if incoming.channel == .localMic && existing.channel == .remoteSystem {
-                // Remote audio already captured cleanly; drop the mic bleed copy
-                return .drop(reason: "mic_echo_of_remote")
-            } else if incoming.channel == .remoteSystem && existing.channel == .localMic {
+        if incoming.channel == .localMic {
+            for existing in windowSegments.reversed() where existing.channel == .remoteSystem {
+                let dt = abs(incoming.timestamp.timeIntervalSince(existing.timestamp))
+                guard dt <= safeEchoWindow else { continue }
+                let existingTokens = normalizedTokens(existing.text)
+                guard !existingTokens.isEmpty else { continue }
+                if isLikelyEcho(incomingTokens, existingTokens) {
+                    // Remote audio already captured cleanly; drop the mic bleed copy
+                    return .drop(reason: "mic_echo_of_remote")
+                }
+            }
+        } else if incoming.channel == .remoteSystem {
+            var matchedEchoIDs: [UUID] = []
+            var seenEchoIDs: Set<UUID> = []
+            for existing in windowSegments where existing.channel == .localMic {
+                let dt = abs(incoming.timestamp.timeIntervalSince(existing.timestamp))
+                guard dt <= safeEchoWindow else { continue }
+                let existingTokens = normalizedTokens(existing.text)
+                guard !existingTokens.isEmpty else { continue }
+                if isLikelyEcho(incomingTokens, existingTokens),
+                   seenEchoIDs.insert(existing.id).inserted {
+                    matchedEchoIDs.append(existing.id)
+                }
+            }
+            if matchedEchoIDs.count == 1 {
                 // Local mic finalized slightly before remote; keep clean remote and remove mic bleed
-                return .acceptAndRemoveEcho(echoSegmentID: existing.id)
+                return .acceptAndRemoveEcho(echoSegmentID: matchedEchoIDs[0])
+            } else if matchedEchoIDs.count >= 2 {
+                // Multiple local mic fragments bled from one remote utterance; remove all matched echoes
+                return .acceptAndRemoveEchoes(echoSegmentIDs: matchedEchoIDs)
             }
         }
 
@@ -86,13 +105,70 @@ public enum TranscriptCleaner: Sendable {
         guard unionCount > 0 else { return false }
 
         let containment = Double(overlap) / Double(minCount)
+        let lengthRatio = Double(minCount) / Double(maxCount)
         let jaccard = Double(overlap) / Double(unionCount)
 
         // High containment with reasonably similar length indicates acoustic echo
-        if containment >= 0.70 && Double(minCount) / Double(maxCount) >= 0.45 {
+        if containment >= 0.70 && lengthRatio >= 0.45 {
             return true
         }
-        return jaccard >= 0.55
+        if jaccard >= 0.55 {
+            return true
+        }
+
+        // Asymmetric partial-sentence acoustic echo (e.g., a 4-15 word localMic fragment
+        // bleeding from a 30+ word remoteSystem sentence where lengthRatio < 0.45).
+        // Require >= 3 unique tokens and >= 75% in-order subsequence match to avoid false positives
+        // on short replies like "Yeah" or "Got it".
+        if minCount >= 3,
+           containment >= 0.80,
+           lengthRatio >= 0.15 {
+            let shorter = a.count <= b.count ? a : b
+            let longer = a.count <= b.count ? b : a
+            let inOrderMatches = longestCommonSubsequenceLength(shorter, longer)
+            if inOrderMatches >= 3 && Double(inOrderMatches) / Double(shorter.count) >= 0.75 {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private static func longestCommonSubsequenceLength(_ shorter: [String], _ longer: [String]) -> Int {
+        guard !shorter.isEmpty, !longer.isEmpty else { return 0 }
+
+        let shorterSet = Set(shorter)
+        let longerSet = Set(longer)
+        let filteredShorter = shorter.filter { longerSet.contains($0) }
+        let filteredLonger = longer.filter { shorterSet.contains($0) }
+        guard !filteredShorter.isEmpty, !filteredLonger.isEmpty else { return 0 }
+
+        let rows: [String]
+        let cols: [String]
+        if filteredShorter.count <= filteredLonger.count {
+            cols = filteredShorter
+            rows = filteredLonger
+        } else {
+            cols = filteredLonger
+            rows = filteredShorter
+        }
+
+        var prev = [Int](repeating: 0, count: cols.count + 1)
+        var curr = [Int](repeating: 0, count: cols.count + 1)
+
+        for rToken in rows {
+            curr[0] = 0
+            for j in 0..<cols.count {
+                if rToken == cols[j] {
+                    curr[j + 1] = prev[j] + 1
+                } else {
+                    curr[j + 1] = max(prev[j + 1], curr[j])
+                }
+            }
+            swap(&prev, &curr)
+        }
+
+        return prev[cols.count]
     }
 
     /// Linear-time, regex-free Unicode tokenizer that normalizes canonical combining marks (NFC),

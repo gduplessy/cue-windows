@@ -28,7 +28,7 @@ extension CallOrchestrator {
                 effort: "low",
                 workingDirectory: currentSettings.workingDirectory,
                 timeoutSeconds: 45,
-                maxTurns: 8,
+                maxTurns: 12,
                 disableThinking: true,
                 includeMCPServers: true,
                 includeCloudMCPServers: false,

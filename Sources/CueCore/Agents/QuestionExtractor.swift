@@ -208,6 +208,115 @@ public enum HeuristicSpeechTrigger {
         "last week", "yesterday", "last quarter", "last month"
     ]
 
+    /// Single-token pure conversational acknowledgments/backchannels (normalized via `TranscriptCleaner.normalizedTokens`).
+    private static let backchannelWords: Set<String> = [
+        "yeah", "yea", "yes", "yep", "yup", "ya",
+        "no", "nope", "nah",
+        "right", "ok", "okay", "alright",
+        "cool", "sure", "fine", "good", "nice", "great", "awesome", "perfect", "sweet", "neat",
+        "uh", "um", "umm", "huh", "mm", "hm", "hmm", "mhm", "mmhmm", "uhhuh", "ah", "oh",
+        "thanks", "gotcha", "cheers",
+        "exactly", "totally", "definitely", "absolutely",
+        "interesting", "agreed", "true", "fair", "understood",
+        "haha", "hahaha", "lol", "wow", "whoa"
+    ]
+
+    /// Multi-token pure conversational acknowledgment/backchannel phrases (normalized via `TranscriptCleaner.normalizedTokens`).
+    private static let backchannelPhrases: Set<String> = [
+        "uh huh",
+        "mm hmm",
+        "got it",
+        "makes sense",
+        "that makes sense",
+        "makes total sense",
+        "thank you",
+        "thanks a lot",
+        "appreciate it",
+        "fair enough",
+        "fair point",
+        "good point",
+        "good call",
+        "for sure",
+        "of course",
+        "no worries",
+        "no problem",
+        "all good",
+        "all right",
+        "sounds good",
+        "sounds great",
+        "sounds fair",
+        "i see",
+        "i agree",
+        "i get it",
+        "i hear you",
+        "you bet",
+        "same here",
+        "me too",
+        "pretty good",
+        "not bad",
+        "very cool",
+        "very nice",
+        "so good",
+        "so true",
+        "that s right",
+        "thats right",
+        "that s true",
+        "thats true",
+        "that s fair",
+        "thats fair",
+        "that s cool",
+        "thats cool",
+        "that s great",
+        "thats great",
+        "that s awesome",
+        "thats awesome",
+        "that s nice",
+        "thats nice"
+    ]
+
+    /// Returns `true` when a single transcript segment is empty/punctuation-only or consists solely of
+    /// a short (<= 3 tokens) conversational backchannel/acknowledgment without questions, numbers, or substantive words.
+    public static func isBackchannelOnly(_ segment: TranscriptSegment) -> Bool {
+        if segment.text.contains("?") {
+            return false
+        }
+
+        let tokens = TranscriptCleaner.normalizedTokens(segment.text)
+        guard !tokens.isEmpty else {
+            return true
+        }
+        guard tokens.count <= 3 else {
+            return false
+        }
+
+        // Reject any utterance containing digits/numbers (e.g. "$40M", "2026").
+        if tokens.contains(where: { token in
+            token.unicodeScalars.contains { CharacterSet.decimalDigits.contains($0) }
+        }) {
+            return false
+        }
+
+        let joined = tokens.joined(separator: " ")
+        if backchannelPhrases.contains(joined) {
+            return true
+        }
+
+        if tokens.allSatisfy({ backchannelWords.contains($0) }) {
+            return true
+        }
+
+        if tokens.count == 3 {
+            if backchannelWords.contains(tokens[0]) && backchannelPhrases.contains("\(tokens[1]) \(tokens[2])") {
+                return true
+            }
+            if backchannelPhrases.contains("\(tokens[0]) \(tokens[1])") && backchannelWords.contains(tokens[2]) {
+                return true
+            }
+        }
+
+        return false
+    }
+
     /// Returns `true` when the segments contain meaningful speech rather than
     /// pure filler, acknowledgments, or short casual banter without factual/question signals.
     public static func isSubstantive(_ segments: [TranscriptSegment]) -> Bool {

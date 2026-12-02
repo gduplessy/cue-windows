@@ -143,6 +143,105 @@ struct AudioAndDetectorTests {
         #expect(TranscriptCleaner.isLikelyEcho(["exactly"], ["exactly"]) == true)
     }
 
+    @Test("TranscriptCleaner catches asymmetric partial-sentence echoes, cleans multiple fragments retroactively, and avoids false positives")
+    func transcriptCleanerAsymmetricAndMultiFragmentEchoes() {
+        let now = Date()
+
+        // 34-word remoteSystem utterance (~30 unique tokens)
+        let longRemoteText =
+            "When we rolled out CloudDB across the European enterprise cluster last quarter, our engineering team saw ninety nine percent uptime during peak traffic while keeping median query latency under twelve milliseconds for every regional customer."
+
+        // 1. Asymmetric partial-sentence echo: 7-word localMic fragment inside a 30+ word remoteSystem sentence arriving 3.8s later
+        let earlyFragment = TranscriptSegment(
+            channel: .localMic,
+            text: "engineering team saw ninety nine percent uptime",
+            timestamp: now
+        )
+        let remoteLater = TranscriptSegment(
+            channel: .remoteSystem,
+            text: longRemoteText,
+            timestamp: now.addingTimeInterval(3.8)
+        )
+        #expect(
+            TranscriptCleaner.evaluate(incoming: remoteLater, recentHistory: [earlyFragment])
+                == .acceptAndRemoveEcho(echoSegmentID: earlyFragment.id)
+        )
+
+        // Reverse arrival order (localMic fragment arriving 3.8s after remoteSystem) is dropped as mic_echo_of_remote
+        let lateFragment = TranscriptSegment(
+            channel: .localMic,
+            text: "keeping median query latency under twelve milliseconds",
+            timestamp: now.addingTimeInterval(7.6)
+        )
+        #expect(
+            TranscriptCleaner.evaluate(incoming: lateFragment, recentHistory: [remoteLater])
+                == .drop(reason: "mic_echo_of_remote")
+        )
+
+        // 2. Multi-fragment retroactive echo cleanup: 2 prior localMic fragments within 4.5s covered by one incoming remoteSystem sentence
+        let frag1 = TranscriptSegment(
+            channel: .localMic,
+            text: "rolled out CloudDB across the European enterprise cluster",
+            timestamp: now
+        )
+        let unrelatedLocal = TranscriptSegment(
+            channel: .localMic,
+            text: "Let's also check Acme Corp contract renewal dates.",
+            timestamp: now.addingTimeInterval(1.0)
+        )
+        let frag2 = TranscriptSegment(
+            channel: .localMic,
+            text: "keeping median query latency under twelve milliseconds",
+            timestamp: now.addingTimeInterval(2.1)
+        )
+        let coveringRemote = TranscriptSegment(
+            channel: .remoteSystem,
+            text: longRemoteText,
+            timestamp: now.addingTimeInterval(4.2)
+        )
+        #expect(
+            TranscriptCleaner.evaluate(incoming: coveringRemote, recentHistory: [frag1, unrelatedLocal, frag2])
+                == .acceptAndRemoveEchoes(echoSegmentIDs: [frag1.id, frag2.id])
+        )
+
+        // 3. No false positives for short 1-2 word replies (even when words appear inside the remote sentence)
+        let remoteWithShortWords = TranscriptSegment(
+            channel: .remoteSystem,
+            text: "Yeah, it really makes sense that our enterprise team got it shipped right before the Acme Corp pricing review started last Tuesday afternoon in Berlin.",
+            timestamp: now
+        )
+        let shortReplies = ["Yeah.", "Got it.", "Makes sense", "Right."]
+        for reply in shortReplies {
+            let localReply = TranscriptSegment(channel: .localMic, text: reply, timestamp: now.addingTimeInterval(0.6))
+            #expect(
+                TranscriptCleaner.evaluate(incoming: localReply, recentHistory: [remoteWithShortWords]) == .accept,
+                "Short reply should not be treated as acoustic echo: \(reply)"
+            )
+            let remoteAfterShort = TranscriptSegment(
+                channel: .remoteSystem,
+                text: remoteWithShortWords.text,
+                timestamp: now.addingTimeInterval(1.2)
+            )
+            #expect(
+                TranscriptCleaner.evaluate(incoming: remoteAfterShort, recentHistory: [localReply]) == .accept,
+                "Short local reply must not be retroactively removed as echo: \(reply)"
+            )
+        }
+
+        // 4. No false positives for unrelated substantive sentences
+        let unrelatedSubstantive = TranscriptSegment(
+            channel: .localMic,
+            text: "We should review the quarterly pricing forecast and onboarding milestones tomorrow.",
+            timestamp: now.addingTimeInterval(1.5)
+        )
+        #expect(
+            TranscriptCleaner.evaluate(incoming: unrelatedSubstantive, recentHistory: [remoteLater]) == .accept
+        )
+        #expect(
+            TranscriptCleaner.evaluate(incoming: remoteLater, recentHistory: [unrelatedSubstantive]) == .accept
+        )
+    }
+
     @Test("CallDetector ignores Whisper dictation with idle Signal, ignores 1-way voice notes, and detects real calls")
     func perProcessCallDetection() {
         // 1. Dictating with Whisper while Signal sits idle in background -> MUST NOT trigger

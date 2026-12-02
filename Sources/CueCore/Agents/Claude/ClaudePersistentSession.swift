@@ -83,6 +83,13 @@ public actor ClaudePersistentSession {
         processGeneration
     }
 
+    /// Returns `true` when no running subprocess is currently alive (e.g. before initial launch,
+    /// after `maxTurnsBeforeRecycle` teardown, or after an unexpected exit), so callers can
+    /// re-seed full context before constructing the next turn's prompt.
+    public func needsFreshContext() -> Bool {
+        process == nil || !(process?.isRunning ?? false)
+    }
+
     /// Starts the persistent subprocess and sends a tiny warm-up ping if not yet warmed,
     /// so turn 1 of the call hits a warm process and cached prompt prefix.
     public func prewarm() async {

@@ -172,7 +172,9 @@ public enum PromptTemplates {
         - Turn 2 (Parallel Attendee/Org Intel — when an external attendee or organization is found): In ONE parallel batch, search personal notes, CRM, and email (plus targeted web search if external) specifically for the identified external attendee(s) and organization—role, fund/company size, relevant portfolio or deals, and any prior emails or shared history. If no external attendee/org was found in Turn 1, skip straight to Final JSON.
         - SKIP SLOW SEARCHES: Skip slow semantic/vector searches (never run broad semantic sweeps), multi-skill discovery chains, `--help`, and skill-doc reads during the pre-call brief.
         - DEFENSIVE PARSING & CALENDAR RESILIENCE: Prefer plain outputs or compact fields; when parsing CLI JSON, handle `null`, missing, or empty fields defensively so shell commands never trigger errors or burn extra turns. Never filter calendar JSON with guessed keys like `.events` (inspect raw keys or standard `.items` keys).
+        - CLI STDERR RESILIENCE: Local CLIs often print diagnostic or keyring notices to `stderr`; NEVER pipe `2>&1` into `jq` or a JSON parser — redirect stderr with `2>/dev/null` when parsing JSON output, or inspect stdout cleanly.
         - PRIVACY & NO-MATCH NEUTRAL DOSSIER: If NO calendar event matches the current time window, NEVER dump unrelated private/personal errands, tasks, or later personal appointments onto the HUD — return a minimal empty neutral dossier (`meeting_title: ""`, `attendees: []`, `summary: ""`, `key_facts: []`, `open_commitments: []`).
+        - TURN-BUDGET DISCIPLINE: Batch independent lookups in parallel on Turns 1–2 and ALWAYS reserve your final turn to emit the raw JSON dossier — never burn your last turn on another shell command.
         - Turn 3 (Hard Stop -> Final JSON): Stop calling tools and output the final JSON dossier combining meeting basics, attendee/org intel, and relevant key facts immediately—no extra loops.
         \(safetyGuardrail(readOnly: true))
         """
@@ -202,6 +204,8 @@ public enum PromptTemplates {
         - Turn 1 (Parallel Fan-Out — Calendar + Today): Check fast calendar (window \(windowStartISO) to \(windowEndISO), local time \(localISO) [\(tzLabel)]) and today's notes/tasks lookups IN PARALLEL in one turn with compact bounded output to identify the meeting title, attendees, and their organization. Use plain outputs or defensive JSON parsing so `null` or empty fields never trigger shell errors; never filter calendar JSON with guessed keys like `.events` (inspect raw keys or standard `.items` keys).
         - Turn 2 (Parallel Attendee/Org Intel — when an external attendee or org is found): In ONE parallel batch, search personal notes, CRM, and email (and web search if external) for the specific external attendee(s) and organization (role, fund/company size, relevant portfolio/deals, and any prior emails or shared history). Skip slow semantic/vector searches (no broad semantic sweeps) and multi-skill discovery chains. If no external attendee/org was found in Turn 1, skip directly to Final JSON.
         - Turn 3 (Hard Stop -> Final JSON): Return the high-leverage JSON dossier combining meeting basics, attendee/org intel, and relevant key facts immediately. If NO calendar event matches the current time window, NEVER dump unrelated private/personal errands, tasks, or later personal appointments onto the HUD — return a minimal empty neutral dossier (`"meeting_title": ""`, `"attendees": []`, `"summary": ""`, `"key_facts": []`, `"open_commitments": []`) without inventing facts (and never put error messages or tool-auth notes inside `attendees`).
+        - CLI stderr resilience: Local CLIs often print diagnostic or keyring notices to `stderr`; NEVER pipe `2>&1` into `jq` or a JSON parser — redirect stderr with `2>/dev/null` when parsing JSON output, or inspect stdout cleanly.
+        - Turn-budget discipline: Batch independent lookups in parallel on Turns 1–2 and ALWAYS reserve your final turn to emit the raw JSON dossier — never burn your last turn on another shell command.
 
         Return ONLY raw JSON matching:
         {
@@ -240,6 +244,7 @@ public enum PromptTemplates {
           (d) concrete internal metrics, docs, or deal terms needing verification.
           Do NOT re-request items already in "Research Currently Running" or "Accumulated Research Context".
         - LIVING TOPIC CARD ROUTING: Inspect `ACTIVE_CARDS`. If a follow-up belongs to an existing card (`[C1]`, `[C2]`, …), set `"target_card_id": "C2"` (the matching short ID) and `"topic_key": "<its topic>"` to EXPAND that card in place instead of creating a duplicate! If it is a brand-new topic, set `"target_card_id": null` and a crisp 2–3 word kebab-case `"topic_key"`. If `ACTIVE_CARDS` already covers the point, emit `"research_requests": []`.
+        - STRICT RAW-JSON OUTPUT (NO PROSE DRIFT): Emit ONLY the single raw JSON object with ZERO trailing commentary, status notes, explanations, or call-duration narration before or after the JSON object. Even after dozens of turns, output strictly `{...}` and nothing else.
 
         \(safetyGuardrail(readOnly: true))
         """
@@ -265,7 +270,7 @@ public enum PromptTemplates {
         \(deltaText)
         </LIVE_TRANSCRIPT>
 
-        Return ONLY raw JSON immediately. If nothing to say or look up, return {"should_speak":false,"tip":null,"research_requests":[]}.
+        Return ONLY the single raw JSON object immediately — ZERO trailing commentary, status notes, explanations, or call-duration narration before or after the JSON object (even after dozens of turns, output strictly `{...}` and nothing else). If nothing to say or look up, return {"should_speak":false,"tip":null,"research_requests":[]}.
         Schema: {"should_speak":false,"tip":{"kind":"answer|nudge|contradiction","title":"<=6 words","bullets":["<=14 words"],"detail":null,"sources":[],"links":[{"label":"...","url":"https://..."}],"visual":null,"priority":"low|medium|high"},"research_requests":[{"query":"...","reason":"...","target_card_id":"C1|null","topic_key":"short-kebab-slug"}]}
         Set `tip` to null when `should_speak` is false; set `research_requests` to [] when nothing needs lookup. Attach relevant `links` from "Known Docs & Links" or a compact `metrics`/`checklist` visual only if faster than bullets.
         """
@@ -312,7 +317,7 @@ public enum PromptTemplates {
         """)
 
         sections.append("""
-        Return ONLY raw JSON immediately. If nothing to say or look up, return {"should_speak":false,"tip":null,"research_requests":[]}.
+        Return ONLY the single raw JSON object immediately — ZERO trailing commentary, status notes, explanations, or call-duration narration before or after the JSON object (even after dozens of turns, output strictly `{...}` and nothing else). If nothing to say or look up, return {"should_speak":false,"tip":null,"research_requests":[]}.
         Schema: {"should_speak":false,"tip":{"kind":"answer|nudge|contradiction","title":"<=6 words","bullets":["<=14 words"],"detail":null,"sources":[],"links":[{"label":"...","url":"https://..."}],"visual":null,"priority":"low|medium|high"},"research_requests":[{"query":"...","reason":"...","target_card_id":"C1|null","topic_key":"short-kebab-slug"}]}
         Set `tip` to null when `should_speak` is false; set `research_requests` to [] when nothing needs lookup. Attach relevant known `links` or a compact `metrics`/`checklist` visual only if faster than bullets.
         """)
@@ -361,6 +366,7 @@ public enum PromptTemplates {
 
         OUTPUT RULES:
         - Output raw JSON directly as plain text — never invoke nonexistent or dummy tools like `json`, `spec`, or `noop`.
+        - Never run no-op shell commands (like `echo done` or `echo`) just to finish a turn — emit the final JSON immediately once you have the facts.
         - Keep `bullets` ultra-scannable for someone actively talking (max 3 bullets for a new card, or max 4-5 tight bullets when synthesizing an `EXISTING CARD TO UPDATE IN PLACE`, each <= 18 words); put longer quotes, dates, or nuance in `detail`.
         - Always set `"topic_key"` to a crisp 2-3 word kebab-case slug identifying the card's topic (preserving the existing card's `topic_key` when updating in place).
         - Always include direct clickable URLs (Docs, Sheets, Slides, Drive, PRs, web URLs, or absolute local file paths) in `links` whenever found.
@@ -458,6 +464,14 @@ public enum PromptTemplates {
         - If the answer is missing or unverified, OMIT it from `"questions"` and queue a targeted lookup in `"prefetch_queries"` instead.
         - Never put placeholders ("not found", "need to check", "unknown", "no data", "not on file", "TBD") in `"questions"`. Returning `"questions": []` while queuing `"prefetch_queries"` is expected when facts are missing.
 
+        STRICT GROUNDING (ANTI-HALLUCINATION):
+        - NEVER invent, assume, or guess what \(settings.userDisplayName)'s company, product, pricing, or business model is if it has not yet been stated in the dossier, active cards, or transcript.
+        - Early in a call before context is established, return `"questions": []` and queue a targeted `"prefetch_queries"` lookup instead of guessing.
+
+        LIVING TOPIC CARD ROUTING:
+        - Inspect `ACTIVE_CARDS` when provided. Do NOT re-request facts already shown on an active card.
+        - If an anticipated follow-up question needs a genuinely new sub-angle or deeper detail on an existing active card (`[C1]`, `[C2]`, …), set `"target_card_id"` to that card's short ID (e.g. `"C1"`) and matching `"topic_key"` so the existing card expands in place instead of being dropped or duplicated. For a brand-new topic, set `"target_card_id": null` and a concise kebab-case `"topic_key"`.
+
         SUPPORTING FACTS CHIPS (STRICT FORMAT):
         - Each item in `"supporting_facts"` is displayed as a compact UI chip and MUST be a 2–5 word concrete data tag (max ~32 chars: key numbers, dates, entity names, or crisp facts like `"4 active providers"`, `"$1.5M @ $20M cap"`, `"Oct 23 invite"`).
         - NEVER write sentences or source-citation prefixes like `"Live transcript 15:11:..."`, `"General knowledge: ..."`, or `"Company doc: ..."`.
@@ -468,22 +482,34 @@ public enum PromptTemplates {
 
     public static func preemptorPrompt(
         contextDigest: String,
-        singleChannelRoomAudio: Bool = false
+        singleChannelRoomAudio: Bool = false,
+        activeCardsIndex: String = ""
     ) -> String {
         let audioModeSection = singleChannelRoomAudio ? "\(singleChannelRoomAudioNote)\n\n" : ""
+        let trimmedActiveCards = activeCardsIndex.trimmingCharacters(in: .whitespacesAndNewlines)
+        let activeCardsSection: String
+        if trimmedActiveCards.isEmpty {
+            activeCardsSection = ""
+        } else if trimmedActiveCards.hasPrefix("ACTIVE_CARDS") {
+            activeCardsSection = "\n\n\(trimmedActiveCards)"
+        } else {
+            activeCardsSection = "\n\nACTIVE_CARDS (pass target_card_id to expand an existing card instead of duplicating it):\n\(trimmedActiveCards)"
+        }
         return """
         \(audioModeSection)<LIVE_TRANSCRIPT>
         \(contextDigest)
-        </LIVE_TRANSCRIPT>
+        </LIVE_TRANSCRIPT>\(activeCardsSection)
 
         Infer the call relationship/dynamic from the dossier and transcript (e.g., informal advisor brainstorm vs. investor pitch vs. customer/partner call vs. internal sync) and predict ONLY the top 1–2 hardest or most likely INCOMING questions the other participant(s) (`Remote`) are about to ask the local user next, grounded in the most recent 2–3 minutes of conversation.
         STRICT RULES:
         - Inbound only: NEVER generate outbound questions for the local user to ask `Remote` (e.g. "What is [Firm]'s check size?"). Every card must be an incoming question from `Remote` with the local user's concrete, data-backed `prepared_answer` ready to read off the HUD.
         - Exclude already-answered questions: Do NOT include any question that was ALREADY asked or answered in the transcript.
+        - Strict grounding (no hallucination): NEVER invent, assume, or guess what the local user's company, product, pricing, or business model is if it has not yet been stated in the dossier, active cards, or transcript. Early in a call before context is established, return `"questions": []` and queue a targeted `"prefetch_queries"` lookup instead of guessing.
         - Concrete answers only: Put ONLY context-backed answers in `"questions"`; move missing facts to `"prefetch_queries"`.
+        - Living topic cards: Do NOT re-request facts already shown on an active card. If an anticipated follow-up question needs a genuinely new sub-angle or deeper detail on an existing card, set `"target_card_id"` to that card's short ID (e.g. `"C1"`) and matching `"topic_key"` so the existing card expands in place instead of being dropped or duplicated (set `"target_card_id": null` with a short kebab-case `"topic_key"` for a brand-new topic).
         - Supporting chips: Each item in `"supporting_facts"` MUST be a 2–5 word concrete data tag (max ~32 chars, e.g. `"4 active providers"`, `"$1.5M @ $20M cap"`, `"Oct 23 invite"`)—NEVER source-citation sentences like `"Live transcript 15:11:..."`, `"General knowledge: ..."`, or `"Company doc: ..."`.
         If none, return {"questions":[],"prefetch_queries":[]} immediately.
-        Return ONLY raw JSON: {"questions":[{"question":"Incoming question Remote will ask next","prepared_answer":"1-2 grounded sentences for the local user to say","supporting_facts":["2-5 word data tag"]}],"prefetch_queries":[{"query":"...","reason":"..."}]}
+        Return ONLY raw JSON: {"questions":[{"question":"Incoming question Remote will ask next","prepared_answer":"1-2 grounded sentences for the local user to say","supporting_facts":["2-5 word data tag"]}],"prefetch_queries":[{"query":"...","reason":"...","target_card_id":"C1|null","topic_key":"short-kebab-topic"}]}
         """
     }
 

@@ -42,6 +42,19 @@ extension CallOrchestrator {
                     await self.contextStore.appendFinalSegment(seg)
                     self.scheduleEventDrivenPipeline(for: seg)
                 }
+            case .acceptAndRemoveEchoes(let echoIDs):
+                let echoIDSet = Set(echoIDs)
+                CueLogger.shared.info("transcript", "Replaced \(echoIDs.count) mic echo segment(s) with clean remote: \(seg.text.prefix(60))")
+                transcript.removeAll { echoIDSet.contains($0.id) }
+                appendBoundedLiveTranscript(seg)
+                Task { [weak self] in
+                    guard let self else { return }
+                    for echoID in echoIDs {
+                        await self.contextStore.removeSegment(id: echoID)
+                    }
+                    await self.contextStore.appendFinalSegment(seg)
+                    self.scheduleEventDrivenPipeline(for: seg)
+                }
             case .accept:
                 appendBoundedLiveTranscript(seg)
                 Task { [weak self] in
@@ -79,6 +92,9 @@ extension CallOrchestrator {
         let hasQuestionMark = segment.text.contains("?")
         let isQuestion = HeuristicSpeechTrigger.containsLikelyQuestion([segment])
         let isResearchSignal = HeuristicSpeechTrigger.containsResearchSignal([segment])
+        if !hasQuestionMark && !isResearchSignal && HeuristicSpeechTrigger.isBackchannelOnly(segment) {
+            return
+        }
         let isFastTriggerChannel = isRemote || hasQuestionMark
         let isUrgent = hasQuestionMark || (isRemote && (isQuestion || isResearchSignal))
         guard isUrgent || isQuestion || isResearchSignal || HeuristicSpeechTrigger.isSubstantive([segment]) else {
@@ -223,13 +239,26 @@ extension CallOrchestrator {
             let rawText: String
             if let persistent = persistentCoachSession, currentSettings.backendChoice != .codexOnly {
                 let genBefore = await persistent.currentGeneration()
-                if genBefore != lastCoachProcessGeneration && lastCoachProcessGeneration != 0 {
-                    // Persistent subprocess restarted -> re-send full context delta cleanly
+                let needsFresh = await persistent.needsFreshContext()
+                    || (genBefore != lastCoachProcessGeneration && lastCoachProcessGeneration != 0)
+                if needsFresh {
+                    // Persistent subprocess is freshly recycled or restarted -> re-seed full context cleanly
                     await contextStore.resetPersistentCoachCursors()
+                    if lastCoachProcessGeneration != 0 {
+                        CueLogger.shared.info("coach", "Seeding fresh context into persistent coach session (genBefore=\(genBefore))")
+                    }
                 }
                 let (deltaContext, cursorSnapshot) = await contextStore.peekDeltaContextForPersistentCoach()
+                var newContextUpdates = deltaContext
+                if needsFresh && !tail.isEmpty {
+                    let tailText = tail.map(\.formattedLine).joined(separator: "\n")
+                    let tailSection = "## Recent Transcript\n\(tailText)"
+                    newContextUpdates = newContextUpdates.isEmpty
+                        ? tailSection
+                        : "\(newContextUpdates)\n\n\(tailSection)"
+                }
                 let prompt = PromptTemplates.fastCoachDeltaTurnPrompt(
-                    newContextUpdates: deltaContext,
+                    newContextUpdates: newContextUpdates,
                     newDelta: delta,
                     extractedFocus: quickFocusForTier1,
                     singleChannelRoomAudio: singleChannelRoomAudio,
@@ -238,8 +267,8 @@ extension CallOrchestrator {
                 rawText = try await persistent.sendTurn(prompt, timeoutSeconds: 25)
                 let genAfter = await persistent.currentGeneration()
                 lastCoachProcessGeneration = genAfter
-                // Only commit context delta cursor after turn succeeds on the same process generation
-                if genAfter == genBefore || genBefore == 0 {
+                // Commit context delta cursor when this turn delivered context to the active process generation
+                if needsFresh || genAfter == genBefore || genBefore == 0 {
                     await contextStore.commitPersistentCoachCursor(cursorSnapshot)
                 } else {
                     await contextStore.resetPersistentCoachCursors()
@@ -366,13 +395,15 @@ extension CallOrchestrator {
         let currentSettings = settingsStore.settings
         let digest = await contextStore.renderPreemptorContextDigest()
         let singleChannelRoomAudio = await contextStore.isSingleChannelMicOnly()
+        let activeCardsIndex = await contextStore.renderActiveCardsIndex()
         let backend = makeBackend(for: .preemptor, settings: currentSettings)
 
         let req = AgentRunRequest(
             role: .preemptor,
             prompt: PromptTemplates.preemptorPrompt(
                 contextDigest: digest,
-                singleChannelRoomAudio: singleChannelRoomAudio
+                singleChannelRoomAudio: singleChannelRoomAudio,
+                activeCardsIndex: activeCardsIndex
             ),
             systemPrompt: PromptTemplates.preemptorSystem(settings: currentSettings),
             allowTools: false,

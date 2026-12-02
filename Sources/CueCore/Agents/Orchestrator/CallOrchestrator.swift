@@ -184,6 +184,7 @@ public final class CallOrchestrator {
                 allowTools: false,
                 readOnly: true,
                 allowWebSearch: false,
+                maxTurnsBeforeRecycle: 55,
                 workingDirectory: currentSettings.workingDirectory,
                 maxTurnsPerRequest: 1,
                 disableThinking: true,

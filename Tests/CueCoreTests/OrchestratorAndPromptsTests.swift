@@ -1596,4 +1596,121 @@ struct OrchestratorAndPromptsTests {
         #expect(briefPrompt.contains(".events"))
         #expect(briefPrompt.contains("minimal empty neutral dossier"))
     }
+
+    // MARK: - Cue v1.1.1 Backchannel Filter, Prompt Hardening & Persistent Session Fresh Context
+
+    @Test("HeuristicSpeechTrigger.isBackchannelOnly filters short backchannels while keeping questions, figures, and substantive phrases")
+    func heuristicSpeechTriggerIsBackchannelOnly() {
+        let backchannelCases = [
+            "Yeah.",
+            "Right, right.",
+            "Got it.",
+            "Makes sense",
+            "Yeah, makes sense",
+            "Cool",
+            "Thanks!"
+        ]
+        for text in backchannelCases {
+            let segment = TranscriptSegment(channel: .remoteSystem, text: text)
+            #expect(
+                HeuristicSpeechTrigger.isBackchannelOnly(segment) == true,
+                "Expected backchannel to return true: \(text)"
+            )
+        }
+
+        let nonBackchannelCases = [
+            "Right?",
+            "$40M",
+            "Send the deck",
+            "What terms"
+        ]
+        for text in nonBackchannelCases {
+            let segment = TranscriptSegment(channel: .remoteSystem, text: text)
+            #expect(
+                HeuristicSpeechTrigger.isBackchannelOnly(segment) == false,
+                "Expected non-backchannel to return false: \(text)"
+            )
+        }
+    }
+
+    @Test("PromptTemplates v1.1.1 enforces preemptor grounding & active cards, brief stderr/budget guards, coach JSON-only rule, and worker no-op shell guard")
+    func promptTemplatesV111GuardsAndPreemptorActiveCards() {
+        var settings = AppSettings.default
+        settings.userDisplayName = "Jordan"
+
+        // 1. Preemptor: activeCardsIndex injection, prefetch_queries target_card_id + topic_key schema, and anti-hallucination grounding
+        let activeCards = """
+        ACTIVE_CARDS (pass target_card_id to expand an existing card instead of duplicating it):
+        [C1] topic="acme-pricing" | "Acme Corp Pricing" | Base tier $48k/yr
+        """
+        let preemptorSys = PromptTemplates.preemptorSystem(settings: settings)
+        let preemptorWithCards = PromptTemplates.preemptorPrompt(
+            contextDigest: "Remote: Tell me about CloudDB pricing.",
+            activeCardsIndex: activeCards
+        )
+        let preemptorWithoutCards = PromptTemplates.preemptorPrompt(
+            contextDigest: "Remote: Tell me about CloudDB pricing.",
+            activeCardsIndex: "   "
+        )
+        let preemptorRawCards = PromptTemplates.preemptorPrompt(
+            contextDigest: "Remote: Tell me about CloudDB pricing.",
+            activeCardsIndex: #"[C2] topic="clouddb-sla" | "CloudDB SLA" | 99.95% uptime"#
+        )
+
+        #expect(preemptorSys.contains("STRICT GROUNDING (ANTI-HALLUCINATION)"))
+        #expect(preemptorSys.contains("NEVER invent, assume, or guess"))
+        #expect(preemptorSys.contains("ACTIVE_CARDS"))
+        #expect(preemptorSys.contains("target_card_id"))
+        #expect(preemptorSys.contains("topic_key"))
+
+        #expect(preemptorWithCards.contains("ACTIVE_CARDS"))
+        #expect(preemptorWithCards.contains(#"[C1] topic="acme-pricing""#))
+        #expect(preemptorWithCards.contains(#""target_card_id":"C1|null""#))
+        #expect(preemptorWithCards.contains(#""topic_key":"short-kebab-topic""#))
+        #expect(preemptorWithCards.contains("Strict grounding (no hallucination)"))
+        #expect(preemptorWithCards.contains("NEVER invent, assume, or guess"))
+
+        #expect(!preemptorWithoutCards.contains("ACTIVE_CARDS"))
+        #expect(preemptorRawCards.contains("ACTIVE_CARDS"))
+        #expect(preemptorRawCards.contains(#"[C2] topic="clouddb-sla""#))
+
+        // 2. Pre-call brief system & prompt: 2>/dev/null stderr guard and final-turn JSON budget rule
+        let briefSys = PromptTemplates.preCallBriefSystem(settings: settings)
+        let briefPrompt = PromptTemplates.preCallBriefPrompt(appName: "Zoom", initialContext: "")
+        #expect(briefSys.contains("2>/dev/null"))
+        #expect(briefSys.contains("2>&1"))
+        #expect(briefSys.contains("reserve your final turn to emit the raw JSON dossier"))
+        #expect(briefSys.contains("never burn your last turn"))
+        #expect(briefPrompt.contains("2>/dev/null"))
+        #expect(briefPrompt.contains("2>&1"))
+        #expect(briefPrompt.contains("reserve your final turn to emit the raw JSON dossier"))
+        #expect(briefPrompt.contains("never burn your last turn"))
+
+        // 3. Fast coach system & delta turn prompt: strict raw-JSON no-prose-drift rule
+        let coachSys = PromptTemplates.fastCoachSystem(settings: settings)
+        let coachDelta = PromptTemplates.fastCoachDeltaTurnPrompt(
+            newContextUpdates: "",
+            newDelta: [TranscriptSegment(channel: .remoteSystem, text: "How does Acme Corp pricing scale?")]
+        )
+        #expect(coachSys.contains("STRICT RAW-JSON OUTPUT (NO PROSE DRIFT)"))
+        #expect(coachSys.contains("ZERO trailing commentary"))
+        #expect(coachSys.contains("output strictly `{...}` and nothing else"))
+        #expect(coachDelta.contains("ZERO trailing commentary"))
+        #expect(coachDelta.contains("output strictly `{...}` and nothing else"))
+
+        // 4. Research worker system: no-op shell guard (`echo done`)
+        let workerSys = PromptTemplates.researchWorkerSystem(settings: settings)
+        #expect(workerSys.contains("Never run no-op shell commands"))
+        #expect(workerSys.contains("echo done"))
+    }
+
+    @Test("ClaudePersistentSession.needsFreshContext() returns true on a freshly initialized unstarted session")
+    func claudePersistentSessionNeedsFreshContextBeforeStart() async {
+        let session = ClaudePersistentSession(
+            systemPrompt: "You are a concise real-time meeting coach.",
+            workingDirectory: "/tmp"
+        )
+        #expect(await session.needsFreshContext() == true)
+        #expect(await session.currentGeneration() == 0)
+    }
 }
