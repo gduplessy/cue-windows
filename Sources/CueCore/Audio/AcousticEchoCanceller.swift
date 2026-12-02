@@ -28,7 +28,10 @@ public struct AECStats: Sendable, Equatable {
 ///   16 frequency-domain partitions (128 ms active adaptive filter span).
 /// - **Two-path Partitioned-Block Frequency-Domain NLMS (PBFDAF)** (shadow + main adaptive filters)
 ///   for fast convergence, echo-path-change recovery, and bulletproof double-talk stability.
-/// - **Automatic Acoustic Delay Estimator** over a rolling far-end reference buffer covering `0...240 ms`.
+/// - **Automatic Acoustic Delay Estimator** over a rolling far-end reference buffer covering up to `280 ms`
+///   internal lag (supporting `0...240 ms` true acoustic delay plus the `32 ms` causal microphone alignment FIFO).
+/// - **Causal Microphone Alignment FIFO** (`512` samples = `32 ms` at 16 kHz by default) so far-end reference
+///   frames arriving slightly after microphone buffers due to Core Audio timer/tap jitter remain causal.
 /// - **80 Hz high-pass DC/rumble filter** on both reference and microphone paths.
 /// - **Double-Talk Detector (DTD)** protecting near-end speech from filter corruption or cancellation.
 /// - **Spectral Residual Echo Suppressor (Wiener post-filter)** with 50% Hann overlap-add,
@@ -39,22 +42,33 @@ public final class AcousticEchoCanceller: @unchecked Sendable {
     public static let fftSize: Int = 256
     public static let numBins: Int = 129
     public static let partitionCount: Int = 16
+    /// Fixed causal alignment delay applied to 16 kHz microphone samples before delay estimation and PBFDAF (`32 ms`).
+    public static let defaultMicAlignmentDelaySamples: Int = 512
+
+    // Maximum supported custom causal microphone alignment delay (256 ms at 16 kHz)
+    private static let maxMicAlignmentDelaySamples: Int = 4_096
 
     // Rolling reference ring buffer (~4.1s capacity at 16 kHz, power-of-2 for fast masking)
     private static let refRingCapacity: Int = 65_536
     private static let refRingMask: Int = refRingCapacity - 1
 
-    // Delay estimator operates on 4x-decimated (4 kHz) signals covering 0...240 ms (0...960 lags)
+    // Delay estimator operates on 4x-decimated (4 kHz) signals covering 0...280 ms internal lag (0...1120 lags)
+    // so up to 240 ms of true acoustic delay plus 32 ms of causal mic alignment fits cleanly with headroom.
     private static let delayDecimation: Int = 4
     private static let delaySampleRate: Double = processingSampleRate / Double(delayDecimation) // 4,000 Hz
-    private static let delayFFTSize: Int = 2048
+    private static let delayFFTSize: Int = 4096
     private static let delayWindowLength: Int = 1024 // 256 ms window at 4 kHz
-    private static let delayMaxLag4k: Int = 960      // 240 ms at 4 kHz
+    private static let baseAcousticMaxLag4k: Int = 960 // 240 ms true acoustic delay at 4 kHz
+    private static let delayMaxLag4k: Int = 1120       // 280 ms internal lag at 4 kHz
     private static let delayRingCapacity: Int = 16_384
     private static let delayRingMask: Int = delayRingCapacity - 1
 
     // Live-stream synchronization headroom (~100 ms) before snapping stale cursor to live reference
     private static let maxLiveLeadSamples: Int = 1600
+
+    /// Configured causal microphone alignment delay in 16 kHz samples.
+    public let micAlignmentDelaySamples: Int
+    private let maxDelayLag4k: Int
 
     private let lock = NSLock()
 
@@ -67,6 +81,10 @@ public final class AcousticEchoCanceller: @unchecked Sendable {
     private var micResampler = StreamingLinearResampler(targetSampleRate: AcousticEchoCanceller.processingSampleRate)
     private var refHPF = HighPassFilter80Hz(sampleRate: AcousticEchoCanceller.processingSampleRate)
     private var micHPF = HighPassFilter80Hz(sampleRate: AcousticEchoCanceller.processingSampleRate)
+
+    // Fixed circular FIFO delaying 16 kHz mic samples for causal alignment against late reference arrivals
+    private var micDelayFIFO: [Float]
+    private var micDelayFIFOIndex: Int = 0
 
     // Rolling 16 kHz reference ring buffer & stream alignment cursor
     private var refRing: [Float]
@@ -181,7 +199,16 @@ public final class AcousticEchoCanceller: @unchecked Sendable {
     // Reusable 16 kHz mono output format
     private let outputFormat: AVAudioFormat
 
-    public init() {
+    public init(micAlignmentDelaySamples: Int = AcousticEchoCanceller.defaultMicAlignmentDelaySamples) {
+        let clampedAlignment = max(0, min(Self.maxMicAlignmentDelaySamples, micAlignmentDelaySamples))
+        self.micAlignmentDelaySamples = clampedAlignment
+        self.micDelayFIFO = [Float](repeating: 0, count: clampedAlignment)
+        let alignmentLag4k = (clampedAlignment + Self.delayDecimation - 1) / Self.delayDecimation
+        self.maxDelayLag4k = min(
+            Self.delayFFTSize - Self.delayWindowLength,
+            max(Self.delayMaxLag4k, Self.baseAcousticMaxLag4k + alignmentLag4k)
+        )
+
         let n = Self.fftSize
         let bins = Self.numBins
         let p = Self.partitionCount
@@ -318,9 +345,14 @@ public final class AcousticEchoCanceller: @unchecked Sendable {
             erle = 0.0
         }
 
+        let netAcousticDelayMs = max(
+            0.0,
+            Double(estimatedDelaySamples - micAlignmentDelaySamples) * 1000.0 / Self.processingSampleRate
+        )
+
         return AECStats(
             framesProcessed: framesProcessed,
-            estimatedDelayMs: Double(estimatedDelaySamples) / (Self.processingSampleRate / 1000.0),
+            estimatedDelayMs: netAcousticDelayMs,
             erleDB: erle,
             farEndActiveFrames: farEndActiveFrames
         )
@@ -335,6 +367,9 @@ public final class AcousticEchoCanceller: @unchecked Sendable {
         micResampler.reset()
         refHPF.reset()
         micHPF.reset()
+
+        micDelayFIFO.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
+        micDelayFIFOIndex = 0
 
         refRing.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
         refWriteCount = 0
@@ -426,7 +461,18 @@ public final class AcousticEchoCanceller: @unchecked Sendable {
         guard !resampled.isEmpty else { return [] }
 
         for sample in resampled {
-            micPending.append(micHPF.process(sample.isFinite ? sample : 0))
+            let filtered = micHPF.process(sample.isFinite ? sample : 0)
+            if micAlignmentDelaySamples > 0 {
+                let delayed = micDelayFIFO[micDelayFIFOIndex]
+                micDelayFIFO[micDelayFIFOIndex] = filtered
+                micDelayFIFOIndex += 1
+                if micDelayFIFOIndex == micAlignmentDelaySamples {
+                    micDelayFIFOIndex = 0
+                }
+                micPending.append(delayed)
+            } else {
+                micPending.append(filtered)
+            }
         }
 
         let available = micPending.count - micPendingReadIndex
@@ -485,7 +531,7 @@ public final class AcousticEchoCanceller: @unchecked Sendable {
         let currentRefEnd = min(refCursor + hop, refWriteCount)
         refCursor = currentRefEnd
 
-        // 2. Periodically run automatic acoustic delay estimator across 0...240 ms
+        // 2. Periodically run automatic acoustic delay estimator across internal lag window (0...280 ms+)
         hopsSinceDelayEstimate += 1
         let delayInterval = delayLocked ? 24 : 8
         if framesProcessed >= 8 && hopsSinceDelayEstimate >= delayInterval && refWriteCount >= hop {
@@ -917,12 +963,12 @@ public final class AcousticEchoCanceller: @unchecked Sendable {
         }
     }
 
-    // MARK: - Automatic Acoustic Delay Estimator (0...240 ms)
+    // MARK: - Automatic Acoustic Delay Estimator (0...280 ms+ Internal Lag)
 
     private func updateDelayEstimateLocked(currentRefEndSample: Int) {
         let fftLen = Self.delayFFTSize
         let winLen = Self.delayWindowLength
-        let maxLag = Self.delayMaxLag4k
+        let maxLag = maxDelayLag4k
         let refEnd4k = currentRefEndSample / Self.delayDecimation
 
         let availableMic4k = min(mic4kWriteCount, winLen)
@@ -941,11 +987,12 @@ public final class AcousticEchoCanceller: @unchecked Sendable {
         guard micEnergy > 1e-6 else { return }
 
         // Gather `fftLen` reference samples ending at `refEnd4k`
+        let oldestRef4k = max(0, ref4kWriteCount - Self.delayRingCapacity)
         delayRefPrefixEnergy[0] = 0
         for i in 0..<fftLen {
             let idx = refEnd4k - fftLen + i
             let v: Float
-            if idx >= 0 && idx < ref4kWriteCount {
+            if idx >= oldestRef4k && idx < ref4kWriteCount {
                 v = ref4kRing[idx & Self.delayRingMask]
             } else {
                 v = 0

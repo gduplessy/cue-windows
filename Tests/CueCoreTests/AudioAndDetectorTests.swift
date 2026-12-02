@@ -686,4 +686,79 @@ struct AudioAndDetectorTests {
         let statsAfterReset = aec.snapshotStats()
         #expect(statsAfterReset == AECStats(framesProcessed: 0, estimatedDelayMs: 0, erleDB: 0, farEndActiveFrames: 0))
     }
+
+    @Test("AcousticEchoCanceller cancels -15ms late-arriving reference echo with >20 dB ERLE via 32ms causal alignment")
+    func acousticEchoCancellerNegativeArrivalLagConvergence() {
+        let sampleRate: Double = 48_000
+        let durationSeconds: Double = 4.0
+        let lateRefMs: Double = 15.0
+        let lateRefSamples = Int(sampleRate * (lateRefMs / 1000.0)) // 720 samples at 48 kHz (-15 ms reference arrival lag)
+        let echoGain: Float = 0.5
+
+        let farEnd = Self.makeSyntheticSpeechLikeSignal(
+            sampleRate: sampleRate,
+            durationSeconds: durationSeconds,
+            seed: 0xC0FFEE_1310
+        )
+
+        // Simulate macOS ProcessTap timer jitter where microphone audio captures the echo
+        // 15 ms before the corresponding far-end reference chunk arrives at feedReference().
+        var delayedReference = [Float](repeating: 0, count: farEnd.count)
+        var mic = [Float](repeating: 0, count: farEnd.count)
+        for i in 0..<farEnd.count {
+            mic[i] = farEnd[i] * echoGain
+            if i >= lateRefSamples {
+                delayedReference[i] = farEnd[i - lateRefSamples]
+            }
+        }
+
+        let aec = AcousticEchoCanceller()
+        #expect(aec.micAlignmentDelaySamples == AcousticEchoCanceller.defaultMicAlignmentDelaySamples)
+
+        let chunkSize = 480 // 10 ms chunks at 48 kHz (matching 10 ms ProcessAudioTap drain cadence)
+        var allOutputs: [Float] = []
+        allOutputs.reserveCapacity(Int(AcousticEchoCanceller.processingSampleRate * durationSeconds))
+
+        var offset = 0
+        while offset < farEnd.count {
+            let end = min(offset + chunkSize, farEnd.count)
+            let refChunk = Array(delayedReference[offset..<end])
+            let micChunk = Array(mic[offset..<end])
+            aec.feedReference(refChunk, sampleRate: sampleRate)
+            let cleaned = aec.processMicrophone(micChunk, sampleRate: sampleRate)
+            allOutputs.append(contentsOf: cleaned)
+            offset = end
+        }
+
+        let stats = aec.snapshotStats()
+        #expect(stats.framesProcessed > 0)
+        #expect(stats.farEndActiveFrames > 0)
+        #expect(
+            stats.erleDB > 20.0,
+            "Expected ERLE > 20 dB for -15ms late reference arrival, got \(stats.erleDB) dB"
+        )
+
+        // Verify post-convergence empirical echo reduction in the final 1.0 second
+        let tailSamples16k = Int(AcousticEchoCanceller.processingSampleRate * 1.0)
+        let outTail = allOutputs.suffix(tailSamples16k)
+        let micTailStart48k = farEnd.count - Int(sampleRate * 1.0)
+        var rawMicEnergy: Double = 0
+        for i in micTailStart48k..<farEnd.count {
+            let v = Double(mic[i])
+            rawMicEnergy += v * v
+        }
+        let rawMicMeanPower = rawMicEnergy / Double(farEnd.count - micTailStart48k)
+
+        var outEnergy: Double = 0
+        for s in outTail {
+            let v = Double(s)
+            outEnergy += v * v
+        }
+        let outMeanPower = outEnergy / Double(outTail.count)
+        let empiricalERLE = 10.0 * log10((rawMicMeanPower + 1e-12) / (outMeanPower + 1e-12))
+        #expect(
+            empiricalERLE > 20.0,
+            "Expected post-convergence empirical echo reduction > 20 dB for -15ms late reference arrival, got \(empiricalERLE) dB"
+        )
+    }
 }

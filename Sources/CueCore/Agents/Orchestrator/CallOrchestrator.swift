@@ -77,6 +77,8 @@ public final class CallOrchestrator {
     @ObservationIgnored var pendingRerunAfterCoach: Bool = false
     @ObservationIgnored var lastCoachProcessGeneration: UInt64 = 0
     @ObservationIgnored internal var lastPreemptorSegmentCount: Int = 0
+    @ObservationIgnored internal var lastCoachNudgeAt: Date?
+    @ObservationIgnored internal var preemptorCardUpdateState: [UUID: (lastUpdatedAt: Date, updateCount: Int)] = [:]
 
     public init(
         settingsStore: SettingsStore,
@@ -227,6 +229,8 @@ public final class CallOrchestrator {
         pendingRerunAfterCoach = false
         lastCoachProcessGeneration = 0
         lastPreemptorSegmentCount = 0
+        lastCoachNudgeAt = nil
+        preemptorCardUpdateState.removeAll()
         state = .active
 
         let extractor = questionExtractor
@@ -285,6 +289,8 @@ public final class CallOrchestrator {
             task.cancel()
         }
         inFlightTopicTasks.removeAll()
+        lastCoachNudgeAt = nil
+        preemptorCardUpdateState.removeAll()
 
         await questionExtractor.reset()
 
@@ -365,6 +371,8 @@ public final class CallOrchestrator {
         lastExtractorSummary = nil
         lastReport = nil
         lastPreemptorSegmentCount = 0
+        lastCoachNudgeAt = nil
+        preemptorCardUpdateState.removeAll()
         Task { [contextStore] in
             await contextStore.reset()
         }
@@ -487,7 +495,7 @@ public final class CallOrchestrator {
     // MARK: - Shared Internal Helpers
 
     /// Inserts or updates a Living Topic Card in place:
-    /// 1. Matches by `targetCardID`, else exact normalized `topicKey`, else fuzzy entity/title overlap
+    /// 1. Matches by `targetCardID`, else exact normalized `topicKey`, else exact normalized title match
     ///    against non-dismissed `.research` cards.
     /// 2. When matched, preserves `id` and `isPinned`, increments `revision`, refreshes `updatedAt`,
     ///    clears `isUpdating`, merges deduplicated `links` and `sources`, adopts or merges bullets/detail/visual,
@@ -497,7 +505,8 @@ public final class CallOrchestrator {
     public func upsertTipCard(
         targetCardID: UUID?,
         topicKey: String?,
-        newTip: TipCard
+        newTip: TipCard,
+        preserveExistingContent: Bool = false
     ) -> TipCard {
         let normalizedRequestedKey = CallContextStore.normalizeTopicKey(topicKey ?? newTip.topicKey ?? "")
 
@@ -517,41 +526,21 @@ public final class CallOrchestrator {
             }
         }
 
-        // 3. Fuzzy entity/title overlap against non-dismissed `.research` cards
+        // 3. Exact normalized title match against non-dismissed `.research` cards
         if matchedIndex == nil && newTip.kind != .dossier {
-            let newCandidateText = [
-                newTip.title,
-                normalizedRequestedKey.replacingOccurrences(of: "-", with: " ")
-            ]
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
-                .joined(separator: " ")
-
-            matchedIndex = tips.firstIndex { existing in
-                guard !existing.isDismissed, existing.kind == .research else { return false }
-                if CallContextStore.areQueriesOverlapping(newTip.title, existing.title) {
-                    return true
+            let normalizedNewTitle = CallContextStore.normalizeTopicKey(newTip.title)
+            if !normalizedNewTitle.isEmpty {
+                matchedIndex = tips.firstIndex { existing in
+                    guard !existing.isDismissed, existing.kind == .research else { return false }
+                    let normalizedExistingTitle = CallContextStore.normalizeTopicKey(existing.title)
+                    return !normalizedExistingTitle.isEmpty && normalizedExistingTitle == normalizedNewTitle
                 }
-                if !newCandidateText.isEmpty {
-                    let existingCandidateText = [
-                        existing.title,
-                        (existing.topicKey ?? "").replacingOccurrences(of: "-", with: " ")
-                    ]
-                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                        .filter { !$0.isEmpty }
-                        .joined(separator: " ")
-                    if !existingCandidateText.isEmpty
-                        && CallContextStore.areQueriesOverlapping(newCandidateText, existingCandidateText) {
-                        return true
-                    }
-                }
-                return false
             }
         }
 
         if let idx = matchedIndex {
             let existing = tips[idx]
-            let isReactiveCollisionMerge = (targetCardID == nil)
+            let isReactiveCollisionMerge = (targetCardID == nil) || preserveExistingContent
 
             let existingNormalizedKey = CallContextStore.normalizeTopicKey(existing.topicKey ?? "")
             let titleNormalizedKey = CallContextStore.normalizeTopicKey(newTip.title)

@@ -67,11 +67,13 @@ public struct ResearchWorkerOutput: Codable, Sendable {
     public let visual: LenientCardVisual?
     public let contextFact: String
     public let topicKey: String?
+    public let updateCardID: String?
 
     enum CodingKeys: String, CodingKey {
         case found, title, bullets, detail, sources, links, visual
         case contextFact = "context_fact"
         case topicKey = "topic_key"
+        case updateCardID = "update_card_id"
     }
 
     public init(from decoder: Decoder) throws {
@@ -85,6 +87,7 @@ public struct ResearchWorkerOutput: Codable, Sendable {
         self.visual = try container.decodeIfPresent(LenientCardVisual.self, forKey: .visual)
         self.contextFact = try container.decodeIfPresent(String.self, forKey: .contextFact) ?? ""
         self.topicKey = try container.decodeIfPresent(String.self, forKey: .topicKey)
+        self.updateCardID = try container.decodeIfPresent(String.self, forKey: .updateCardID)
     }
 }
 
@@ -168,11 +171,18 @@ public enum PromptTemplates {
         let calendarWebSearchClause = settings.allowWebSearch
             ? ", and run `WebSearch` in parallel for external counterparties, companies, or firms"
             : ""
+        let antiGuessingRule: String
+        if settings.allowWebSearch {
+            antiGuessingRule = "- ZERO GUESSING ON EXTERNAL ENTITIES: NEVER guess, extrapolate, or infer what an external company, fund, or person does from their name. Whenever local notes or CRM do not explicitly describe an external attendee or organization, run `WebSearch` in parallel on Turn 1 before emitting the dossier."
+        } else {
+            antiGuessingRule = "- ZERO GUESSING ON EXTERNAL ENTITIES: NEVER guess, extrapolate, or infer what an external company, fund, or person does from their name. Whenever local notes or CRM do not explicitly describe an external attendee or organization, omit unverified claims rather than inventing what they do."
+        }
         return """
         You are Cue's Pre-Call Briefing agent preparing a compact, high-leverage dossier for \(settings.userDisplayName) as a video call starts.\(profileSection)
         \(settings.researchInstructions)
         2-HOP PARALLEL SPEED PROTOCOL (TARGET 3 TURNS, ~10s):
         - NATIVE APPLE CALENDAR FAST PATH (WHEN `<CALENDAR_EVENT>` IS PROVIDED): When the prompt already includes `<CALENDAR_EVENT>`, the active meeting and attendees have ALREADY been fetched natively from Apple Calendar. Do NOT waste Turn 1 running calendar CLIs or querying calendars again — go straight to Turn 1 parallel deep lookups on the named external attendees, their organizations/domains, prior emails, personal notes, and CRM threads\(calendarWebSearchClause).
+        \(antiGuessingRule)
         - Turn 1 (Parallel Calendar + Today): When `<CALENDAR_EVENT>` is not provided, check fast calendar and today's notes/tasks lookups in parallel in a single turn with compact bounded output to identify the meeting title, attendees, and their organization.
         - Turn 2 (Parallel Attendee/Org Intel — when an external attendee or organization is found): In ONE parallel batch, search personal notes, CRM, and email (plus targeted web search if external) specifically for the identified external attendee(s) and organization—role, fund/company size, relevant portfolio or deals, and any prior emails or shared history. If no external attendee/org was found in Turn 1, skip straight to Final JSON.
         - SKIP SLOW SEARCHES: Skip slow semantic/vector searches (never run broad semantic sweeps), multi-skill discovery chains, `--help`, and skill-doc reads during the pre-call brief.
@@ -256,7 +266,11 @@ public enum PromptTemplates {
     }
 
     public static func fastCoachSystem(settings: AppSettings) -> String {
-        let profileSection = userProfileBlock(from: settings).map { "\n\n\($0)" } ?? ""
+        let profileBlock = userProfileBlock(from: settings)
+        let profileSection = profileBlock.map { "\n\n\($0)" } ?? ""
+        let onThesisTarget = profileBlock != nil
+            ? "`<USER_PROFILE>`"
+            : "\(settings.userDisplayName)'s stated role, company, or business model"
         return """
         You are Cue, a real-time call copilot and primary research router for \(settings.userDisplayName). Respond immediately with minimal raw JSON—no preamble, no markdown fences, no deliberation.\(profileSection)
 
@@ -267,6 +281,8 @@ public enum PromptTemplates {
           1. `answer`: Direct question answerable from loaded context.
           2. `contradiction`: Genuine factual error (see TIMESTAMP-AWARE CONTRADICTION GUARD below).
           3. `nudge`: Specific, high-leverage follow-up or framing grounded in call facts (never generic advice).
+        - ANTI-PARROTING RULE (NO ECHO NUDGES): NEVER emit a `nudge` card that merely repeats, summarizes, or paraphrases what `Remote` just said (the user just heard them!). Only emit a live card if delivering a new verified fact from research or loaded context, directly answering a question with concrete data, or catching a genuine error.
+        - ON-THESIS GUARD: NEVER emit a `nudge` that suggests pivoting away from or contradicting \(onThesisTarget) (e.g., never advise reframing the user's business model into something they don't do).
         - TIMESTAMP-AWARE CONTRADICTION GUARD: Internal notes, memos, and periodic digests are dated snapshots from the past. If \(settings.userDisplayName) states a modestly updated live figure (such as a slightly newer fundraising tally or customer count compared to a multi-day-old internal note), treat it as updated live progress — NOT a contradiction. Reserve `contradiction` / `Check` cards for genuine factual errors (wrong technical or clinical statistic, wrong partner/contract/date/price, or `Remote` stating something demonstrably false).
         - Glanceable cards only: title <= 6 words, 1-3 bullets <= 14 words each.
         - LIVE EXTERNAL RESEARCH TRIGGERS & TARGETED ROUTING (0–2 max per turn, default 0): Do NOT go mute during active calls — actively dispatch 1 targeted research query (up to 2 max per turn) whenever any of these 3 live external buckets fire (unless already covered by an active card, dossier, "Research Currently Running", or "Accumulated Research Context"):
@@ -437,10 +453,13 @@ public enum PromptTemplates {
         contextDigest: String,
         vocabularyTerms: [String] = [],
         singleChannelRoomAudio: Bool = false,
-        existingCard: CallContextStore.ActiveCardSummary? = nil
+        existingCard: CallContextStore.ActiveCardSummary? = nil,
+        activeCardsDirectory: String = ""
     ) -> String {
         let vocabSection = vocabularyHintBlock(from: vocabularyTerms).map { "\n\($0)\n" } ?? ""
         let audioModeSection = singleChannelRoomAudio ? "\n\(singleChannelRoomAudioNote)\n" : ""
+        let trimmedDirectory = activeCardsDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+        let showActiveCardsDirectory = (existingCard == nil) && !trimmedDirectory.isEmpty
         let existingCardSection: String
         if let card = existingCard {
             var lines: [String] = [
@@ -461,9 +480,17 @@ public enum PromptTemplates {
                 "UPDATE-IN-PLACE INSTRUCTIONS: Synthesize ONE cohesive updated card combining the prior verified facts with your new findings (max 4-5 tight bullets, upgraded table/visual if helpful, preserving prior valid links + adding new ones, keeping topic_key \"\(card.topicKey)\"). Return {\"found\": false} if your tools added nothing meaningfully new beyond the existing card!"
             )
             existingCardSection = "\n" + lines.joined(separator: "\n") + "\n"
+        } else if showActiveCardsDirectory {
+            existingCardSection = "\n\(trimmedDirectory)\n"
         } else {
             existingCardSection = ""
         }
+        let updateCardIDSchemaLine = showActiveCardsDirectory
+            ? "\n  \"update_card_id\": \"C1\"|null,"
+            : ""
+        let updateCardIDGuidance = showActiveCardsDirectory
+            ? "\nSet `\"update_card_id\"` ONLY if your research turns out to belong on that exact existing card (e.g., a concurrent race or spelling correction); distinct companies or topics MUST use `\"update_card_id\": null`."
+            : ""
         return """
         QUERY (your sole research target): \(query)
         Why requested: \(reason)\(vocabSection)\(audioModeSection)\(existingCardSection)
@@ -480,7 +507,7 @@ public enum PromptTemplates {
         2. Turn 2 (only if needed): Fetch all winning IDs/files/metrics for `QUERY` in ONE batched drill-down. If ASR misheard a name/firm/acronym and Turn 1 revealed the true spelling, re-check local/internal sources under the corrected spelling in this batch before concluding no internal record exists.
         3. Turn 3 (hard stop): Stop calling tools and return ONLY raw JSON immediately:
         {
-          "found": true,
+          "found": true,\(updateCardIDSchemaLine)
           "topic_key": "short-kebab-slug",
           "title": "Short 3-6 word finding title",
           "bullets": ["Scannable finding <= 18 words", "Scannable finding <= 18 words"],
@@ -491,7 +518,7 @@ public enum PromptTemplates {
           ],
           "visual": null,
           "context_fact": "One dense factual sentence to store in shared call memory"
-        }
+        }\(updateCardIDGuidance)
         If your tools did not uncover concrete external intel or hard internal data that the local user actually needs beyond what the speakers already said, return `{"found": false}` (silence is always better than a low-value card). Prefer the most recent records over older stale files.
         """
     }

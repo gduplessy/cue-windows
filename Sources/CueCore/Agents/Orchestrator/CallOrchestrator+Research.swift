@@ -9,7 +9,8 @@ extension CallOrchestrator {
         targetCardID: String? = nil,
         topicKey: String? = nil,
         bypassDedupe: Bool = false,
-        triggeredByUtteranceAt: Date = Date()
+        triggeredByUtteranceAt: Date = Date(),
+        fromPreemptor: Bool = false
     ) {
         guard state == .active else { return }
         let currentSettings = settingsStore.settings
@@ -73,6 +74,17 @@ extension CallOrchestrator {
                 guard self.state == .active, !Task.isCancelled else { return }
             }
 
+            // Preemptor per-card churn guard: prevent repeated anticipatory re-fetches on already-rich cards
+            if fromPreemptor, let existing = existingCard {
+                let churnState = self.preemptorCardUpdateState[existing.cardID]
+                let hitUpdateCap = (churnState?.updateCount ?? 0) >= 2
+                let inCooldown = churnState.map { Date().timeIntervalSince($0.lastUpdatedAt) < 120 } ?? false
+                if hitUpdateCap || inCooldown || existing.revision >= 3 {
+                    CueLogger.shared.info("research", "Skipped Preemptor churn update on '\(existing.title)' (rev=\(existing.revision))")
+                    return
+                }
+            }
+
             let isExplicitCardUpdate = existingCard != nil && (
                 !(targetCardID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
                     || !(topicKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
@@ -105,6 +117,20 @@ extension CallOrchestrator {
 
             guard self.state == .active, !Task.isCancelled else { return }
 
+            if fromPreemptor, let existing = existingCard {
+                let churnState = self.preemptorCardUpdateState[existing.cardID]
+                let hitUpdateCap = (churnState?.updateCount ?? 0) >= 2
+                let inCooldown = churnState.map { Date().timeIntervalSince($0.lastUpdatedAt) < 120 } ?? false
+                if hitUpdateCap || inCooldown || existing.revision >= 3 {
+                    if !bypassDedupe {
+                        await self.contextStore.unregisterResearchQuery(query)
+                    }
+                    CueLogger.shared.info("research", "Skipped Preemptor churn update on '\(existing.title)' (rev=\(existing.revision))")
+                    return
+                }
+                self.preemptorCardUpdateState[existing.cardID] = (Date(), (churnState?.updateCount ?? 0) + 1)
+            }
+
             if let target = existingCard {
                 updatingCardID = target.cardID
                 self.setCardUpdating(target.cardID, isUpdating: true)
@@ -123,6 +149,9 @@ extension CallOrchestrator {
             let digest = await self.contextStore.renderWorkerContextDigest(forQuery: query)
             let currentDossier = await self.contextStore.currentDossier()
             let singleChannelRoomAudio = await self.contextStore.isSingleChannelMicOnly()
+            let activeCardsDirectory = existingCard == nil
+                ? await self.contextStore.renderCompactCardDirectory()
+                : ""
             guard self.state == .active, !Task.isCancelled else { return }
 
             let activeVocabulary = self.settingsStore.settings.mergedVocabularyTerms(dossier: currentDossier)
@@ -132,7 +161,8 @@ extension CallOrchestrator {
                 contextDigest: digest,
                 vocabularyTerms: activeVocabulary,
                 singleChannelRoomAudio: singleChannelRoomAudio,
-                existingCard: existingCard
+                existingCard: existingCard,
+                activeCardsDirectory: activeCardsDirectory
             )
             let req = AgentRunRequest(
                 role: .researchWorker,
@@ -201,11 +231,26 @@ extension CallOrchestrator {
                     )
 
                     if parsed.found {
+                        var resolvedExistingCard = existingCard
+                        if resolvedExistingCard == nil,
+                           let rawUpdateID = parsed.updateCardID?.trimmingCharacters(in: .whitespacesAndNewlines),
+                           !rawUpdateID.isEmpty,
+                           rawUpdateID.lowercased() != "null",
+                           rawUpdateID.lowercased() != "none" {
+                            resolvedExistingCard = await self.contextStore.activeCard(
+                                matchingShortID: rawUpdateID,
+                                topicKey: nil,
+                                query: nil
+                            )
+                            guard self.state == .active, !Task.isCancelled else { return }
+                        }
+                        let isWorkerRedirectedUpdate = (existingCard == nil && resolvedExistingCard != nil)
+
                         let resolvedLinks = PromptTemplates.resolveLinks(payloads: parsed.links, fallbackSources: parsed.sources)
                         let e2eMs = Int(Date().timeIntervalSince(triggeredByUtteranceAt) * 1000)
                         CueLogger.shared.info(
                             "e2e",
-                            "Research card '\(parsed.title)' shown in \(e2eMs)ms from utterance (worker=\(workerWallMs)ms, mode=\(workerMode), links=\(resolvedLinks.count), update=\(existingCard != nil))"
+                            "Research card '\(parsed.title)' shown in \(e2eMs)ms from utterance (worker=\(workerWallMs)ms, mode=\(workerMode), links=\(resolvedLinks.count), update=\(resolvedExistingCard != nil))"
                         )
                         CueLogger.shared.recordMetric(
                             stage: workerMode,
@@ -215,7 +260,7 @@ extension CallOrchestrator {
                                 "query": query,
                                 "found": "true",
                                 "title": parsed.title,
-                                "update": existingCard != nil ? "true" : "false"
+                                "update": resolvedExistingCard != nil ? "true" : "false"
                             ]
                         )
                         let finding = ResearchFinding(
@@ -228,14 +273,14 @@ extension CallOrchestrator {
 
                         let resolvedTopicKey: String? = {
                             let candidate = CallContextStore.normalizeTopicKey(
-                                parsed.topicKey ?? topicKey ?? existingCard?.topicKey ?? parsed.title
+                                parsed.topicKey ?? topicKey ?? resolvedExistingCard?.topicKey ?? parsed.title
                             )
                             return candidate.isEmpty ? nil : candidate
                         }()
                         let card = TipCard(
                             kind: .research,
                             title: parsed.title,
-                            bullets: Array(parsed.bullets.prefix(existingCard != nil ? 5 : 3)),
+                            bullets: Array(parsed.bullets.prefix(resolvedExistingCard != nil ? 5 : 3)),
                             detail: parsed.detail,
                             sources: parsed.sources ?? [backend.name],
                             links: resolvedLinks,
@@ -244,9 +289,10 @@ extension CallOrchestrator {
                             topicKey: resolvedTopicKey
                         )
                         let savedTip = self.upsertTipCard(
-                            targetCardID: existingCard?.cardID,
+                            targetCardID: resolvedExistingCard?.cardID,
                             topicKey: resolvedTopicKey,
-                            newTip: card
+                            newTip: card,
+                            preserveExistingContent: isWorkerRedirectedUpdate
                         )
                         await self.contextStore.registerOrUpdateActiveCard(savedTip)
                         self.mergeReferencedLinks(savedTip.links)

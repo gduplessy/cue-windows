@@ -503,10 +503,13 @@ public actor CallContextStore {
         activeCards.removeAll { $0.cardID == id }
     }
 
-    /// Resolves an existing active card in priority order:
+    /// Resolves an existing active card using strictly deterministic exact matching (never fuzzy
+    /// bag-of-words overlap, so Swift never overrides the LLM's explicit `"target_card_id": null`
+    /// decision by colliding distinct entities sharing generic words):
     /// 1. Exact `shortID` match (case-insensitive, e.g. `"C2"` or `"c2"`).
     /// 2. Exact normalized `topicKey` match (when non-empty).
-    /// 3. Fuzzy entity/topic overlap against active cards' `title` + `topicKey` via `areQueriesOverlapping`.
+    /// 3. Exact normalized `title` match (when `query` normalized via `normalizeTopicKey` equals
+    ///    `normalizeTopicKey(card.title)`).
     public func activeCard(matchingShortID shortID: String?, topicKey: String?, query: String?) -> ActiveCardSummary? {
         guard !activeCards.isEmpty else { return nil }
 
@@ -529,34 +532,22 @@ public actor CallContextStore {
             return match
         }
 
-        // 3. Fuzzy entity/topic overlap against active cards' title + topicKey
-        let candidateStrings: [String] = [
-            query?.trimmingCharacters(in: .whitespacesAndNewlines),
-            topicKey?.replacingOccurrences(of: "-", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-        ].compactMap { value in
-            guard let value, !value.isEmpty else { return nil }
-            return value
-        }
-
-        guard !candidateStrings.isEmpty else { return nil }
-
-        for card in activeCards.reversed() {
-            let cardTopicPhrase = card.topicKey.replacingOccurrences(of: "-", with: " ")
-            let cardCombined = cardTopicPhrase.isEmpty ? card.title : "\(card.title) \(cardTopicPhrase)"
-            for candidate in candidateStrings {
-                if Self.areQueriesOverlapping(candidate, card.title)
-                    || (!cardTopicPhrase.isEmpty && Self.areQueriesOverlapping(candidate, cardTopicPhrase))
-                    || Self.areQueriesOverlapping(candidate, cardCombined) {
-                    return card
-                }
-            }
+        // 3. Exact normalized title match (catches literal title duplicates without entity collisions)
+        let normalizedQuery = query.map(Self.normalizeTopicKey) ?? ""
+        if !normalizedQuery.isEmpty,
+           let match = activeCards.last(where: {
+               let normalizedTitle = Self.normalizeTopicKey($0.title)
+               return !normalizedTitle.isEmpty && normalizedTitle == normalizedQuery
+           }) {
+            return match
         }
 
         return nil
     }
 
-    /// Renders a compact, token-efficient index of active topic cards for the warm fast router.
-    /// Returns an empty string when no active cards exist.
+    /// Renders a compact, token-efficient index of active topic cards for the warm fast router and preemptor.
+    /// Includes card revision (`vN`) and up to 3 bullets (95 chars each) so callers see key facts already
+    /// surfaced on each card. Returns an empty string when no active cards exist.
     public func renderActiveCardsIndex(maxCards: Int = 18) -> String {
         guard !activeCards.isEmpty, maxCards > 0 else { return "" }
 
@@ -567,15 +558,32 @@ public actor CallContextStore {
             let topic = card.topicKey.isEmpty ? Self.normalizeTopicKey(card.title) : card.topicKey
             let title = Self.compactLine(card.title, maxChars: 60)
             let bulletPreview = card.bullets
-                .prefix(2)
-                .map { Self.compactLine($0, maxChars: 65) }
+                .prefix(3)
+                .map { Self.compactLine($0, maxChars: 95) }
                 .filter { !$0.isEmpty }
                 .joined(separator: "; ")
             if bulletPreview.isEmpty {
-                lines.append("[\(card.shortID)] topic=\"\(topic)\" | \"\(title)\"")
+                lines.append("[\(card.shortID) v\(card.revision)] topic=\"\(topic)\" | \"\(title)\"")
             } else {
-                lines.append("[\(card.shortID)] topic=\"\(topic)\" | \"\(title)\" | \(bulletPreview)")
+                lines.append("[\(card.shortID) v\(card.revision)] topic=\"\(topic)\" | \"\(title)\" | \(bulletPreview)")
             }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// Renders a compact (~50-token) card directory for research workers when `existingCard == nil`,
+    /// enabling the worker to opt into updating an existing card via `"update_card_id"` only when
+    /// its findings belong to that exact entity/topic. Returns an empty string when no active cards exist.
+    public func renderCompactCardDirectory(maxCards: Int = 12) -> String {
+        guard !activeCards.isEmpty, maxCards > 0 else { return "" }
+
+        var lines: [String] = [
+            "EXISTING_CARDS (set \"update_card_id\" ONLY if your findings are about the exact same entity/topic as one of these cards; distinct companies or topics MUST leave \"update_card_id\": null):"
+        ]
+        for card in activeCards.suffix(maxCards) {
+            let topic = card.topicKey.isEmpty ? Self.normalizeTopicKey(card.title) : card.topicKey
+            let title = Self.compactLine(card.title, maxChars: 60)
+            lines.append("[\(card.shortID)] \"\(title)\" (topic=\"\(topic)\")")
         }
         return lines.joined(separator: "\n")
     }

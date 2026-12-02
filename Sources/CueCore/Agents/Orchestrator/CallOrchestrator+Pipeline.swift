@@ -336,7 +336,21 @@ extension CallOrchestrator {
                     priority: parsePriority(payload.priority),
                     topicKey: normalizedKey.isEmpty ? nil : normalizedKey
                 )
-                if await contextStore.shouldAcceptTip(card) {
+                let isNudgeThrottled: Bool
+                if card.kind == .nudge,
+                   let last = lastCoachNudgeAt,
+                   Date().timeIntervalSince(last) < 45 {
+                    let remaining = Int(ceil(45 - Date().timeIntervalSince(last)))
+                    CueLogger.shared.info("coach", "Throttled rapid coach nudge '\(card.title)' (\(remaining)s cooldown remaining)")
+                    isNudgeThrottled = true
+                } else {
+                    isNudgeThrottled = false
+                }
+
+                if !isNudgeThrottled, await contextStore.shouldAcceptTip(card) {
+                    if card.kind == .nudge {
+                        lastCoachNudgeAt = Date()
+                    }
                     insertTip(card)
                     await contextStore.registerOrUpdateActiveCard(card)
                     mergeReferencedLinks(resolvedLinks)
@@ -447,7 +461,8 @@ extension CallOrchestrator {
                     query: prefetch.query,
                     reason: "Pre-fetching for anticipated question: \(prefetch.reason ?? "")",
                     targetCardID: prefetch.targetCardID,
-                    topicKey: prefetch.topicKey
+                    topicKey: prefetch.topicKey,
+                    fromPreemptor: true
                 )
             }
         } catch {

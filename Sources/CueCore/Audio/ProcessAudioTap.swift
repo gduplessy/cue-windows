@@ -340,8 +340,8 @@ public final class ProcessAudioTap: @unchecked Sendable {
 
     private func startDrainLoopLocked() {
         let timer = DispatchSource.makeTimerSource(queue: drainQueue)
-        // Drain every 40ms (~1920 frames at 48kHz) for low-latency streaming transcription
-        timer.schedule(deadline: .now() + .milliseconds(40), repeating: .milliseconds(40))
+        // Drain every 10ms (~480 frames at 48kHz) for low-latency AEC reference alignment and streaming transcription
+        timer.schedule(deadline: .now() + .milliseconds(10), repeating: .milliseconds(10))
         timer.setEventHandler { [weak self] in
             self?.drainAvailableSamples()
         }

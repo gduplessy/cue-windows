@@ -1124,7 +1124,7 @@ struct OrchestratorAndPromptsTests {
 
     // MARK: - Cue v1.1.0 Living Topic Cards, Registry, Prompts & Payloads
 
-    @Test("CallContextStore Living Topic Registry normalizes keys, registers/updates/removes cards, matches by ID/topic/fuzzy, and renders index")
+    @Test("CallContextStore Living Topic Registry normalizes keys, registers/updates/removes cards, matches deterministically, and renders index")
     func contextStoreLivingTopicRegistry() async {
         // 1. normalizeTopicKey: kebab-case, leading stop-prefix stripping, and 48-char cap
         #expect(CallContextStore.normalizeTopicKey("Acme Corp Pricing Tiers") == "acme-corp-pricing-tiers")
@@ -1166,14 +1166,19 @@ struct OrchestratorAndPromptsTests {
             id: slaID,
             kind: .research,
             title: "CloudDB Uptime SLA",
-            bullets: ["99.95% monthly uptime commitment.", "4-hour critical incident response.", "Third bullet excluded from 2-bullet index preview."],
+            bullets: [
+                "99.95% monthly uptime commitment.",
+                "4-hour critical incident response.",
+                "Multi-region failover included in Enterprise.",
+                "Fourth bullet excluded from 3-bullet index preview."
+            ],
             topicKey: nil,
             revision: 1
         )
         let shortID2 = await store.registerOrUpdateActiveCard(slaCard)
         #expect(shortID2 == "C2")
 
-        // 3. activeCard matching order: shortID (case-insensitive & bracketed), normalized topicKey, fuzzy overlap, miss
+        // 3. activeCard deterministic matching order: shortID (case-insensitive & bracketed), exact normalized topicKey, exact normalized title, miss
         let byShortID = await store.activeCard(matchingShortID: "c1", topicKey: nil, query: nil)
         #expect(byShortID?.cardID == pricingID)
         #expect(byShortID?.shortID == "C1")
@@ -1187,9 +1192,11 @@ struct OrchestratorAndPromptsTests {
         let byTopicKey = await store.activeCard(matchingShortID: "null", topicKey: "The Acme Pricing!", query: nil)
         #expect(byTopicKey?.cardID == pricingID)
 
-        // Fuzzy query overlap matches existing topic card without shortID or topicKey
-        let byFuzzy = await store.activeCard(matchingShortID: nil, topicKey: nil, query: "CloudDB uptime SLA guarantees")
-        #expect(byFuzzy?.cardID == slaID)
+        // Exact normalized title match hits without fuzzy collisions; partial/fuzzy query does NOT match
+        let byExactTitle = await store.activeCard(matchingShortID: nil, topicKey: nil, query: "What is the CloudDB Uptime SLA?")
+        #expect(byExactTitle?.cardID == slaID)
+        let byFuzzyOnly = await store.activeCard(matchingShortID: nil, topicKey: nil, query: "CloudDB uptime SLA guarantees")
+        #expect(byFuzzyOnly == nil)
 
         // Unrelated query/topic/shortID misses cleanly
         let miss = await store.activeCard(matchingShortID: "C99", topicKey: "office-catering", query: "Quarterly catering budget")
@@ -1210,25 +1217,26 @@ struct OrchestratorAndPromptsTests {
         #expect(fetchedUpdated?.revision == 2)
         #expect(fetchedUpdated?.title == "Acme Corp Enterprise Pricing & Discounts")
 
-        // 5. renderActiveCardsIndex formats short IDs, topics, titles, and previews; respects maxCards
+        // 5. renderActiveCardsIndex formats [shortID vN], topics, titles, and up to 3 bullets; respects maxCards
         let index = await store.renderActiveCardsIndex()
         #expect(index.contains("ACTIVE_CARDS"))
-        #expect(index.contains("[C1] topic=\"acme-pricing\""))
-        #expect(index.contains("[C2] topic=\"clouddb-uptime-sla\""))
+        #expect(index.contains(#"[C1 v2] topic="acme-pricing""#))
+        #expect(index.contains(#"[C2 v1] topic="clouddb-uptime-sla""#))
         #expect(index.contains("Multi-year deals add 15% discount."))
-        #expect(!index.contains("Third bullet excluded from 2-bullet index preview."))
+        #expect(index.contains("Multi-region failover included in Enterprise."))
+        #expect(!index.contains("Fourth bullet excluded from 3-bullet index preview."))
 
         let singleCardIndex = await store.renderActiveCardsIndex(maxCards: 1)
-        #expect(singleCardIndex.contains("[C1]")) // C1 was most recently updated
-        #expect(!singleCardIndex.contains("[C2]"))
+        #expect(singleCardIndex.contains("[C1 v2]")) // C1 was most recently updated
+        #expect(!singleCardIndex.contains("[C2 v1]"))
         #expect(await store.renderActiveCardsIndex(maxCards: 0).isEmpty)
 
         // 6. removeActiveCard removes card from registry and index
         await store.removeActiveCard(id: pricingID)
         #expect(await store.activeCard(matchingShortID: "C1", topicKey: "acme-pricing", query: "Acme pricing") == nil)
         let indexAfterRemove = await store.renderActiveCardsIndex()
-        #expect(!indexAfterRemove.contains("[C1]"))
-        #expect(indexAfterRemove.contains("[C2]"))
+        #expect(!indexAfterRemove.contains("[C1"))
+        #expect(indexAfterRemove.contains("[C2 v1]"))
 
         // 7. reset() clears registry and resets sequential short IDs back to C1
         await store.reset()
@@ -1379,29 +1387,44 @@ struct OrchestratorAndPromptsTests {
         #expect(topicMerged.detail?.contains("Updated with volume tier schedule.") == true)
         #expect(topicMerged.detail?.contains("Add-on schedule from Q4 deck.") == true)
 
-        // Reactive collision merge by fuzzy title overlap (targetCardID == nil, no topicKey)
-        let fuzzyCollisionTip = TipCard(
+        // Exact normalized title collision merge (targetCardID == nil, no topicKey) merges cleanly in place
+        let exactTitleCollisionTip = TipCard(
             kind: .research,
-            title: "CloudDB Migration Timeline Risks",
+            title: "The CloudDB Migration Timeline!",
             bullets: [
                 "Phase 1 rollout begins in Q3.", // duplicate
                 "Zero-downtime cutover requires dual-write window.",
                 "Schema freeze scheduled 2 weeks prior."
             ]
         )
-        let fuzzyMerged = orchestrator.upsertTipCard(
+        let exactTitleMerged = orchestrator.upsertTipCard(
             targetCardID: nil,
             topicKey: nil,
-            newTip: fuzzyCollisionTip
+            newTip: exactTitleCollisionTip
         )
-        #expect(fuzzyMerged.id == newerUnpinned.id)
-        #expect(fuzzyMerged.revision == 2)
+        #expect(exactTitleMerged.id == newerUnpinned.id)
+        #expect(exactTitleMerged.revision == 2)
         #expect(orchestrator.tips.count == 3)
-        #expect(fuzzyMerged.bullets == [
+        #expect(exactTitleMerged.bullets == [
             "Phase 1 rollout begins in Q3.",
             "Zero-downtime cutover requires dual-write window.",
             "Schema freeze scheduled 2 weeks prior."
         ])
+
+        // Non-matching title sharing generic words must NOT blindly fuzzy-merge into newerUnpinned
+        let distinctSubtopicTip = TipCard(
+            kind: .research,
+            title: "CloudDB Migration Timeline Risks",
+            bullets: ["Rollback rehearsal required before production cutover."]
+        )
+        let distinctSubtopicSaved = orchestrator.upsertTipCard(
+            targetCardID: nil,
+            topicKey: nil,
+            newTip: distinctSubtopicTip
+        )
+        #expect(distinctSubtopicSaved.id != newerUnpinned.id)
+        #expect(distinctSubtopicSaved.revision == 1)
+        #expect(orchestrator.tips.count == 4)
 
         // Register all cards in contextStore and verify dismissTip removes from active registry
         for tip in orchestrator.tips {
@@ -1905,5 +1928,339 @@ struct OrchestratorAndPromptsTests {
         #expect(fallbackTranscriptPrompt.contains("Remote: Hi, glad we could connect on Acme Corp."))
         #expect(fallbackTranscriptPrompt.contains("</LIVE_TRANSCRIPT>"))
         #expect(fallbackTranscriptPrompt.contains("Turn 1 (Parallel Fan-Out — Calendar + Today)"))
+    }
+
+    // MARK: - Cue v1.3.1 Deterministic Card Matching, Compact Directory, Worker Redirect & Prompt Guards
+
+    @Test("ContextStore.activeCard and CallOrchestrator.upsertTipCard prevent cross-entity collisions and support worker-redirected preserveExistingContent merges")
+    @MainActor
+    func v131DeterministicCardMatchingAndPreserveExistingContent() async {
+        let suiteName = "com.cueapp.tests.v131.cards.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settingsStore = SettingsStore(userDefaults: defaults)
+        let orchestrator = CallOrchestrator(settingsStore: settingsStore, speechEngine: MockTranscriptionEngine())
+
+        // 1. Insert first competitor card ("Northwind Health" / northwind-health-competitor)
+        let northwindID = UUID()
+        let northwindCard = TipCard(
+            id: northwindID,
+            kind: .research,
+            title: "Northwind Health",
+            bullets: [
+                "Founded in 2021; $18M Series A.",
+                "Offers direct-to-employer diagnostic panels."
+            ],
+            detail: "Initial Northwind Health overview.",
+            sources: ["Northwind Press Release"],
+            links: [CardLink(label: "Northwind Site", urlString: "https://northwind.example.com", kind: .web)],
+            topicKey: "northwind-health-competitor"
+        )
+        let savedNorthwind = orchestrator.upsertTipCard(
+            targetCardID: nil,
+            topicKey: "northwind-health-competitor",
+            newTip: northwindCard
+        )
+        #expect(savedNorthwind.id == northwindID)
+        #expect(savedNorthwind.revision == 1)
+        let shortID1 = await orchestrator.contextStore.registerOrUpdateActiveCard(savedNorthwind)
+        #expect(shortID1 == "C1")
+
+        // 2. Distinct competitor sharing generic words ("Contoso Health" / contoso-health-competitor) must NOT collide
+        #expect(
+            await orchestrator.contextStore.activeCard(
+                matchingShortID: nil,
+                topicKey: "contoso-health-competitor",
+                query: "Contoso Health competitor overview"
+            ) == nil
+        )
+        #expect(
+            await orchestrator.contextStore.activeCard(
+                matchingShortID: nil,
+                topicKey: nil,
+                query: "Contoso Health"
+            ) == nil
+        )
+
+        let contosoID = UUID()
+        let contosoCard = TipCard(
+            id: contosoID,
+            kind: .research,
+            title: "Contoso Health",
+            bullets: [
+                "Raised $42M Series B focused on regional clinics.",
+                "Priced at $199/member/year."
+            ],
+            topicKey: "contoso-health-competitor"
+        )
+        let savedContoso = orchestrator.upsertTipCard(
+            targetCardID: nil,
+            topicKey: "contoso-health-competitor",
+            newTip: contosoCard
+        )
+        #expect(savedContoso.id == contosoID)
+        #expect(savedContoso.id != northwindID)
+        #expect(savedContoso.revision == 1)
+        #expect(orchestrator.tips.count == 2)
+        let shortID2 = await orchestrator.contextStore.registerOrUpdateActiveCard(savedContoso)
+        #expect(shortID2 == "C2")
+
+        // Confirm Northwind Health remained untouched
+        let untouchedNorthwind = orchestrator.tips.first(where: { $0.id == northwindID })
+        #expect(untouchedNorthwind?.title == "Northwind Health")
+        #expect(untouchedNorthwind?.bullets == [
+            "Founded in 2021; $18M Series A.",
+            "Offers direct-to-employer diagnostic panels."
+        ])
+
+        // 3. Exact shortID, exact normalized topicKey, and exact normalized title DO match in ContextStore and update in place
+        #expect(
+            await orchestrator.contextStore.activeCard(matchingShortID: "c1", topicKey: nil, query: nil)?.cardID == northwindID
+        )
+        #expect(
+            await orchestrator.contextStore.activeCard(matchingShortID: nil, topicKey: "Northwind Health Competitor!", query: nil)?.cardID == northwindID
+        )
+        #expect(
+            await orchestrator.contextStore.activeCard(matchingShortID: nil, topicKey: nil, query: "Who is Northwind Health?")?.cardID == northwindID
+        )
+
+        // Exact normalized topicKey updates Contoso in place
+        let contosoTopicUpdate = orchestrator.upsertTipCard(
+            targetCardID: nil,
+            topicKey: "The Contoso Health Competitor!",
+            newTip: TipCard(
+                kind: .research,
+                title: "Contoso Health Pricing",
+                bullets: ["Enterprise volume discount starts at 500 seats."]
+            )
+        )
+        #expect(contosoTopicUpdate.id == contosoID)
+        #expect(contosoTopicUpdate.revision == 2)
+        #expect(orchestrator.tips.count == 2)
+        #expect(contosoTopicUpdate.bullets.contains("Raised $42M Series B focused on regional clinics."))
+        #expect(contosoTopicUpdate.bullets.contains("Enterprise volume discount starts at 500 seats."))
+
+        // Exact normalized title updates Northwind in place (even with topicKey: nil)
+        let northwindTitleUpdate = orchestrator.upsertTipCard(
+            targetCardID: nil,
+            topicKey: nil,
+            newTip: TipCard(
+                kind: .research,
+                title: "The Northwind Health!",
+                bullets: ["Partnered with 14 regional lab networks."]
+            )
+        )
+        #expect(northwindTitleUpdate.id == northwindID)
+        #expect(northwindTitleUpdate.revision == 2)
+        #expect(orchestrator.tips.count == 2)
+        #expect(northwindTitleUpdate.bullets.contains("Founded in 2021; $18M Series A."))
+        #expect(northwindTitleUpdate.bullets.contains("Partnered with 14 regional lab networks."))
+
+        // 4. Worker-redirected update_card_id merge (targetCardID != nil, preserveExistingContent: true) preserves prior bullets
+        let redirectedTip = TipCard(
+            kind: .research,
+            title: "Northwind Health Recent Funding",
+            bullets: [
+                "Founded in 2021; $18M Series A.", // duplicate (must not double-insert)
+                "Expanded into 12 US states in Q1."
+            ],
+            detail: "Follow-up expansion note.",
+            sources: ["Q1 Expansion Brief"],
+            links: [CardLink(label: "Expansion Note", urlString: "https://docs.example.com/northwind-q1", kind: .web)],
+            topicKey: "northwind-health-competitor"
+        )
+        let redirectedMerged = orchestrator.upsertTipCard(
+            targetCardID: northwindID,
+            topicKey: "northwind-health-competitor",
+            newTip: redirectedTip,
+            preserveExistingContent: true
+        )
+        #expect(redirectedMerged.id == northwindID)
+        #expect(redirectedMerged.revision == 3)
+        #expect(orchestrator.tips.count == 2)
+        #expect(redirectedMerged.bullets == [
+            "Founded in 2021; $18M Series A.",
+            "Offers direct-to-employer diagnostic panels.",
+            "Partnered with 14 regional lab networks.",
+            "Expanded into 12 US states in Q1."
+        ])
+        #expect(redirectedMerged.detail?.contains("Initial Northwind Health overview.") == true)
+        #expect(redirectedMerged.detail?.contains("Follow-up expansion note.") == true)
+        #expect(redirectedMerged.links.count == 2)
+        #expect(redirectedMerged.sources == ["Northwind Press Release", "Q1 Expansion Brief"])
+    }
+
+    @Test("CallContextStore renders [C1 vN] 3-bullet active cards index and EXISTING_CARDS compact directory")
+    func v131ActiveCardsIndexAndCompactDirectory() async {
+        let store = CallContextStore()
+        #expect(await store.renderActiveCardsIndex().isEmpty)
+        #expect(await store.renderCompactCardDirectory().isEmpty)
+
+        let card1 = TipCard(
+            kind: .research,
+            title: "Northwind Health",
+            bullets: [
+                "Bullet one for Northwind.",
+                "Bullet two for Northwind.",
+                "Bullet three for Northwind.",
+                "Bullet four should be omitted from index."
+            ],
+            topicKey: "northwind-health-competitor",
+            revision: 3
+        )
+        let card2 = TipCard(
+            kind: .research,
+            title: "Contoso Health",
+            bullets: ["Series B competitor in regional clinics."],
+            topicKey: "contoso-health-competitor",
+            revision: 1
+        )
+        let id1 = await store.registerOrUpdateActiveCard(card1)
+        let id2 = await store.registerOrUpdateActiveCard(card2)
+        #expect(id1 == "C1")
+        #expect(id2 == "C2")
+
+        // renderActiveCardsIndex() shows [C1 vN] revision and up to 3 bullets
+        let index = await store.renderActiveCardsIndex()
+        #expect(index.contains("ACTIVE_CARDS"))
+        #expect(index.contains(#"[C1 v3] topic="northwind-health-competitor" | "Northwind Health""#))
+        #expect(index.contains(#"[C2 v1] topic="contoso-health-competitor" | "Contoso Health""#))
+        #expect(index.contains("Bullet one for Northwind."))
+        #expect(index.contains("Bullet two for Northwind."))
+        #expect(index.contains("Bullet three for Northwind."))
+        #expect(!index.contains("Bullet four should be omitted from index."))
+
+        // renderCompactCardDirectory() outputs EXISTING_CARDS directory and respects maxCards
+        let directory = await store.renderCompactCardDirectory()
+        #expect(directory.contains("EXISTING_CARDS"))
+        #expect(directory.contains(#""update_card_id""#))
+        #expect(directory.contains(#"[C1] "Northwind Health" (topic="northwind-health-competitor")"#))
+        #expect(directory.contains(#"[C2] "Contoso Health" (topic="contoso-health-competitor")"#))
+        #expect(!directory.contains("Bullet one for Northwind."))
+
+        let cappedDirectory = await store.renderCompactCardDirectory(maxCards: 1)
+        #expect(!cappedDirectory.contains("[C1]"))
+        #expect(cappedDirectory.contains("[C2]"))
+        #expect(await store.renderCompactCardDirectory(maxCards: 0).isEmpty)
+    }
+
+    @Test("PromptTemplates v1.3.1 decodes update_card_id, injects activeCardsDirectory, and enforces pre-call and coach guards")
+    func v131PromptTemplatesAndWorkerRedirectDecoding() throws {
+        // 1. ResearchWorkerOutput decodes "update_card_id" (string, null, and omitted)
+        let redirectJSON = """
+        {
+          "found": true,
+          "update_card_id": "C2",
+          "topic_key": "northwind-health-competitor",
+          "title": "Northwind Health Expansion",
+          "bullets": ["Expanded into 12 US states."],
+          "context_fact": "Northwind Health expanded into 12 US states."
+        }
+        """
+        let decodedRedirect = try #require(PromptTemplates.decodeJSON(ResearchWorkerOutput.self, from: redirectJSON))
+        #expect(decodedRedirect.found == true)
+        #expect(decodedRedirect.updateCardID == "C2")
+        #expect(decodedRedirect.topicKey == "northwind-health-competitor")
+
+        let nullRedirectJSON = """
+        {
+          "found": true,
+          "update_card_id": null,
+          "topic_key": "contoso-health-competitor",
+          "title": "Contoso Health",
+          "bullets": ["Series B competitor."],
+          "context_fact": "Contoso Health is a Series B competitor."
+        }
+        """
+        let decodedNull = try #require(PromptTemplates.decodeJSON(ResearchWorkerOutput.self, from: nullRedirectJSON))
+        #expect(decodedNull.updateCardID == nil)
+
+        let omittedRedirect = try #require(PromptTemplates.decodeJSON(ResearchWorkerOutput.self, from: #"{"found": false}"#))
+        #expect(omittedRedirect.updateCardID == nil)
+
+        // 2. researchWorkerPrompt injects activeCardsDirectory ONLY when existingCard == nil
+        let directory = """
+        EXISTING_CARDS (set "update_card_id" ONLY if your findings are about the exact same entity/topic as one of these cards; distinct companies or topics MUST leave "update_card_id": null):
+        [C1] "Northwind Health" (topic="northwind-health-competitor")
+        """
+        let promptWithDirectory = PromptTemplates.researchWorkerPrompt(
+            query: "Contoso Health funding",
+            reason: "Competitor mentioned",
+            contextDigest: "Discussed regional healthcare competitors",
+            existingCard: nil,
+            activeCardsDirectory: directory
+        )
+        #expect(promptWithDirectory.contains("EXISTING_CARDS"))
+        #expect(promptWithDirectory.contains(#"[C1] "Northwind Health""#))
+        #expect(promptWithDirectory.contains(#""update_card_id": "C1"|null"#))
+        #expect(promptWithDirectory.contains("distinct companies or topics MUST use `\"update_card_id\": null`"))
+
+        let promptWithoutDirectory = PromptTemplates.researchWorkerPrompt(
+            query: "Contoso Health funding",
+            reason: "Competitor mentioned",
+            contextDigest: "Discussed regional healthcare competitors",
+            existingCard: nil,
+            activeCardsDirectory: "   "
+        )
+        #expect(!promptWithoutDirectory.contains("EXISTING_CARDS"))
+        #expect(!promptWithoutDirectory.contains("update_card_id"))
+
+        let existingSummary = CallContextStore.ActiveCardSummary(
+            shortID: "C1",
+            cardID: UUID(),
+            topicKey: "northwind-health-competitor",
+            title: "Northwind Health",
+            bullets: ["Founded in 2021; $18M Series A."],
+            links: [],
+            revision: 1
+        )
+        let promptWithExistingCard = PromptTemplates.researchWorkerPrompt(
+            query: "Northwind Health Q1 expansion",
+            reason: "Follow-up",
+            contextDigest: "Discussed Northwind Health",
+            existingCard: existingSummary,
+            activeCardsDirectory: directory
+        )
+        #expect(promptWithExistingCard.contains("EXISTING CARD TO UPDATE IN PLACE"))
+        #expect(!promptWithExistingCard.contains("EXISTING_CARDS"))
+        #expect(!promptWithExistingCard.contains("update_card_id"))
+
+        // 3. preCallBriefSystem includes ZERO GUESSING ON EXTERNAL ENTITIES + conditional WebSearch
+        var briefWebOn = AppSettings.default
+        briefWebOn.userDisplayName = "Alice"
+        briefWebOn.allowWebSearch = true
+
+        var briefWebOff = briefWebOn
+        briefWebOff.allowWebSearch = false
+
+        let briefSysWebOn = PromptTemplates.preCallBriefSystem(settings: briefWebOn)
+        #expect(briefSysWebOn.contains("ZERO GUESSING ON EXTERNAL ENTITIES"))
+        #expect(briefSysWebOn.contains("run `WebSearch` in parallel on Turn 1 before emitting the dossier"))
+
+        let briefSysWebOff = PromptTemplates.preCallBriefSystem(settings: briefWebOff)
+        #expect(briefSysWebOff.contains("ZERO GUESSING ON EXTERNAL ENTITIES"))
+        #expect(briefSysWebOff.contains("omit unverified claims rather than inventing what they do"))
+        #expect(!briefSysWebOff.contains("run `WebSearch` in parallel on Turn 1 before emitting the dossier"))
+
+        // 4. fastCoachSystem includes ANTI-PARROTING and ON-THESIS GUARD, omitting <USER_PROFILE> when userContext is empty
+        var coachWithProfile = AppSettings.default
+        coachWithProfile.userDisplayName = "Alice"
+        coachWithProfile.userContext = "CEO of Acme Corp, building CloudDB."
+
+        var coachEmptyProfile = coachWithProfile
+        coachEmptyProfile.userContext = ""
+
+        let coachSysWithProfile = PromptTemplates.fastCoachSystem(settings: coachWithProfile)
+        #expect(coachSysWithProfile.contains("ANTI-PARROTING"))
+        #expect(coachSysWithProfile.contains("ON-THESIS GUARD"))
+        #expect(coachSysWithProfile.contains("`<USER_PROFILE>`"))
+        #expect(coachSysWithProfile.contains("<USER_PROFILE>\n"))
+
+        let coachSysEmptyProfile = PromptTemplates.fastCoachSystem(settings: coachEmptyProfile)
+        #expect(coachSysEmptyProfile.contains("ANTI-PARROTING"))
+        #expect(coachSysEmptyProfile.contains("ON-THESIS GUARD"))
+        #expect(coachSysEmptyProfile.contains("Alice's stated role, company, or business model"))
+        #expect(!coachSysEmptyProfile.contains("<USER_PROFILE>"))
     }
 }
