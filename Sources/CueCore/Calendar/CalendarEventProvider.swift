@@ -542,10 +542,29 @@ public final class CalendarEventProvider: @unchecked Sendable {
     }
 
     public static func requestAccess() async -> Bool {
+        let beforeStatus = authorizationStatus()
         let store = EKEventStore()
         do {
-            return try await store.requestFullAccessToEvents()
+            let granted = try await store.requestFullAccessToEvents()
+            let afterStatus = authorizationStatus()
+            if granted {
+                CueLogger.shared.info(
+                    "calendar",
+                    "Apple Calendar full access granted (before=\(beforeStatus.rawValue), after=\(afterStatus.rawValue))"
+                )
+            } else {
+                CueLogger.shared.warn(
+                    "calendar",
+                    "Apple Calendar full access not granted (before=\(beforeStatus.rawValue), after=\(afterStatus.rawValue))"
+                )
+            }
+            return granted
         } catch {
+            let afterStatus = authorizationStatus()
+            CueLogger.shared.warn(
+                "calendar",
+                "Apple Calendar access request failed: \(error.localizedDescription) (before=\(beforeStatus.rawValue), after=\(afterStatus.rawValue))"
+            )
             return false
         }
     }

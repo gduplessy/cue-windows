@@ -12,6 +12,7 @@ struct SettingsView: View {
 
     @State private var showAdvanced = false
     @State private var isRequestingCalendarAccess = false
+    @State private var calendarAccessFeedback: String?
     @State private var memoryStats: MemoryVaultStats?
     @State private var isCompactingMemory = false
     @State private var memoryActionMessage: String?
@@ -48,6 +49,7 @@ struct SettingsView: View {
             refreshReadiness()
         }
         .onChange(of: settingsStore.settings.useAppleCalendar) { _, _ in
+            calendarAccessFeedback = nil
             refreshReadiness()
         }
         .onChange(of: settingsStore.settings.memoryDirectory) { _, _ in
@@ -246,25 +248,48 @@ struct SettingsView: View {
     @ViewBuilder
     private var calendarPermissionRow: some View {
         if readiness.calendar == .pending {
-            HStack(spacing: 8) {
-                Image(systemName: "calendar.badge.plus")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text("Allow macOS Calendar access to match active meetings automatically.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button("Grant Calendar Access") {
-                    guard !isRequestingCalendarAccess else { return }
-                    isRequestingCalendarAccess = true
-                    Task {
-                        _ = await CalendarEventProvider.requestAccess()
-                        isRequestingCalendarAccess = false
-                        refreshReadiness()
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Image(systemName: "calendar.badge.plus")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text("Allow macOS Calendar access to match active meetings automatically.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Grant Calendar Access") {
+                        guard !isRequestingCalendarAccess else { return }
+                        isRequestingCalendarAccess = true
+                        calendarAccessFeedback = nil
+                        Task {
+                            let granted = await CalendarEventProvider.requestAccess()
+                            isRequestingCalendarAccess = false
+                            refreshReadiness()
+                            if !granted && readiness.calendar == .pending {
+                                calendarAccessFeedback = "macOS didn't show a Calendar prompt. Enable Cue in System Settings → Privacy & Security → Calendars."
+                            }
+                        }
+                    }
+                    .controlSize(.small)
+                    .disabled(isRequestingCalendarAccess)
+                }
+
+                if let calendarAccessFeedback {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                        Text(calendarAccessFeedback)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Open Calendar Privacy") {
+                            SystemReadinessSnapshot.openCalendarPrivacySettings()
+                        }
+                        .buttonStyle(.link)
+                        .controlSize(.small)
                     }
                 }
-                .controlSize(.small)
-                .disabled(isRequestingCalendarAccess)
             }
         } else if readiness.calendar == .needsAttention {
             HStack(spacing: 8) {
@@ -786,6 +811,9 @@ struct SettingsView: View {
 
     private func refreshReadiness() {
         readiness = SystemReadinessSnapshot.evaluate(settings: settingsStore.settings)
+        if readiness.calendar != .pending {
+            calendarAccessFeedback = nil
+        }
     }
 
     private var memoryStatsSummary: String {

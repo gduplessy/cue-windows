@@ -34,9 +34,13 @@ jobs:
       - name: Build release app bundle and archive
         run: ./scripts/build-app.sh release --zip --checksums
 
-      - name: Verify code signature and Info.plist
+      - name: Verify code signature, entitlements, and Info.plist
         run: |
           codesign --verify --deep --strict build/Cue.app
+          ENTITLEMENTS_XML="$(codesign -d --entitlements - --xml build/Cue.app)"
+          echo "$ENTITLEMENTS_XML"
+          echo "$ENTITLEMENTS_XML" | grep -q "com.apple.security.personal-information.calendars"
+          echo "$ENTITLEMENTS_XML" | grep -q "com.apple.security.device.audio-input"
           plutil -lint build/Cue.app/Contents/Info.plist
           cat build/SHA256SUMS.txt
 
