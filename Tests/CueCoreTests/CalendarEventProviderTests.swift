@@ -454,4 +454,77 @@ struct CalendarEventProviderTests {
         let endedBlock = soloMeeting.formattedPromptBlock(now: afterEnd, timeZone: tz)
         #expect(endedBlock.contains("[ended 5m ago]"))
     }
+
+    @Test("CalendarFetchResult preserves status, meeting, candidateCount, and Equatable semantics")
+    func calendarFetchResultInitializationAndEquality() {
+        let tz = TimeZone(identifier: "UTC")!
+        let start = Self.makeDate(year: 2026, month: 5, day: 14, hour: 17, minute: 0, timeZone: tz)
+        let end = Self.makeDate(year: 2026, month: 5, day: 14, hour: 17, minute: 30, timeZone: tz)
+
+        let meeting = CalendarMeetingContext(
+            title: "Northwind Architecture Review",
+            calendarName: "Work",
+            startDate: start,
+            endDate: end,
+            attendees: [
+                CalendarAttendee(name: "Alice Smith", email: "alice@northwind.io", isOrganizer: true)
+            ]
+        )
+
+        let authorizedMatched = CalendarFetchResult(
+            status: .authorized,
+            meeting: meeting,
+            candidateCount: 3
+        )
+        let authorizedMatchedCopy = CalendarFetchResult(
+            status: .authorized,
+            meeting: meeting,
+            candidateCount: 3
+        )
+        let authorizedMatchedDifferentCount = CalendarFetchResult(
+            status: .authorized,
+            meeting: meeting,
+            candidateCount: 2
+        )
+        let authorizedUnmatched = CalendarFetchResult(
+            status: .authorized,
+            meeting: nil,
+            candidateCount: 0
+        )
+        let notDetermined = CalendarFetchResult(
+            status: .notDetermined,
+            meeting: nil,
+            candidateCount: 0
+        )
+        let denied = CalendarFetchResult(
+            status: .denied,
+            meeting: nil,
+            candidateCount: 0
+        )
+
+        #expect(authorizedMatched.status == .authorized)
+        #expect(authorizedMatched.meeting == meeting)
+        #expect(authorizedMatched.candidateCount == 3)
+        #expect(authorizedMatched == authorizedMatchedCopy)
+        #expect(authorizedMatched != authorizedMatchedDifferentCount)
+
+        #expect(authorizedUnmatched.status == .authorized)
+        #expect(authorizedUnmatched.meeting == nil)
+        #expect(authorizedUnmatched.candidateCount == 0)
+        #expect(authorizedUnmatched != authorizedMatched)
+
+        #expect(notDetermined.status == .notDetermined)
+        #expect(notDetermined.meeting == nil)
+        #expect(notDetermined.candidateCount == 0)
+        #expect(notDetermined == CalendarFetchResult(status: .notDetermined, meeting: nil, candidateCount: 0))
+
+        #expect(denied.status == .denied)
+        #expect(denied.meeting == nil)
+        #expect(denied.candidateCount == 0)
+        #expect(denied == CalendarFetchResult(status: .denied, meeting: nil, candidateCount: 0))
+
+        #expect(authorizedUnmatched != notDetermined)
+        #expect(authorizedUnmatched != denied)
+        #expect(notDetermined != denied)
+    }
 }

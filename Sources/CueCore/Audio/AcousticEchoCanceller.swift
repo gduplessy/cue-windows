@@ -34,8 +34,9 @@ public struct AECStats: Sendable, Equatable {
 ///   frames arriving slightly after microphone buffers due to Core Audio timer/tap jitter remain causal.
 /// - **80 Hz high-pass DC/rumble filter** on both reference and microphone paths.
 /// - **Double-Talk Detector (DTD)** protecting near-end speech from filter corruption or cancellation.
-/// - **Spectral Residual Echo Suppressor (Wiener post-filter)** with 50% Hann overlap-add,
-///   temporal gain smoothing (`alpha = 0.6`), and a natural floor (`0.08`).
+/// - **Deep Spectral Residual Echo Suppressor (Wiener post-filter)** with 50% Hann overlap-add,
+///   nonlinear/reverb-tail echo modeling, a `-46 dB` (`0.005`) far-end-only floor with 80 ms hangover,
+///   and fast-attack gain release during double-talk / near-end barge-in.
 public final class AcousticEchoCanceller: @unchecked Sendable {
     public static let processingSampleRate: Double = 16_000
     public static let hopSize: Int = 128
@@ -65,6 +66,11 @@ public final class AcousticEchoCanceller: @unchecked Sendable {
 
     // Live-stream synchronization headroom (~100 ms) before snapping stale cursor to live reference
     private static let maxLiveLeadSamples: Int = 1600
+
+    // Deep residual echo suppressor tuning (far-end-only vs double-talk)
+    private static let farEndHangoverDurationHops: Int = 10 // 80 ms reverb-tail hangover at 8 ms/hop
+    private static let farEndOnlyGainFloor: Float = 0.005   // -46 dB deep suppression floor
+    private static let farEndOnlyOverSub: Float = 2.8       // over-subtraction for nonlinear/reverb residuals
 
     /// Configured causal microphone alignment delay in 16 kHz samples.
     public let micAlignmentDelaySamples: Int
@@ -184,8 +190,12 @@ public final class AcousticEchoCanceller: @unchecked Sendable {
     private var postOutBlock: [Float]
     private var postSmoothErrPower: [Float]
     private var postSmoothEchoPower: [Float]
+    private var postReverbEchoPower: [Float]
     private var postGainSmooth: [Float]
     private var residualLeakage: Float = 0.25
+    private var echoPathPowerGain: Float = 0.25
+    private var reverbTailEnvelope: Float = 0
+    private var farEndHangoverHops: Int = 0
 
     // Telemetry state
     private var framesProcessed: Int = 0
@@ -281,6 +291,7 @@ public final class AcousticEchoCanceller: @unchecked Sendable {
         self.postOutBlock = [Float](repeating: 0, count: n)
         self.postSmoothErrPower = [Float](repeating: 0, count: bins)
         self.postSmoothEchoPower = [Float](repeating: 0, count: bins)
+        self.postReverbEchoPower = [Float](repeating: 0, count: bins)
         self.postGainSmooth = [Float](repeating: 1.0, count: bins)
 
         self.outputFormat = AVAudioFormat(
@@ -338,9 +349,10 @@ public final class AcousticEchoCanceller: @unchecked Sendable {
         defer { lock.unlock() }
 
         let erle: Double
-        if erleSampleCount > 0 && erleMicAvg > 1e-12 {
-            let ratio = (erleMicAvg + 1e-12) / (erleOutAvg + 1e-12)
-            erle = max(0.0, min(60.0, 10.0 * log10(ratio)))
+        if erleSampleCount > 0 && erleMicAvg.isFinite && erleOutAvg.isFinite && erleMicAvg > 1e-12 {
+            let ratio = (erleMicAvg + 1e-12) / (max(0.0, erleOutAvg) + 1e-12)
+            let rawDB = 10.0 * log10(ratio)
+            erle = rawDB.isFinite ? max(0.0, min(60.0, rawDB)) : 0.0
         } else {
             erle = 0.0
         }
@@ -398,8 +410,12 @@ public final class AcousticEchoCanceller: @unchecked Sendable {
         olaTail.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
         postSmoothErrPower.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
         postSmoothEchoPower.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
+        postReverbEchoPower.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
         postGainSmooth.withUnsafeMutableBufferPointer { $0.update(repeating: 1.0) }
         residualLeakage = 0.25
+        echoPathPowerGain = 0.25
+        reverbTailEnvelope = 0
+        farEndHangoverHops = 0
 
         framesProcessed = 0
         farEndActiveFrames = 0
@@ -532,11 +548,14 @@ public final class AcousticEchoCanceller: @unchecked Sendable {
         refCursor = currentRefEnd
 
         // 2. Periodically run automatic acoustic delay estimator across internal lag window (0...280 ms+)
+        // Freeze locked delay during active double-talk so near-end speech cannot hijack bulk delay and reset PBFDAF.
         hopsSinceDelayEstimate += 1
         let delayInterval = delayLocked ? 24 : 8
         if framesProcessed >= 8 && hopsSinceDelayEstimate >= delayInterval && refWriteCount >= hop {
             hopsSinceDelayEstimate = 0
-            updateDelayEstimateLocked(currentRefEndSample: currentRefEnd)
+            if !(delayLocked && doubleTalkProb > 0.25) {
+                updateDelayEstimateLocked(currentRefEndSample: currentRefEnd)
+            }
         }
 
         // 3. Gather 256-sample aligned reference block: [prevHop, currHop] at bulkDelaySamples
@@ -560,6 +579,10 @@ public final class AcousticEchoCanceller: @unchecked Sendable {
             if e > maxRecentRefHopEnergy { maxRecentRefHopEnergy = e }
         }
         let farEndActive = totalRefWindowEnergy > 1e-6
+        let inFarEndHangover = !farEndActive && farEndHangoverHops > 0
+        if farEndActive {
+            farEndHangoverHops = Self.farEndHangoverDurationHops
+        }
 
         // 4. Forward FFT of aligned reference block & push into partition history ring
         fft256.forward(time: refBlockTime, real: &xCurrReal, imag: &xCurrImag)
@@ -650,19 +673,37 @@ public final class AcousticEchoCanceller: @unchecked Sendable {
             convergedFrames = min(10_000, convergedFrames + 1)
         }
 
+        var hangoverSuppressActive = inFarEndHangover
         let instDoubleTalk: Float
         if !farEndActive {
-            instDoubleTalk = micEnergy > 1e-7 ? 1.0 : 0.0
+            reverbTailEnvelope *= 0.86
+            if inFarEndHangover {
+                // During post-utterance reverb hangover, break immediately if near-end speech exceeds decaying reverb tail
+                let bargeInThreshold = max(Float(1e-6), 2.5 * reverbTailEnvelope)
+                if micEnergy > bargeInThreshold {
+                    instDoubleTalk = 1.0
+                    farEndHangoverHops = 0
+                    hangoverSuppressActive = false
+                } else {
+                    instDoubleTalk = 0.0
+                    farEndHangoverHops -= 1
+                }
+            } else {
+                instDoubleTalk = micEnergy > 1e-7 ? 1.0 : 0.0
+            }
         } else if convergedFrames >= 8 && smoothYMainEnergy > 1e-8 {
             // Converged regime:
-            // - During echo-only convergence, yMain is strongly correlated with mic (instRho2 -> 1.0)
-            //   even while eMainEnergy is still shrinking.
-            // - During double-talk (mic = echo + nearEnd), unexplained near-end energy simultaneously
-            //   raises eMainEnergy relative to yMainEnergy AND drops instRho2 below ~0.70.
-            let ratioEvidence = max(0.0, min(1.0, (eMainEnergy - 0.20 * yMainEnergy) / (eMainEnergy + yMainEnergy + 1e-8)))
-            let corrEvidence = max(0.0, min(1.0, (0.76 - instRho2) / 0.45))
-            if eMainEnergy > 0.30 * yMainEnergy && instRho2 < 0.72 {
-                instDoubleTalk = min(1.0, max(corrEvidence, 0.55 * ratioEvidence + 0.55 * corrEvidence))
+            // - During echo-only speech (including nonlinear speaker distortion & room reverb),
+            //   yMain correlates strongly with mic (instRho2 >= ~0.90) and eMain stays within the echo/reverb envelope.
+            // - During double-talk (mic = echo + nearEnd), uncorrelated near-end energy simultaneously
+            //   pushes eMainEnergy above both yMain and the echo-derived reverb tail envelope while dropping instRho2.
+            let expectedReverbGuard = 2.0 * reverbTailEnvelope
+            let ratioEvidence = max(0.0, min(1.0, (eMainEnergy - 0.10 * yMainEnergy) / (eMainEnergy + 0.40 * yMainEnergy + 1e-8)))
+            let corrEvidence = max(0.0, min(1.0, (0.88 - instRho2) / 0.35))
+            let standardDoubleTalk = eMainEnergy > max(0.16 * yMainEnergy, expectedReverbGuard) && instRho2 < 0.85
+            let strongBargeIn = eMainEnergy > max(0.45 * yMainEnergy, 2.2 * reverbTailEnvelope) && instRho2 < 0.78
+            if standardDoubleTalk || strongBargeIn {
+                instDoubleTalk = min(1.0, max(0.45, max(corrEvidence, 0.60 * ratioEvidence + 0.65 * corrEvidence)))
             } else {
                 instDoubleTalk = 0.0
             }
@@ -675,11 +716,11 @@ public final class AcousticEchoCanceller: @unchecked Sendable {
             }
         }
 
-        // Fast attack, moderate release so local speech syllables never corrupt weights or get clipped
+        // Fast attack on near-end speech / barge-in (~8 ms), smooth release (~110 ms) to bridge inter-syllable dips
         if instDoubleTalk > doubleTalkProb {
-            doubleTalkProb = 0.35 * doubleTalkProb + 0.65 * instDoubleTalk
+            doubleTalkProb = 0.15 * doubleTalkProb + 0.85 * instDoubleTalk
         } else {
-            doubleTalkProb = 0.86 * doubleTalkProb + 0.14 * instDoubleTalk
+            doubleTalkProb = 0.90 * doubleTalkProb + 0.10 * instDoubleTalk
         }
 
         // 8. Two-path adaptive weight updates (when far-end is active)
@@ -753,26 +794,47 @@ public final class AcousticEchoCanceller: @unchecked Sendable {
 
         // 9. Spectral Residual Echo Suppressor (Wiener post-filter with 50% Hann OLA)
         var echoHopForPost = [Float](repeating: 0, count: hop)
+        var activeEchoE: Float = 0
         if chosenEchoSliceStart >= 0 {
             if useShadowForOutput {
-                for i in 0..<hop { echoHopForPost[i] = yShadowTime[hop + i] }
+                for i in 0..<hop {
+                    let v = yShadowTime[hop + i]
+                    echoHopForPost[i] = v
+                    activeEchoE += v * v
+                }
             } else {
-                for i in 0..<hop { echoHopForPost[i] = yMainTime[hop + i] }
+                for i in 0..<hop {
+                    let v = yMainTime[hop + i]
+                    echoHopForPost[i] = v
+                    activeEchoE += v * v
+                }
             }
         }
 
-        // Adapt empirical residual leakage factor during confirmed echo-only single-talk
-        if farEndActive && doubleTalkProb < 0.25 && yMainEnergy > 1e-7 {
+        // Track far-end-derived reverb tail envelope (immune to near-end speech poisoning)
+        if farEndActive {
+            let predictedResidualE = residualLeakage * activeEchoE
+            reverbTailEnvelope = max(predictedResidualE, 0.88 * reverbTailEnvelope)
+        }
+
+        // Adapt empirical residual leakage and echo path gain only during high-confidence echo-only single-talk
+        if farEndActive && instDoubleTalk < 0.10 && doubleTalkProb < 0.15 && instRho2 > 0.85 && activeEchoE > 1e-7 {
             let activeErrE = useShadowForOutput ? eShadowEnergy : eMainEnergy
-            let measuredLeak = min(0.65, max(0.06, activeErrE / (yMainEnergy + 1e-8)))
-            residualLeakage = 0.92 * residualLeakage + 0.08 * measuredLeak
+            let measuredLeak = min(0.85, max(0.08, activeErrE / (activeEchoE + 1e-8)))
+            residualLeakage = 0.90 * residualLeakage + 0.10 * measuredLeak
+            if totalRefWindowEnergy > 1e-7 {
+                let avgRefHopEnergy = totalRefWindowEnergy / Float(pCount)
+                let measuredPathGain = min(4.0, max(0.02, activeEchoE / (avgRefHopEnergy + 1e-8)))
+                echoPathPowerGain = 0.90 * echoPathPowerGain + 0.10 * measuredPathGain
+            }
         }
 
         let startOutCount = output.count
+        let suppressActive = farEndActive || hangoverSuppressActive
         applyWienerPostFilterLocked(
             currErrHop: chosenErr,
             currEchoHop: echoHopForPost,
-            farEndActive: farEndActive,
+            suppressActive: suppressActive,
             output: &output
         )
 
@@ -889,7 +951,7 @@ public final class AcousticEchoCanceller: @unchecked Sendable {
     private func applyWienerPostFilterLocked(
         currErrHop: [Float],
         currEchoHop: [Float],
-        farEndActive: Bool,
+        suppressActive: Bool,
         output: inout [Float]
     ) {
         let hop = Self.hopSize
@@ -906,14 +968,11 @@ public final class AcousticEchoCanceller: @unchecked Sendable {
         fft256.forward(time: postErrBlock, real: &postErrReal, imag: &postErrImag)
         fft256.forward(time: postEchoBlock, real: &postEchoReal, imag: &postEchoImag)
 
-        let gainFloorBase: Float = 0.08
-        let overSub: Float = 1.6
-        let smoothAlpha: Float = 0.6
+        // Scale PBFDAF rectangular reference power into Hann-windowed echo-power units (Hann mean-square = 0.375)
+        let invPartitions = 1.0 / Float(Self.partitionCount)
+        let hannRefScale: Float = 0.375 * echoPathPowerGain
 
-        // Scale back suppression smoothly during double-talk so local voice stays natural & full-energy
-        let dtSuppressScale: Float = max(0.0, 1.0 - 0.90 * doubleTalkProb)
-        let effectiveFloor: Float = min(0.95, gainFloorBase + 0.80 * doubleTalkProb)
-
+        var reverbSum: Float = 0
         for k in 0..<bins {
             let er = postErrReal[k]
             let ei = postErrImag[k]
@@ -922,25 +981,75 @@ public final class AcousticEchoCanceller: @unchecked Sendable {
 
             let ePow = er * er + ei * ei
             let yPow = yr * yr + yi * yi
-            postSmoothErrPower[k] = 0.5 * postSmoothErrPower[k] + 0.5 * ePow
-            postSmoothEchoPower[k] = 0.5 * postSmoothEchoPower[k] + 0.5 * yPow
+            postSmoothErrPower[k] = 0.50 * postSmoothErrPower[k] + 0.50 * ePow
+            postSmoothEchoPower[k] = 0.50 * postSmoothEchoPower[k] + 0.50 * yPow
 
+            // Track fast-attack, slow-decay echo + far-end spectral envelope for nonlinear/reverb-tail suppression
+            let scaledRefPow = powerSmooth[k] * invPartitions * hannRefScale
+            let instEchoRef = max(yPow, scaledRefPow)
+            let prevReverb = postReverbEchoPower[k]
+            let nextReverb: Float
+            if instEchoRef > prevReverb {
+                nextReverb = 0.45 * prevReverb + 0.55 * instEchoRef
+            } else {
+                nextReverb = 0.88 * prevReverb + 0.12 * instEchoRef
+            }
+            postReverbEchoPower[k] = nextReverb
+            reverbSum += nextReverb
+        }
+        let meanReverbEchoPow = reverbSum / Float(bins)
+
+        // Separate far-end-only (deep -46 dB floor) from double-talk / near-end speech (fast transparent release)
+        let dtBlend: Float = min(1.0, max(0.0, (doubleTalkProb - 0.12) / 0.38))
+        let dtSuppressScale: Float = max(0.0, 1.0 - 0.95 * dtBlend)
+
+        let effectiveFloor: Float
+        if doubleTalkProb <= 0.12 {
+            effectiveFloor = Self.farEndOnlyGainFloor // 0.005 (-46 dB)
+        } else if doubleTalkProb < 0.25 {
+            let t = (doubleTalkProb - 0.12) / 0.13
+            effectiveFloor = Self.farEndOnlyGainFloor + t * (0.20 - Self.farEndOnlyGainFloor)
+        } else {
+            let t = min(1.0, (doubleTalkProb - 0.25) / 0.30)
+            effectiveFloor = 0.20 + t * (0.98 - 0.20)
+        }
+
+        // Asymmetric temporal gain smoothing:
+        // - Fast attack on double-talk / near-end speech so local barge-in is never clipped or muffled
+        // - Smooth release into deep suppression to prevent clicks or musical noise
+        let alphaDown: Float = 0.52
+        let alphaUp: Float = doubleTalkProb >= 0.25 ? 0.12 : 0.35
+
+        for k in 0..<bins {
             let rawGain: Float
-            if !farEndActive {
+            if !suppressActive {
                 rawGain = 1.0
             } else {
                 let pe = postSmoothErrPower[k]
                 let py = postSmoothEchoPower[k]
-                let residualEst = residualLeakage * py * overSub * dtSuppressScale
+                let pr = postReverbEchoPower[k]
+                let localPrev = k > 0 ? postReverbEchoPower[k - 1] : pr
+                let localNext = k + 1 < bins ? postReverbEchoPower[k + 1] : pr
+                let localReverb = 0.20 * localPrev + 0.60 * pr + 0.20 * localNext
+
+                // Model nonlinear speaker harmonics (2nd/3rd order) and broadband intermodulation/reverb tail
+                let subHarm2 = k >= 2 ? postReverbEchoPower[k >> 1] : 0
+                let subHarm3 = k >= 3 ? postReverbEchoPower[k / 3] : 0
+                let nonlinearEcho = 0.85 * meanReverbEchoPow + 0.30 * subHarm2 + 0.45 * subHarm3
+
+                let combinedEcho = max(py, localReverb) + nonlinearEcho
+                let residualEst = residualLeakage * combinedEcho * Self.farEndOnlyOverSub * dtSuppressScale
                 let wiener = (pe - residualEst) / (pe + 1e-10)
                 rawGain = max(effectiveFloor, min(1.0, wiener))
             }
 
-            let g = smoothAlpha * postGainSmooth[k] + (1.0 - smoothAlpha) * rawGain
+            let prevGain = postGainSmooth[k]
+            let alpha = rawGain > prevGain ? alphaUp : alphaDown
+            let g = alpha * prevGain + (1.0 - alpha) * rawGain
             postGainSmooth[k] = g
 
-            postErrReal[k] = er * g
-            postErrImag[k] = ei * g
+            postErrReal[k] *= g
+            postErrImag[k] *= g
         }
         postErrImag[0] = 0
         postErrImag[bins - 1] = 0

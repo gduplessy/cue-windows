@@ -761,4 +761,135 @@ struct AudioAndDetectorTests {
             "Expected post-convergence empirical echo reduction > 20 dB for -15ms late reference arrival, got \(empiricalERLE) dB"
         )
     }
+
+    @Test("AcousticEchoCanceller suppresses nonlinear speaker distortion and multi-tap room reverb by >25 dB while preserving double-talk")
+    func acousticEchoCancellerNonlinearDistortionAndReverbWithDoubleTalk() {
+        let sampleRate: Double = 48_000
+        let echoOnlySeconds: Double = 4.0
+        let doubleTalkSeconds: Double = 1.5
+        let totalSeconds = echoOnlySeconds + doubleTalkSeconds
+        let totalSamples48k = Int(sampleRate * totalSeconds)
+        let echoOnlySamples48k = Int(sampleRate * echoOnlySeconds)
+
+        let farEnd = Self.makeSyntheticSpeechLikeSignal(
+            sampleRate: sampleRate,
+            durationSeconds: totalSeconds,
+            seed: 0xC0FFEE_1330
+        )
+        let nearEndFull = Self.makeSyntheticSpeechLikeSignal(
+            sampleRate: sampleRate,
+            durationSeconds: doubleTalkSeconds,
+            seed: 0xBEEF_1331
+        )
+
+        // Simulate a nonlinear laptop speaker (soft clipping via tanh) feeding a multi-tap
+        // room impulse response (direct path + early reflections + late diffuse reverb tail).
+        let speakerDrive: Float = 2.0
+        let distortedFarEnd: [Float] = farEnd.map { tanhf(speakerDrive * $0) / tanhf(speakerDrive) }
+
+        let roomTaps: [(delayMs: Double, gain: Float)] = [
+            (45.0, 0.42),
+            (58.0, -0.18),
+            (76.0, 0.13),
+            (102.0, -0.09),
+            (135.0, 0.06),
+            (168.0, -0.04)
+        ]
+        let tapOffsets: [(samples: Int, gain: Float)] = roomTaps.map {
+            (Int(sampleRate * ($0.delayMs / 1000.0)), $0.gain)
+        }
+
+        var mic = [Float](repeating: 0, count: totalSamples48k)
+        var nearEndAligned = [Float](repeating: 0, count: totalSamples48k)
+        for i in 0..<totalSamples48k {
+            var echo: Float = 0
+            for tap in tapOffsets where i >= tap.samples {
+                echo += distortedFarEnd[i - tap.samples] * tap.gain
+            }
+            let near: Float
+            if i >= echoOnlySamples48k {
+                let nearIdx = i - echoOnlySamples48k
+                near = nearIdx < nearEndFull.count ? nearEndFull[nearIdx] * 0.75 : 0
+            } else {
+                near = 0
+            }
+            nearEndAligned[i] = near
+            mic[i] = max(-0.98, min(0.98, echo + near))
+        }
+
+        let aec = AcousticEchoCanceller()
+        let chunkSize = 480 // 10 ms at 48 kHz
+        var echoOnlyOutputs: [Float] = []
+        var doubleTalkOutputs: [Float] = []
+        var echoOnlyStats = aec.snapshotStats()
+
+        var offset = 0
+        while offset < totalSamples48k {
+            let end = min(offset + chunkSize, totalSamples48k)
+            let refChunk = Array(farEnd[offset..<end])
+            let micChunk = Array(mic[offset..<end])
+            aec.feedReference(refChunk, sampleRate: sampleRate)
+            let cleaned = aec.processMicrophone(micChunk, sampleRate: sampleRate)
+            if offset < echoOnlySamples48k {
+                echoOnlyOutputs.append(contentsOf: cleaned)
+                if end >= echoOnlySamples48k {
+                    echoOnlyStats = aec.snapshotStats()
+                }
+            } else {
+                doubleTalkOutputs.append(contentsOf: cleaned)
+            }
+            offset = end
+        }
+
+        #expect(echoOnlyStats.framesProcessed > 0)
+        #expect(echoOnlyStats.farEndActiveFrames > 0)
+        #expect(
+            echoOnlyStats.erleDB > 25.0,
+            "Expected ERLE > 25 dB for nonlinear tanh + multi-tap reverb echo, got \(echoOnlyStats.erleDB) dB"
+        )
+
+        // Empirical tail echo reduction over the final 1.0 s of the echo-only convergence phase
+        let tailSamples16k = Int(AcousticEchoCanceller.processingSampleRate * 1.0)
+        let outTail = echoOnlyOutputs.suffix(tailSamples16k)
+        let micTailStart48k = echoOnlySamples48k - Int(sampleRate * 1.0)
+        var rawMicEnergy: Double = 0
+        for i in micTailStart48k..<echoOnlySamples48k {
+            let v = Double(mic[i])
+            rawMicEnergy += v * v
+        }
+        let rawMicMeanPower = rawMicEnergy / Double(echoOnlySamples48k - micTailStart48k)
+
+        var outEnergy: Double = 0
+        for s in outTail {
+            let v = Double(s)
+            outEnergy += v * v
+        }
+        let outMeanPower = outEnergy / Double(outTail.count)
+        let empiricalERLE = 10.0 * log10((rawMicMeanPower + 1e-12) / (outMeanPower + 1e-12))
+        #expect(
+            empiricalERLE > 25.0,
+            "Expected empirical tail echo reduction > 25 dB for nonlinear tanh + multi-tap reverb, got \(empiricalERLE) dB"
+        )
+
+        // Near-end voice must remain cleanly preserved during double-talk
+        func rms(_ values: ArraySlice<Float>) -> Double {
+            guard !values.isEmpty else { return 0 }
+            let sumSq = values.reduce(0.0) { $0 + Double($1) * Double($1) }
+            return sqrt(sumSq / Double(values.count))
+        }
+
+        let nearEndRMS = rms(nearEndAligned[echoOnlySamples48k..<totalSamples48k])
+        let echoOnlyResidualRMS = rms(echoOnlyOutputs.suffix(8_000)) // last 0.5 s of echo-only phase
+        let doubleTalkOutRMS = rms(doubleTalkOutputs.suffix(16_000)) // last 1.0 s of double-talk phase
+
+        #expect(nearEndRMS > 0.05)
+        #expect(
+            doubleTalkOutRMS > nearEndRMS * 0.45,
+            "Expected double-talk output RMS (\(doubleTalkOutRMS)) to preserve near-end RMS (\(nearEndRMS))"
+        )
+        #expect(
+            doubleTalkOutRMS > echoOnlyResidualRMS * 5.0,
+            "Expected double-talk output RMS (\(doubleTalkOutRMS)) >> echo-only residual RMS (\(echoOnlyResidualRMS))"
+        )
+    }
 }

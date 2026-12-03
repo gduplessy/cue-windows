@@ -1789,18 +1789,20 @@ struct OrchestratorAndPromptsTests {
         }
     }
 
-    @Test("fastCoachSystem includes 3-bucket external research triggers and timestamp-aware contradiction guard")
+    @Test("fastCoachSystem uses domain-agnostic Information-Asymmetry research triggers and timestamp-aware contradiction guard")
     func fastCoachSystemExternalResearchTriggersAndContradictionGuard() {
         var settings = AppSettings.default
         settings.userDisplayName = "Alice"
 
         let coachSys = PromptTemplates.fastCoachSystem(settings: settings)
 
-        // 3-bucket live external research triggers
+        // Domain-agnostic Information-Asymmetry Principle external research triggers
         #expect(coachSys.contains("LIVE EXTERNAL RESEARCH TRIGGERS"))
-        #expect(coachSys.contains("1. Counterparty / Firm / Partner Intel"))
-        #expect(coachSys.contains("2. Competitor / Market Reality Check"))
-        #expect(coachSys.contains("3. Factual / Technical / Clinical Objection Verification"))
+        #expect(coachSys.contains("Information-Asymmetry Principle"))
+        #expect(coachSys.contains("External References & Empirical Claims (Information Asymmetry)"))
+        #expect(coachSys.contains("Counterparties, Alternatives & Direct Questions/Objections"))
+        #expect(coachSys.contains("Memory-Cited Specific Facts"))
+        #expect(!coachSys.lowercased().contains("clinical"))
 
         // Timestamp-aware contradiction guard
         #expect(coachSys.contains("TIMESTAMP-AWARE CONTRADICTION GUARD"))
@@ -1809,7 +1811,7 @@ struct OrchestratorAndPromptsTests {
         #expect(coachSys.contains("Reserve `contradiction` / `Check` cards for genuine factual errors"))
     }
 
-    @Test("researchWorkerSystem enables parallel Turn 1 WebSearch for external entities only when allowWebSearch is true")
+    @Test("researchWorkerSystem enables parallel Turn 1 WebSearch and phonetic recovery only when allowWebSearch is true")
     func researchWorkerSystemConditionalWebSearchRouting() {
         var webEnabled = AppSettings.default
         webEnabled.userDisplayName = "Alice"
@@ -1819,13 +1821,18 @@ struct OrchestratorAndPromptsTests {
         webDisabled.allowWebSearch = false
 
         let enabledSys = PromptTemplates.researchWorkerSystem(settings: webEnabled)
+        #expect(enabledSys.contains("SPECIFIC NAMED REFERENCES VS. DICTIONARY DEFINITIONS"))
         #expect(enabledSys.contains("run `WebSearch` in parallel on Turn 1"))
         #expect(enabledSys.contains("skip WebSearch"))
         #expect(enabledSys.contains("multiple parallel search/file/shell/web calls"))
         #expect(enabledSys.contains("partial match or external lookup"))
+        #expect(enabledSys.contains("External WebSearch phonetic recovery"))
+        #expect(enabledSys.contains("phonetic + context-based `WebSearch` retry"))
 
         let disabledSys = PromptTemplates.researchWorkerSystem(settings: webDisabled)
+        #expect(disabledSys.contains("SPECIFIC NAMED REFERENCES VS. DICTIONARY DEFINITIONS"))
         #expect(!disabledSys.contains("WebSearch"))
+        #expect(!disabledSys.contains("External WebSearch phonetic recovery"))
         #expect(!disabledSys.contains("search/file/shell/web calls"))
         #expect(disabledSys.contains("multiple parallel search/file/shell calls"))
         #expect(disabledSys.contains("Search all relevant local/internal sources"))

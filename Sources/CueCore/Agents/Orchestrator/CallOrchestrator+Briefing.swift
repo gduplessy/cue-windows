@@ -17,16 +17,16 @@ extension CallOrchestrator {
             var calendarVocabulary: [String] = []
 
             if currentSettings.useAppleCalendar {
-                let calendarMeeting = await CalendarEventProvider.fetchCurrentMeeting(
+                let result = await CalendarEventProvider.fetchCurrentMeetingWithDiagnostics(
                     now: Date(),
                     requestPermissionIfNeeded: true
                 )
                 guard self.state == .active, !Task.isCancelled else { return }
 
-                if let meeting = calendarMeeting {
+                if let meeting = result.meeting {
                     CueLogger.shared.info(
                         "brief",
-                        "Apple Calendar matched '\(meeting.title)' (\(meeting.externalAttendees.count) external attendees, calendar='\(meeting.calendarName)')"
+                        "Apple Calendar matched '\(meeting.title)' (\(meeting.externalAttendees.count) external attendees, calendar='\(meeting.calendarName)', candidates=\(result.candidateCount))"
                     )
                     let trimmedTitle = meeting.title.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmedTitle.isEmpty {
@@ -37,7 +37,22 @@ extension CallOrchestrator {
                     await self.speechEngine.updateVocabulary(seededVocabulary)
                     guard self.state == .active, !Task.isCancelled else { return }
                     initialCalendarContext = meeting.formattedPromptBlock()
+                } else if result.status == .authorized {
+                    CueLogger.shared.info(
+                        "brief",
+                        "Apple Calendar authorized but no active/upcoming meeting matched in [-30m, +20m] (candidates=\(result.candidateCount)); falling back to CLI brief"
+                    )
+                } else {
+                    CueLogger.shared.info(
+                        "brief",
+                        "Apple Calendar skipped (status=\(result.status.rawValue)); grant Calendar access in Cue Settings for instant meeting detection"
+                    )
                 }
+            } else {
+                CueLogger.shared.info(
+                    "brief",
+                    "Apple Calendar disabled in Settings; using CLI brief"
+                )
             }
 
             let backend = self.makeBackend(for: .preCallBrief, settings: currentSettings)
