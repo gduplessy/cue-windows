@@ -197,6 +197,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         openExports.target = self
         menu.addItem(openExports)
 
+        let openMemory = NSMenuItem(title: "Open Memory Folder", action: #selector(handleOpenMemoryFolder), keyEquivalent: "")
+        openMemory.target = self
+        menu.addItem(openMemory)
+
         let openLogs = NSMenuItem(title: "Open Diagnostic Log (cue.log)", action: #selector(handleOpenLogs), keyEquivalent: "")
         openLogs.target = self
         menu.addItem(openLogs)
@@ -318,6 +322,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let dir = (settingsStore.settings.exportDirectory as NSString).expandingTildeInPath
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         NSWorkspace.shared.open(URL(fileURLWithPath: dir))
+    }
+
+    @objc private func handleOpenMemoryFolder() {
+        let currentSettings = settingsStore.settings
+        let store = MarkdownMemoryStore(directoryPath: currentSettings.memoryDirectory)
+        Task {
+            try? await store.ensureVaultInitialized(
+                userDisplayName: currentSettings.userDisplayName,
+                userContext: currentSettings.userContext
+            )
+            let path = await store.directoryPath
+            NSWorkspace.shared.open(URL(fileURLWithPath: path))
+        }
     }
 
     @objc private func handleOpenLogs() {
