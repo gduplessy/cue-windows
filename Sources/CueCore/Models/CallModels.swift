@@ -560,7 +560,10 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.postCallSyncPrompt = try c.decodeIfPresent(String.self, forKey: .postCallSyncPrompt) ?? d.postCallSyncPrompt
         self.customVocabulary = try c.decodeIfPresent(String.self, forKey: .customVocabulary) ?? ""
         self.memoryEnabled = try c.decodeIfPresent(Bool.self, forKey: .memoryEnabled) ?? d.memoryEnabled
-        self.autoUpdateMemory = try c.decodeIfPresent(Bool.self, forKey: .autoUpdateMemory) ?? d.autoUpdateMemory
+        // Upgraded installs missing `autoUpdateMemory` default to off (opt-in) so existing users
+        // are not surprised by an extra deep-model pass or automatic writes to ~/Documents;
+        // brand-new installs still get `AppSettings.default.autoUpdateMemory == true`.
+        self.autoUpdateMemory = try c.decodeIfPresent(Bool.self, forKey: .autoUpdateMemory) ?? false
         let rawMemoryDir = try c.decodeIfPresent(String.self, forKey: .memoryDirectory)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         self.memoryDirectory = (rawMemoryDir?.isEmpty == false) ? rawMemoryDir! : d.memoryDirectory

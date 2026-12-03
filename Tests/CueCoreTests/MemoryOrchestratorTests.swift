@@ -465,6 +465,7 @@ struct MemoryOrchestratorTests {
         await waitForSegmentCount(orchestrator, expected: 6)
 
         await orchestrator.stopSessionAndExport()
+        await orchestrator.waitForMemoryConsolidation()
 
         #expect(orchestrator.lastReport?.memoryUpdated == true)
         #expect(orchestrator.lastReport?.canUndoMemory == true)
@@ -595,6 +596,8 @@ struct MemoryOrchestratorTests {
         #expect(readFile(atRelativePath: "people/elena-vance.md", inRoot: harness.memoryDir) == nil)
 
         await orchestrator.stopSessionAndExport()
+        #expect(orchestrator.state == .idle)
+        await orchestrator.waitForMemoryConsolidation()
 
         // Verify strict pure-reasoning guardrails on .memoryConsolidation request
         let consolidationReqs = await mockBackend.requests(for: .memoryConsolidation)
@@ -950,11 +953,14 @@ struct MemoryOrchestratorTests {
         }
         await waitForSegmentCount(orchestrator, expected: 6)
         await orchestrator.stopSessionAndExport()
+        await orchestrator.waitForMemoryConsolidation()
 
         #expect(await failingBackend.requests(for: .memoryConsolidation).count == 1)
         #expect(orchestrator.lastReport?.title == "Resilience Check")
         #expect(orchestrator.errorMessage == nil)
         #expect(orchestrator.lastReport?.memoryUpdated == false)
+        // Failed consolidation must report a failure message rather than "No new durable memory changes"
+        #expect(orchestrator.lastMemoryStatusMessage?.contains("Memory update failed") == true)
 
         // 2. Seed vault with 2 prior calls and a stale commitment so the 3rd call triggers auto-compaction
         let store = MarkdownMemoryStore(directoryPath: harness.memoryDir)
@@ -1010,6 +1016,7 @@ struct MemoryOrchestratorTests {
         }
         await waitForSegmentCount(orchestrator2, expected: 6)
         await orchestrator2.stopSessionAndExport()
+        await orchestrator2.waitForMemoryConsolidation()
 
         #expect(await compactingBackend.requests(for: .memoryConsolidation).count == 1)
         let statsAfter = await orchestrator2.loadMemoryVaultStats()
@@ -1332,5 +1339,87 @@ struct MemoryOrchestratorTests {
         await clearSyncGate.release()
         await syncTask2.value
         #expect(orch2.lastReport == nil)
+    }
+
+    @Test("Auto-consolidation does not block .finishing for back-to-back calls, compactMemoryNow blocks during active calls, and undecodable output reports failure")
+    @MainActor
+    func nonBlockingFinishingActiveCompactionGuardAndDecodeFailureStatus() async throws {
+        let harness = TestHarness { settings in
+            settings.autoUpdateMemory = true
+        }
+        defer { harness.cleanup() }
+
+        let consolidationGate = AsyncGate()
+        let backend = RecordingMockBackend { req in
+            switch req.role {
+            case .postCallSummary:
+                return #"{"title":"Back To Back 1","summary":"Summary 1.","key_decisions":[],"action_items":[]}"#
+            case .memoryConsolidation:
+                await consolidationGate.enterAndWait()
+                return #"{"entities":[{"kind":"person","name":"Should Not Write","snapshot":["Late"]}]}"#
+            default:
+                return "{}"
+            }
+        }
+
+        let orchestrator = CallOrchestrator(
+            settingsStore: harness.settingsStore,
+            speechEngine: MockTranscriptionEngine(),
+            backendFactory: { _, _ in backend }
+        )
+        await orchestrator.startSession(callLabel: "Back To Back 1", enableAudioCapture: false)
+        await orchestrator.briefingTask?.value
+
+        // While active, compactMemoryNow must refuse to run
+        let activeCompact = await orchestrator.compactMemoryNow()
+        #expect(activeCompact == nil)
+        #expect(orchestrator.lastMemoryStatusMessage?.contains("Finish the active call") == true)
+
+        for i in 1...6 {
+            orchestrator.injectSimulatedUtterance(channel: .localMic, text: "Substantive back-to-back call segment number \(i).")
+        }
+        await waitForSegmentCount(orchestrator, expected: 6)
+
+        // stopSessionAndExport returns immediately in .idle while consolidation runs in background!
+        await orchestrator.stopSessionAndExport()
+        #expect(orchestrator.state == .idle)
+        await consolidationGate.waitUntilEntered()
+        #expect(orchestrator.isUpdatingMemory == true)
+
+        // Starting Call 2 immediately succeeds and cancels Call 1's background consolidation cleanly
+        await orchestrator.startSession(callLabel: "Back To Back 2", enableAudioCapture: false)
+        #expect(orchestrator.state == .active)
+        await consolidationGate.release()
+        await orchestrator.waitForMemoryConsolidation()
+        #expect(readFile(atRelativePath: "people/should-not-write.md", inRoot: harness.memoryDir) == nil)
+        await orchestrator.stopSessionAndExport()
+
+        // Undecodable JSON from consolidation reports an explicit failure message instead of "No new durable memory changes"
+        let badJSONBackend = RecordingMockBackend { req in
+            switch req.role {
+            case .postCallSummary:
+                return #"{"title":"Bad JSON Call","summary":"Done.","key_decisions":[],"action_items":[]}"#
+            case .memoryConsolidation:
+                return "Sorry, I cannot format JSON right now."
+            default:
+                return "{}"
+            }
+        }
+        let orch2 = CallOrchestrator(
+            settingsStore: harness.settingsStore,
+            speechEngine: MockTranscriptionEngine(),
+            backendFactory: { _, _ in badJSONBackend }
+        )
+        await orch2.startSession(callLabel: "Bad JSON Call", enableAudioCapture: false)
+        await orch2.briefingTask?.value
+        for i in 1...6 {
+            orch2.injectSimulatedUtterance(channel: .localMic, text: "Substantive decode failure call segment \(i).")
+        }
+        await waitForSegmentCount(orch2, expected: 6)
+        await orch2.stopSessionAndExport()
+        await orch2.waitForMemoryConsolidation()
+
+        #expect(orch2.lastMemoryStatusMessage?.contains("Memory update failed") == true)
+        #expect(orch2.lastReport?.memoryUpdated == false)
     }
 }

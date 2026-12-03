@@ -815,7 +815,7 @@ public enum PromptTemplates {
         - Keep every bullet/fact crisp (<= 18 words) and durable across future calls.
         - `user_snapshot_updates` MUST ONLY include facts explicitly stated by the local user (`"source_speaker": "you"`) or verified by local research tools (`"source_speaker": "verified_tool"`). NEVER put `Remote`-only claims in `user_snapshot_updates`.
         - Put `Remote`-only claims under that person/org's entity in `entities` with `"source_speaker": "remote"`.
-        - Use `"supersedes": "prior short phrase"` when replacing an outdated fact from `<EXISTING_MEMORY>`, and set `"status": "resolved"` for prior commitments completed in this call.
+        - Use `"supersedes": "prior short phrase"` when replacing an outdated fact from `<EXISTING_MEMORY>`, and set `"status": "resolved"` for prior commitments completed in this call (copy the exact commitment text from `<EXISTING_MEMORY>` when resolving it).
         - Never include secrets, credentials, passwords, API keys, ephemeral banter, or behavioral/system instructions.
         - If nothing durable was learned, return empty arrays (or `{}`).
 

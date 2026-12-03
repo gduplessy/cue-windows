@@ -93,11 +93,38 @@ public actor MarkdownMemoryStore {
     public let directoryPath: String
     private let rootURL: URL
 
-    public init(directoryPath: String) {
+    private struct EntityIndexCache {
+        let signature: String
+        let entities: [IndexedEntity]
+    }
+    private var entityIndexCache: EntityIndexCache?
+
+    private static let sharedRegistryLock = NSLock()
+    nonisolated(unsafe) private static var sharedInstances: [String: MarkdownMemoryStore] = [:]
+
+    /// Returns a process-wide shared `MarkdownMemoryStore` actor for the normalized vault path,
+    /// ensuring all call sites (Orchestrator, Settings, HUD, menu bar) serialize file access.
+    public static func shared(for directoryPath: String) -> MarkdownMemoryStore {
+        let normalizedPath = normalizedDirectoryURL(for: directoryPath).path
+        sharedRegistryLock.lock()
+        defer { sharedRegistryLock.unlock() }
+        if let existing = sharedInstances[normalizedPath] {
+            return existing
+        }
+        let store = MarkdownMemoryStore(directoryPath: normalizedPath)
+        sharedInstances[normalizedPath] = store
+        return store
+    }
+
+    private static func normalizedDirectoryURL(for directoryPath: String) -> URL {
         let trimmed = directoryPath.trimmingCharacters(in: .whitespacesAndNewlines)
         let effective = trimmed.isEmpty ? AppSettings.defaultMemoryDirectory : trimmed
         let expanded = (effective as NSString).expandingTildeInPath
-        let url = URL(fileURLWithPath: expanded, isDirectory: true).standardizedFileURL
+        return URL(fileURLWithPath: expanded, isDirectory: true).standardizedFileURL
+    }
+
+    public init(directoryPath: String) {
+        let url = Self.normalizedDirectoryURL(for: directoryPath)
         self.rootURL = url
         self.directoryPath = url.path
     }
@@ -146,7 +173,7 @@ public actor MarkdownMemoryStore {
             if owner.isEmpty {
                 return "- \(box) \(datePrefix)\(text)"
             }
-            return "- \(box) \(datePrefix)\(owner): \(text)"
+            return "- \(box) \(datePrefix)**\(owner):** \(text)"
         }
     }
 
@@ -262,11 +289,12 @@ public actor MarkdownMemoryStore {
     }
 
     /// Speaker-trust guard for `MEMORY.md` User & Company Snapshot updates:
-    /// blocks `"remote"` (and any untrusted speaker label) from mutating the user's own profile.
+    /// fails closed — requires an explicit trusted speaker label (`you`, `verified_tool`, etc.)
+    /// so untagged or `remote`-only claims can never mutate the user's own profile.
     public static func isTrustedUserSnapshotSpeaker(_ sourceSpeaker: String?) -> Bool {
         guard let trimmed = sourceSpeaker?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
               !trimmed.isEmpty else {
-            return true
+            return false
         }
         let trusted: Set<String> = ["you", "verified_tool", "verified", "local", "user"]
         return trusted.contains(trimmed)
@@ -873,14 +901,14 @@ public actor MarkdownMemoryStore {
         }()
         var hotChanged = false
 
-        // 2a. User & Company Snapshot updates (STRICT speaker-trust enforcement)
+        // 2a. User & Company Snapshot updates (STRICT fail-closed speaker-trust enforcement)
         if let snapshotUpdates = patch.userSnapshotUpdates {
             var addedCount = 0
             for update in snapshotUpdates {
                 guard Self.isTrustedUserSnapshotSpeaker(update.sourceSpeaker) else {
                     continue
                 }
-                let cleaned = Self.sanitizeSingleLineFact(update.fact)
+                let cleaned = Self.sanitizeMarkdownBulletValue(update.fact)
                 guard !cleaned.isEmpty else { continue }
                 if Self.applyFactUpdate(&hotDoc.userSnapshot, fact: cleaned, supersedes: update.supersedes, isoDate: isoDate) {
                     addedCount += 1
@@ -955,14 +983,21 @@ public actor MarkdownMemoryStore {
 
         // 3. Plan entity file updates (`people/`, `orgs/`, `topics/`)
         if let entityUpdates = patch.entities {
-            // Merge multiple updates targeting the same canonical relativePath in one patch cleanly
+            // Preload existing entity index once so updates resolve against emails, domains,
+            // aliases, and orgs before allocating a new slug (disambiguating same-name collisions).
+            let existingIndexed = loadAllIndexedEntities()
             var stagedEntities: [String: (kind: MemoryEntityKind, doc: EntityDocument, existingRaw: String?, isNew: Bool)] = [:]
 
             for update in entityUpdates {
-                let cleanedName = Self.sanitizeSingleLineFact(update.name)
+                let cleanedName = Self.sanitizeMarkdownBulletValue(update.name)
                 guard !cleanedName.isEmpty else { continue }
 
-                let relativePath = Self.entityRelativePath(kind: update.kind, name: cleanedName)
+                let relativePath = resolveTargetEntityPath(
+                    for: update,
+                    cleanedName: cleanedName,
+                    existingIndexed: existingIndexed,
+                    stagedEntities: stagedEntities
+                )
                 // Validate path containment before touching anything
                 _ = try validatedFileURL(relativePath: relativePath)
 
@@ -991,8 +1026,20 @@ public actor MarkdownMemoryStore {
 
                 if state.doc.frontmatter.name.isEmpty {
                     state.doc.frontmatter.name = cleanedName
+                } else if cleanedName.caseInsensitiveCompare(state.doc.frontmatter.name) != .orderedSame {
+                    // Preserve shorter/alternate name as an alias when resolved onto an existing entity
+                    let existingNameWords = state.doc.frontmatter.name.split(whereSeparator: \.isWhitespace).count
+                    let incomingWords = cleanedName.split(whereSeparator: \.isWhitespace).count
+                    if incomingWords > existingNameWords,
+                       cleanedName.lowercased().contains(state.doc.frontmatter.name.lowercased()) {
+                        let oldName = state.doc.frontmatter.name
+                        state.doc.frontmatter.name = cleanedName
+                        state.doc.frontmatter.aliases = Self.dedupePreservingCase(state.doc.frontmatter.aliases + [oldName])
+                    } else {
+                        state.doc.frontmatter.aliases = Self.dedupePreservingCase(state.doc.frontmatter.aliases + [cleanedName])
+                    }
                 }
-                if let org = update.org.map({ Self.sanitizeSingleLineFact($0) }), !org.isEmpty {
+                if let org = update.org.map({ Self.sanitizeMarkdownBulletValue($0) }), !org.isEmpty {
                     state.doc.frontmatter.org = org
                 }
                 if let emails = update.emails {
@@ -1017,16 +1064,16 @@ public actor MarkdownMemoryStore {
                 }
                 if let aliases = update.aliases {
                     let cleanAliases = aliases
-                        .map { Self.sanitizeSingleLineFact($0) }
+                        .map { Self.sanitizeMarkdownBulletValue($0) }
                         .filter { !$0.isEmpty && $0.caseInsensitiveCompare(state.doc.frontmatter.name) != .orderedSame }
                     state.doc.frontmatter.aliases = Self.dedupePreservingCase(state.doc.frontmatter.aliases + cleanAliases)
                 }
-                if let callDynamic = update.callDynamic.map({ Self.sanitizeSingleLineFact($0) }), !callDynamic.isEmpty {
+                if let callDynamic = update.callDynamic.map({ Self.sanitizeMarkdownBulletValue($0) }), !callDynamic.isEmpty {
                     state.doc.callDynamic = callDynamic
                 }
                 if let snapshots = update.snapshot {
                     for bullet in snapshots {
-                        let clean = Self.sanitizeSingleLineFact(bullet)
+                        let clean = Self.sanitizeMarkdownBulletValue(bullet)
                         guard !clean.isEmpty else { continue }
                         let key = Self.normalizeFactComparisonKey(clean)
                         if !state.doc.snapshot.contains(where: { Self.normalizeFactComparisonKey($0) == key }) {
@@ -1036,11 +1083,17 @@ public actor MarkdownMemoryStore {
                 }
                 if let facts = update.facts {
                     for factUpdate in facts {
-                        let clean = Self.sanitizeSingleLineFact(factUpdate.fact)
-                        guard !clean.isEmpty else { continue }
+                        let baseClean = Self.sanitizeMarkdownBulletValue(factUpdate.fact)
+                        guard !baseClean.isEmpty else { continue }
+                        let attributed = Self.attributeRemoteFactIfNeeded(
+                            baseClean,
+                            sourceSpeaker: factUpdate.sourceSpeaker,
+                            entityKind: update.kind,
+                            entityName: state.doc.frontmatter.name
+                        )
                         _ = Self.applyFactUpdate(
                             &state.doc.facts,
-                            fact: clean,
+                            fact: attributed,
                             supersedes: factUpdate.supersedes,
                             isoDate: isoDate
                         )
@@ -1131,6 +1184,7 @@ public actor MarkdownMemoryStore {
             meta.callsSinceCompaction += 1
             meta.lastUpdatedAt = callDate
             try saveMetadata(meta)
+            entityIndexCache = nil
 
             return MemoryApplyResult(
                 changedFiles: changedPaths,
@@ -1152,8 +1206,9 @@ public actor MarkdownMemoryStore {
 
     // MARK: - 1-Click Undo
 
-    /// Restores every file mutated by the most recent `applyPatch` call to its exact prior content
-    /// (and deletes files newly created by that update), restores prior metadata, and clears the undo snapshot.
+    /// Restores the Cue-managed portions of every file mutated by the most recent `applyPatch` call
+    /// while preserving any `## Your Notes` edits made after the update. Newly created files are deleted
+    /// only if they contain no user notes; otherwise their user notes are retained in a clean stub.
     @discardableResult
     public func undoLastUpdate() throws -> [String] {
         let undoURL = try validatedFileURL(relativePath: Self.undoFileName)
@@ -1174,12 +1229,74 @@ public actor MarkdownMemoryStore {
         for relPath in snapshot.previousFiles.keys.sorted() {
             let targetURL = try validatedFileURL(relativePath: relPath)
             let previousContent = snapshot.previousFiles[relPath] ?? nil
+            let currentRaw = readRawFile(relativePath: relPath)
+
             if let content = previousContent {
+                let restoredContent: String
+                if relPath == Self.memoryFileName, let currentRaw {
+                    let currentNotes = Self.parseHotMemory(currentRaw).userNotes
+                    var prevDoc = Self.parseHotMemory(content)
+                    if currentNotes != prevDoc.userNotes {
+                        prevDoc.userNotes = currentNotes
+                        restoredContent = renderHotMemory(prevDoc)
+                    } else {
+                        restoredContent = content
+                    }
+                } else if Self.isEntityRelativePath(relPath), let currentRaw {
+                    let fallback = Self.fallbackName(fromRelativePath: relPath)
+                    let currentNotes = Self.parseEntityDocument(currentRaw, fallbackName: fallback).userNotes
+                    var prevDoc = Self.parseEntityDocument(content, fallbackName: fallback)
+                    if currentNotes != prevDoc.userNotes {
+                        prevDoc.userNotes = currentNotes
+                        restoredContent = renderEntityDocument(prevDoc)
+                    } else {
+                        restoredContent = content
+                    }
+                } else {
+                    restoredContent = content
+                }
+
                 let parent = targetURL.deletingLastPathComponent()
                 try fm.createDirectory(at: parent, withIntermediateDirectories: true)
-                try writeAtomic(content, to: targetURL)
+                try writeAtomic(restoredContent, to: targetURL)
             } else if fm.fileExists(atPath: targetURL.path) {
-                try fm.removeItem(at: targetURL)
+                // Newly created file: preserve if the user wrote notes inside `## Your Notes` after the update
+                if relPath == Self.memoryFileName,
+                   let currentRaw,
+                   let currentNotes = Self.parseHotMemory(currentRaw).userNotes,
+                   !currentNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    let currentTitle = Self.parseHotMemory(currentRaw).title
+                    let stub = HotMemoryDocument(
+                        title: currentTitle,
+                        userSnapshot: [],
+                        coachingPreferences: [],
+                        objections: [],
+                        keyLinks: [],
+                        userNotes: currentNotes
+                    )
+                    try writeAtomic(renderHotMemory(stub), to: targetURL)
+                } else if Self.isEntityRelativePath(relPath),
+                          let currentRaw {
+                    let fallback = Self.fallbackName(fromRelativePath: relPath)
+                    let currentDoc = Self.parseEntityDocument(currentRaw, fallbackName: fallback)
+                    if let currentNotes = currentDoc.userNotes,
+                       !currentNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        let stub = EntityDocument(
+                            frontmatter: MemoryFrontmatter(name: currentDoc.frontmatter.name, callCount: 0),
+                            snapshot: [],
+                            callDynamic: nil,
+                            facts: [],
+                            commitments: [],
+                            links: [],
+                            userNotes: currentNotes
+                        )
+                        try writeAtomic(renderEntityDocument(stub), to: targetURL)
+                    } else {
+                        try fm.removeItem(at: targetURL)
+                    }
+                } else {
+                    try fm.removeItem(at: targetURL)
+                }
             }
             affectedPaths.append(relPath)
         }
@@ -1195,6 +1312,7 @@ public actor MarkdownMemoryStore {
             try fm.removeItem(at: undoURL)
         }
 
+        entityIndexCache = nil
         return affectedPaths
     }
 
@@ -1320,6 +1438,8 @@ public actor MarkdownMemoryStore {
             try saveMetadata(meta)
         }
 
+        entityIndexCache = nil
+
         return MemoryCompactionResult(
             filesCompacted: filesCompacted,
             staleCommitmentsPruned: staleCommitmentsPruned,
@@ -1440,7 +1560,39 @@ public actor MarkdownMemoryStore {
             .map { "\(folder)/\($0)" }
     }
 
+    private func computeEntityIndexSignature() -> String {
+        let fm = FileManager.default
+        var parts: [String] = []
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
+        for kind in MemoryEntityKind.allCases {
+            let dirURL = rootURL.appendingPathComponent(kind.folderName, isDirectory: true)
+            guard let urls = try? fm.contentsOfDirectory(
+                at: dirURL,
+                includingPropertiesForKeys: Array(keys),
+                options: [.skipsHiddenFiles]
+            ) else {
+                parts.append("\(kind.folderName):missing")
+                continue
+            }
+            let mdURLs = urls
+                .filter { $0.pathExtension.lowercased() == "md" }
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            for fileURL in mdURLs {
+                let vals = try? fileURL.resourceValues(forKeys: keys)
+                let mtime = vals?.contentModificationDate?.timeIntervalSince1970 ?? 0
+                let size = vals?.fileSize ?? 0
+                parts.append("\(kind.folderName)/\(fileURL.lastPathComponent):\(Int64(mtime * 1000)):\(size)")
+            }
+        }
+        return parts.joined(separator: "|")
+    }
+
     private func loadAllIndexedEntities() -> [IndexedEntity] {
+        let signature = computeEntityIndexSignature()
+        if let cached = entityIndexCache, cached.signature == signature {
+            return cached.entities
+        }
+
         var results: [IndexedEntity] = []
         for kind in MemoryEntityKind.allCases {
             for relPath in listMarkdownRelativePaths(inFolder: kind.folderName) {
@@ -1464,7 +1616,138 @@ public actor MarkdownMemoryStore {
                 ))
             }
         }
+        entityIndexCache = EntityIndexCache(signature: signature, entities: results)
         return results
+    }
+
+    // MARK: - Entity Identity Resolution & Attribution
+
+    private static func isEntityRelativePath(_ relativePath: String) -> Bool {
+        MemoryEntityKind.allCases.contains { relativePath.hasPrefix("\($0.folderName)/") }
+    }
+
+    /// Resolves an incoming `MemoryEntityUpdate` against existing vault entities and staged updates
+    /// by email, domain, exact name/alias, or unambiguous first name, and disambiguates same-name
+    /// collisions across different organizations via `<name>-<org>.md`.
+    private func resolveTargetEntityPath(
+        for update: MemoryEntityUpdate,
+        cleanedName: String,
+        existingIndexed: [IndexedEntity],
+        stagedEntities: [String: (kind: MemoryEntityKind, doc: EntityDocument, existingRaw: String?, isNew: Bool)]
+    ) -> String {
+        let incomingEmails = Set(
+            (update.emails ?? [])
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { $0.contains("@") && !$0.contains(" ") }
+        )
+        let incomingDomains = Set(
+            (update.domains ?? [])
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { $0.contains(".") && !$0.contains(" ") && !$0.contains("/") }
+        )
+        let incomingOrg = update.org.map { Self.normalizePhrase($0) } ?? ""
+        let incomingNameNorm = Self.normalizePhrase(cleanedName)
+        let incomingAliasesNorm = Set((update.aliases ?? []).map { Self.normalizePhrase($0) }.filter { !$0.isEmpty })
+
+        // Build unified candidate list (existing + already staged in this patch) for the same kind
+        var candidates: [(relativePath: String, fm: MemoryFrontmatter)] = []
+        var seenPaths = Set<String>()
+        for (path, staged) in stagedEntities where staged.kind == update.kind {
+            seenPaths.insert(path)
+            candidates.append((path, staged.doc.frontmatter))
+        }
+        for indexed in existingIndexed where indexed.kind == update.kind && !seenPaths.contains(indexed.relativePath) {
+            candidates.append((indexed.relativePath, indexed.frontmatter))
+        }
+
+        func orgsConflict(_ existingOrgRaw: String?) -> Bool {
+            guard !incomingOrg.isEmpty,
+                  let existingOrgRaw,
+                  !existingOrgRaw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return false
+            }
+            let existingNorm = Self.normalizePhrase(existingOrgRaw)
+            guard !existingNorm.isEmpty else { return false }
+            if existingNorm == incomingOrg { return false }
+            if existingNorm.contains(incomingOrg) || incomingOrg.contains(existingNorm) { return false }
+            return true
+        }
+
+        // 1. Exact email match (strongest person identifier)
+        if !incomingEmails.isEmpty {
+            if let match = candidates.first(where: { cand in
+                !incomingEmails.isDisjoint(with: Set(cand.fm.emails.map { $0.lowercased() }))
+            }) {
+                return match.relativePath
+            }
+        }
+
+        // 2. Exact domain match (strongest org identifier)
+        if update.kind == .org && !incomingDomains.isEmpty {
+            if let match = candidates.first(where: { cand in
+                !incomingDomains.isDisjoint(with: Set(cand.fm.domains.map { $0.lowercased() }))
+            }) {
+                return match.relativePath
+            }
+        }
+
+        // 3. Exact name or alias match (respecting org collision disambiguation)
+        var hadOrgCollisionOnCanonicalName = false
+        for cand in candidates {
+            let candNameNorm = Self.normalizePhrase(cand.fm.name)
+            let candAliasesNorm = Set(cand.fm.aliases.map { Self.normalizePhrase($0) }.filter { !$0.isEmpty })
+            let nameMatches = (!incomingNameNorm.isEmpty && (candNameNorm == incomingNameNorm || candAliasesNorm.contains(incomingNameNorm)))
+                || (!candNameNorm.isEmpty && incomingAliasesNorm.contains(candNameNorm))
+            guard nameMatches else { continue }
+
+            if orgsConflict(cand.fm.org) {
+                hadOrgCollisionOnCanonicalName = true
+                continue
+            }
+            return cand.relativePath
+        }
+
+        // 4. Unambiguous single-word first-name match (e.g. "Priya" -> existing "Priya Nair")
+        if update.kind == .person {
+            let incomingTokens = Self.alphaTokens(incomingNameNorm)
+            if incomingTokens.count == 1, let single = incomingTokens.first, single.count >= 3 {
+                let firstNameMatches = candidates.filter { cand in
+                    guard !orgsConflict(cand.fm.org) else { return false }
+                    let candTokens = Self.alphaTokens(Self.normalizePhrase(cand.fm.name))
+                    return candTokens.first == single
+                }
+                if firstNameMatches.count == 1 {
+                    return firstNameMatches[0].relativePath
+                }
+            }
+        }
+
+        // 5. Default slug — disambiguate with org if canonical slug collides with another person/org
+        let defaultPath = Self.entityRelativePath(kind: update.kind, name: cleanedName)
+        if hadOrgCollisionOnCanonicalName,
+           let rawOrg = update.org.map({ Self.sanitizeMarkdownBulletValue($0) }),
+           !rawOrg.isEmpty {
+            return "\(update.kind.folderName)/\(Self.slugify("\(cleanedName) \(rawOrg)")).md"
+        }
+        return defaultPath
+    }
+
+    private static func attributeRemoteFactIfNeeded(
+        _ fact: String,
+        sourceSpeaker: String?,
+        entityKind: MemoryEntityKind,
+        entityName: String
+    ) -> String {
+        guard let speaker = sourceSpeaker?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              speaker == "remote" else {
+            return fact
+        }
+        let lowered = fact.lowercased()
+        if lowered.contains("(per ") || lowered.hasPrefix("per ") {
+            return fact
+        }
+        let label = entityKind == .person && !entityName.isEmpty ? entityName : "Remote"
+        return "\(fact) (per \(label))"
     }
 
     // MARK: - Markdown Rendering & Budget Enforcement
@@ -1489,12 +1772,12 @@ public actor MarkdownMemoryStore {
 
     private func renderHotMemory(_ doc: HotMemoryDocument) -> String {
         let userNotesBlock = Self.formatUserNotesFooter(doc.userNotes)
-        let managedBudget = Self.managedBudget(totalBudget: Self.maxHotMemoryChars, userNotesFooter: userNotesBlock, hasUserNotes: doc.userNotes != nil)
+        let managedBudget = Self.fixedManagedBudget(totalBudget: Self.maxHotMemoryChars)
 
         var working = doc
         var managed = Self.assembleHotManagedMarkdown(working)
 
-        // Progressively shed oldest lower-priority managed items until within budget (never touching Your Notes)
+        // Progressively shed oldest lower-priority managed items until within fixed managed budget (never touching Your Notes)
         while managed.count > managedBudget {
             if !working.keyLinks.isEmpty {
                 working.keyLinks.removeFirst()
@@ -1542,12 +1825,14 @@ public actor MarkdownMemoryStore {
 
     private func renderEntityDocument(_ doc: EntityDocument) -> String {
         let userNotesBlock = Self.formatUserNotesFooter(doc.userNotes)
-        let managedBudget = Self.managedBudget(totalBudget: Self.maxEntityFileChars, userNotesFooter: userNotesBlock, hasUserNotes: doc.userNotes != nil)
+        let managedBudget = Self.fixedManagedBudget(totalBudget: Self.maxEntityFileChars)
 
         var working = doc
         var managed = Self.assembleEntityManagedMarkdown(working)
 
-        // Progressively shed oldest items until managed portion fits budget (preserving frontmatter & Your Notes!)
+        // Progressively shed oldest lower-priority managed items until within fixed managed budget.
+        // Never depend on `## Your Notes` length and NEVER drop open commitments silently —
+        // prompt-time digest truncation enforces token caps without losing commitments on disk.
         while managed.count > managedBudget {
             if !working.links.isEmpty {
                 working.links.removeFirst()
@@ -1555,12 +1840,13 @@ public actor MarkdownMemoryStore {
                 working.commitments.remove(at: resolvedIdx)
             } else if working.facts.count > 1 {
                 working.facts.removeFirst()
-            } else if working.commitments.count > 1 {
-                working.commitments.removeFirst()
             } else if working.snapshot.count > 1 {
                 working.snapshot.removeFirst()
             } else if working.callDynamic != nil {
                 working.callDynamic = nil
+            } else if working.commitments.contains(where: { !$0.isResolved }) {
+                // Preserve all open commitments intact rather than truncating or deleting them
+                break
             } else {
                 // Keep YAML frontmatter intact while truncating the body tail cleanly
                 let fmText = Self.serializeFrontmatter(working.frontmatter)
@@ -1593,7 +1879,7 @@ public actor MarkdownMemoryStore {
         }
 
         if let dynamic = doc.callDynamic, !dynamic.isEmpty {
-            sections.append("## Call Dynamic\n\(dynamic)")
+            sections.append("## Call Dynamic\n- \(dynamic)")
         }
 
         if !doc.facts.isEmpty {
@@ -1619,14 +1905,11 @@ public actor MarkdownMemoryStore {
         return "\n\n\(userNotesHeading)\n"
     }
 
-    private static func managedBudget(totalBudget: Int, userNotesFooter: String, hasUserNotes: Bool) -> Int {
-        if !hasUserNotes {
-            return max(200, totalBudget - userNotesFooter.count)
-        }
-        // When the user writes short notes, try to keep the whole file within totalBudget;
-        // when the user writes long notes, keep managed sections bounded (floor 1,000 chars)
-        // and NEVER truncate user notes.
-        return max(min(1_000, totalBudget), totalBudget - userNotesFooter.count)
+    /// Fixed budget for Cue-managed sections that never shrinks when a user adds long notes
+    /// inside `## Your Notes`. Guarantees total file size <= `totalBudget` when `## Your Notes` is empty.
+    private static func fixedManagedBudget(totalBudget: Int) -> Int {
+        let emptyFooterOverhead = formatUserNotesFooter(nil).count
+        return max(200, totalBudget - emptyFooterOverhead)
     }
 
     private func renderVocabulary(_ terms: [String]) -> String {
@@ -1675,8 +1958,8 @@ public actor MarkdownMemoryStore {
         }
 
         let snapshot = parsePlainBullets(from: sections["## Snapshot"] ?? "")
-        let dynamicRaw = (sections["## Call Dynamic"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let callDynamic = dynamicRaw.isEmpty ? nil : dynamicRaw
+        let dynamicBullets = parsePlainBullets(from: sections["## Call Dynamic"] ?? "")
+        let callDynamic = dynamicBullets.first.map { sanitizeMarkdownBulletValue($0) }.flatMap { $0.isEmpty ? nil : $0 }
         let facts = parseDatedFacts(from: sections["## Key Facts"] ?? "")
         let commitments = parseCommitments(from: sections["## Open Commitments"] ?? "")
         let links = parseLinks(from: sections["## Links"] ?? "")
@@ -1695,6 +1978,9 @@ public actor MarkdownMemoryStore {
     /// Splits a Markdown document into an optional `# Title`, Cue-managed `## ` sections, and
     /// verbatim `## Your Notes` content. Anything inside `## Your Notes` (including `###` subheadings,
     /// custom `##` sub-sections, code blocks, checklists, and blank lines) is preserved verbatim.
+    /// Any user-authored content written outside `## Your Notes` (such as text under `# Title` or
+    /// custom unrecognized `##` sections) ends the active managed section and is preserved by moving
+    /// it into `## Your Notes` rather than discarding or mis-parsing it.
     private static func splitManagedSections(
         body: String,
         managedHeadings: [String]
@@ -1708,8 +1994,10 @@ public actor MarkdownMemoryStore {
         var sections: [String: [String]] = [:]
         var activeHeading: String?
         var inUserNotes = false
+        var inUnrecognizedSection = false
         var sawUserNotesHeading = false
         var userNotesLines: [String] = []
+        var strayLines: [String] = []
 
         for line in lines {
             if inUserNotes {
@@ -1722,6 +2010,7 @@ public actor MarkdownMemoryStore {
 
             if lowered == userNotesHeading.lowercased() {
                 inUserNotes = true
+                inUnrecognizedSection = false
                 sawUserNotesHeading = true
                 activeHeading = nil
                 continue
@@ -1729,15 +2018,34 @@ public actor MarkdownMemoryStore {
 
             if let canonicalManaged = managedLookup[lowered] {
                 activeHeading = canonicalManaged
+                inUnrecognizedSection = false
                 if sections[canonicalManaged] == nil {
                     sections[canonicalManaged] = []
                 }
                 continue
             }
 
+            // Any unrecognized `##` heading terminates the active managed section and is preserved
+            if trimmed.hasPrefix("## ") {
+                activeHeading = nil
+                inUnrecognizedSection = true
+                if !strayLines.isEmpty && strayLines.last != "" {
+                    strayLines.append("")
+                }
+                strayLines.append(line)
+                continue
+            }
+
+            if inUnrecognizedSection {
+                strayLines.append(line)
+                continue
+            }
+
             if activeHeading == nil {
                 if title == nil && trimmed.hasPrefix("# ") {
                     title = trimmed
+                } else if !trimmed.isEmpty || !strayLines.isEmpty {
+                    strayLines.append(line)
                 }
                 continue
             }
@@ -1749,7 +2057,7 @@ public actor MarkdownMemoryStore {
 
         let joinedSections = sections.mapValues { $0.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines) }
 
-        let userNotes: String?
+        let existingUserNotes: String?
         if sawUserNotesHeading {
             // Drop the single trailing empty string created by splitting a file ending in "\n"
             var rawLines = userNotesLines
@@ -1757,12 +2065,30 @@ public actor MarkdownMemoryStore {
                 rawLines.removeLast()
             }
             let joined = rawLines.joined(separator: "\n")
-            userNotes = joined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : joined
+            existingUserNotes = joined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : joined
         } else {
-            userNotes = nil
+            existingUserNotes = nil
         }
 
-        return (title, joinedSections, userNotes)
+        // Trim leading/trailing blank lines from preserved stray/unrecognized user content
+        while strayLines.first?.trimmingCharacters(in: .whitespaces).isEmpty == true {
+            strayLines.removeFirst()
+        }
+        while strayLines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true {
+            strayLines.removeLast()
+        }
+        let strayBlock = strayLines.joined(separator: "\n")
+
+        let mergedUserNotes: String?
+        if strayBlock.isEmpty {
+            mergedUserNotes = existingUserNotes
+        } else if let existingUserNotes {
+            mergedUserNotes = "\(strayBlock)\n\n\(existingUserNotes)"
+        } else {
+            mergedUserNotes = strayBlock
+        }
+
+        return (title, joinedSections, mergedUserNotes)
     }
 
     private static func parsePlainBullets(from section: String) -> [String] {
@@ -1816,13 +2142,9 @@ public actor MarkdownMemoryStore {
             var owner = ""
             var text = remainder.trimmingCharacters(in: .whitespacesAndNewlines)
 
-            if let colon = text.firstIndex(of: ":") {
-                let ownerCandidate = String(text[..<colon]).trimmingCharacters(in: .whitespacesAndNewlines)
-                let bodyCandidate = String(text[text.index(after: colon)...]).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !ownerCandidate.isEmpty && !bodyCandidate.isEmpty && ownerCandidate.count <= 40 {
-                    owner = ownerCandidate
-                    text = bodyCandidate
-                }
+            if let parsed = MemoryCommitmentUpdate.parseExplicitOwnerPrefix(text) {
+                owner = parsed.owner
+                text = parsed.text
             }
 
             guard !text.isEmpty else { continue }
@@ -1904,14 +2226,14 @@ public actor MarkdownMemoryStore {
         isoDate: String
     ) -> Bool {
         let (_, strippedFact) = extractLeadingDate(from: fact)
-        let cleanFact = strippedFact.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanFact = sanitizeMarkdownBulletValue(strippedFact)
         guard !cleanFact.isEmpty else { return false }
 
         if let rawSupersedes = supersedes?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !rawSupersedes.isEmpty {
-            facts.removeAll { existing in
-                doesFactMatchQuery(existingText: existing.text, query: rawSupersedes)
-            }
+           !rawSupersedes.isEmpty,
+           let bestIdx = bestSupersededFactIndex(in: facts, query: rawSupersedes) {
+            // Remove at most ONE fact (the single highest-scoring word-boundary match)
+            facts.remove(at: bestIdx)
         }
 
         let newKey = normalizeFactComparisonKey(cleanFact)
@@ -1933,17 +2255,12 @@ public actor MarkdownMemoryStore {
         update: MemoryCommitmentUpdate,
         isoDate: String
     ) {
-        let cleanText = sanitizeSingleLineFact(update.text)
+        let cleanText = sanitizeMarkdownBulletValue(update.text)
         guard !cleanText.isEmpty else { return }
-        let cleanOwner = sanitizeSingleLineFact(update.owner)
+        let cleanOwner = sanitizeMarkdownBulletValue(update.owner)
         let isResolved = update.status?.lowercased() == "resolved"
 
-        if let idx = commitments.firstIndex(where: { existing in
-            let ownerCompatible = cleanOwner.isEmpty
-                || existing.owner.isEmpty
-                || existing.owner.caseInsensitiveCompare(cleanOwner) == .orderedSame
-            return ownerCompatible && doesFactMatchQuery(existingText: existing.text, query: cleanText)
-        }) {
+        if let idx = matchingCommitmentIndex(in: commitments, owner: cleanOwner, text: cleanText) {
             if isResolved {
                 commitments[idx].isResolved = true
             } else {
@@ -1951,9 +2268,8 @@ public actor MarkdownMemoryStore {
                 if !cleanOwner.isEmpty && commitments[idx].owner.isEmpty {
                     commitments[idx].owner = cleanOwner
                 }
-                if commitments[idx].date == nil {
-                    commitments[idx].date = isoDate
-                }
+                // Refresh last-confirmed date whenever an open commitment is re-confirmed
+                commitments[idx].date = isoDate
             }
             return
         }
@@ -2301,19 +2617,93 @@ public actor MarkdownMemoryStore {
 
     // MARK: - Low-Level String, Date, Email, & YAML Utilities
 
-    private static func doesFactMatchQuery(existingText: String, query: String) -> Bool {
-        let existingKey = normalizeFactComparisonKey(existingText)
+    /// Finds the single best existing fact matching a `supersedes` query using word-boundary
+    /// containment or high multi-token semantic overlap (never raw substring matches like
+    /// `"seed"` matching `"seedling"`).
+    private static func bestSupersededFactIndex(in facts: [DatedFact], query: String) -> Int? {
         let queryKey = normalizeFactComparisonKey(query)
-        guard !existingKey.isEmpty, !queryKey.isEmpty else { return false }
-        if existingKey == queryKey || existingKey.contains(queryKey) || queryKey.contains(existingKey) {
-            return true
-        }
-        let existingTokens = CallContextStore.semanticTokens(existingText)
+        guard !queryKey.isEmpty else { return nil }
         let queryTokens = CallContextStore.semanticTokens(query)
-        guard !existingTokens.isEmpty, !queryTokens.isEmpty else { return false }
-        let overlap = existingTokens.intersection(queryTokens).count
-        let minCount = min(existingTokens.count, queryTokens.count)
-        return overlap >= 2 && Double(overlap) / Double(minCount) >= 0.60
+
+        var bestIndex: Int?
+        var bestScore = 0
+
+        for (idx, existing) in facts.enumerated() {
+            let existingKey = normalizeFactComparisonKey(existing.text)
+            guard !existingKey.isEmpty else { continue }
+
+            var score = 0
+            if existingKey == queryKey {
+                score = 1_000
+            } else if containsWordBoundary(queryKey, in: existingKey) {
+                let lengthGap = abs(existingKey.count - queryKey.count)
+                score = 600 + min(200, queryKey.count * 4) - min(150, lengthGap)
+            } else if existingKey.count >= 6 && containsWordBoundary(existingKey, in: queryKey) {
+                let lengthGap = abs(queryKey.count - existingKey.count)
+                score = 500 + min(150, existingKey.count * 3) - min(150, lengthGap)
+            } else if queryTokens.count >= 2 {
+                let existingTokens = CallContextStore.semanticTokens(existing.text)
+                if !existingTokens.isEmpty {
+                    let overlap = existingTokens.intersection(queryTokens).count
+                    let coverage = Double(overlap) / Double(queryTokens.count)
+                    let unionCount = existingTokens.union(queryTokens).count
+                    let jaccard = unionCount > 0 ? Double(overlap) / Double(unionCount) : 0
+                    if overlap >= 2 && coverage >= 0.75 && jaccard >= 0.45 {
+                        score = 250 + Int(jaccard * 100) + overlap * 10
+                    }
+                }
+            }
+
+            if score > bestScore {
+                bestScore = score
+                bestIndex = idx
+            }
+        }
+        return bestIndex
+    }
+
+    /// Strictly matches an incoming commitment update against existing commitments:
+    /// requires compatible owners plus either exact normalized text or high Jaccard token similarity
+    /// (`>= 0.75` with at least 3 overlapping semantic tokens), preventing distinct tasks that share
+    /// boilerplate words from colliding or resolving one another.
+    private static func matchingCommitmentIndex(
+        in commitments: [CommitmentItem],
+        owner: String,
+        text: String
+    ) -> Int? {
+        let queryKey = normalizeFactComparisonKey(text)
+        guard !queryKey.isEmpty else { return nil }
+        let queryTokens = CallContextStore.semanticTokens(text)
+
+        var bestIndex: Int?
+        var bestScore = 0.0
+
+        for (idx, existing) in commitments.enumerated() {
+            let ownerCompatible = owner.isEmpty
+                || existing.owner.isEmpty
+                || existing.owner.caseInsensitiveCompare(owner) == .orderedSame
+            guard ownerCompatible else { continue }
+
+            let existingKey = normalizeFactComparisonKey(existing.text)
+            guard !existingKey.isEmpty else { continue }
+
+            if existingKey == queryKey {
+                return idx
+            }
+
+            let existingTokens = CallContextStore.semanticTokens(existing.text)
+            guard !existingTokens.isEmpty, !queryTokens.isEmpty else { continue }
+            let overlap = existingTokens.intersection(queryTokens).count
+            let unionCount = existingTokens.union(queryTokens).count
+            let jaccard = unionCount > 0 ? Double(overlap) / Double(unionCount) : 0.0
+
+            if overlap >= 3 && jaccard >= 0.75 && jaccard > bestScore {
+                bestScore = jaccard
+                bestIndex = idx
+            }
+        }
+
+        return bestIndex
     }
 
     private static func normalizeFactComparisonKey(_ text: String) -> String {
@@ -2327,6 +2717,21 @@ public actor MarkdownMemoryStore {
         raw.components(separatedBy: .whitespacesAndNewlines)
             .filter { !$0.isEmpty }
             .joined(separator: " ")
+    }
+
+    /// Sanitizes model-supplied values written into managed Markdown sections: collapses newlines,
+    /// strips leading Markdown heading markers (`#`), and removes redundant bullet prefixes so
+    /// untrusted model output can never inject structural headings like `## Your Notes`.
+    private static func sanitizeMarkdownBulletValue(_ raw: String) -> String {
+        var cleaned = sanitizeSingleLineFact(raw)
+        while cleaned.hasPrefix("#") {
+            cleaned.removeFirst()
+            cleaned = cleaned.trimmingCharacters(in: .whitespaces)
+        }
+        if cleaned.hasPrefix("- ") || cleaned.hasPrefix("* ") {
+            cleaned = String(cleaned.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+        }
+        return cleaned
     }
 
     private static func extractLeadingDate(from text: String) -> (date: String?, remainder: String) {

@@ -306,7 +306,7 @@ struct HUDView: View {
 
     private func openMemoryFolder() {
         let currentSettings = settingsStore.settings
-        let store = MarkdownMemoryStore(directoryPath: currentSettings.memoryDirectory)
+        let store = MarkdownMemoryStore.shared(for: currentSettings.memoryDirectory)
         Task {
             try? await store.ensureVaultInitialized(
                 userDisplayName: currentSettings.userDisplayName,

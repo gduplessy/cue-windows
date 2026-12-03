@@ -55,15 +55,22 @@ extension CallOrchestrator {
 
     /// Runs deterministic compaction across the Markdown memory vault (pruning resolved/stale
     /// commitments, deduplicating facts/links, and enforcing char budgets while preserving `## Your Notes`).
+    /// Strictly guarded on `state == .idle` and `!isUpdatingMemory` so compaction never writes during a live call.
     @discardableResult
     public func compactMemoryNow() async -> MemoryCompactionResult? {
-        guard !isCompactingMemory else { return nil }
+        guard state == .idle else {
+            lastMemoryStatusMessage = "Finish the active call before compacting memory"
+            return nil
+        }
+        guard !isUpdatingMemory, !isCompactingMemory else { return nil }
         isCompactingMemory = true
         defer { isCompactingMemory = false }
 
+        let expectedGeneration = sessionGeneration
         let store = makeMemoryStore(settings: settingsStore.settings)
         do {
             let result = try await store.compactDeterministic()
+            guard sessionGeneration == expectedGeneration else { return result }
             if result.filesCompacted == 0 && result.staleCommitmentsPruned == 0 && result.duplicateFactsRemoved == 0 {
                 lastMemoryStatusMessage = "Memory vault is already compact"
             } else {
@@ -84,6 +91,7 @@ extension CallOrchestrator {
             }
             return result
         } catch {
+            guard sessionGeneration == expectedGeneration else { return nil }
             errorMessage = "Memory compaction failed: \(error.localizedDescription)"
             return nil
         }
@@ -108,13 +116,33 @@ extension CallOrchestrator {
             lastMemoryStatusMessage = "No recent call available to update memory"
             return
         }
-        await consolidateMemory(from: payload, settings: currentSettings, isManual: true)
+        await consolidateMemory(from: payload, settings: currentSettings, awaitCompletion: true)
+    }
+
+    /// Starts automatic post-call memory consolidation in the background after `state` is `.idle`,
+    /// so back-to-back calls and Clear are never blocked by the deep-model consolidation pass.
+    func launchAutoMemoryConsolidationIfNeeded() {
+        guard state == .idle, !isUpdatingMemory else { return }
+        let currentSettings = settingsStore.settings
+        guard currentSettings.memoryEnabled, currentSettings.autoUpdateMemory else { return }
+        guard let payload = lastCallMemoryPayload,
+              payload.segments.count >= Self.minimumSubstantiveSegmentsForAutoMemory else {
+            return
+        }
+        _ = startConsolidationTask(from: payload, settings: currentSettings)
+    }
+
+    /// Awaits any currently running background memory consolidation task (primarily for deterministic testing).
+    internal func waitForMemoryConsolidation() async {
+        if let task = memoryConsolidationTask {
+            await task.value
+        }
     }
 
     // MARK: - Store Construction & Session Reset
 
     func makeMemoryStore(settings: AppSettings) -> MarkdownMemoryStore {
-        MarkdownMemoryStore(directoryPath: settings.memoryDirectory)
+        MarkdownMemoryStore.shared(for: settings.memoryDirectory)
     }
 
     func cancelActiveMemoryConsolidation() {
@@ -362,12 +390,22 @@ extension CallOrchestrator {
     func consolidateMemory(
         from payload: LastCallMemoryPayload,
         settings currentSettings: AppSettings,
-        isManual: Bool = false
+        awaitCompletion: Bool = true
     ) async {
-        guard currentSettings.memoryEnabled, !isUpdatingMemory else { return }
-        if isManual {
-            guard state == .idle else { return }
+        guard let task = startConsolidationTask(from: payload, settings: currentSettings) else {
+            return
         }
+        if awaitCompletion {
+            await task.value
+        }
+    }
+
+    @discardableResult
+    private func startConsolidationTask(
+        from payload: LastCallMemoryPayload,
+        settings currentSettings: AppSettings
+    ) -> Task<Void, Never>? {
+        guard currentSettings.memoryEnabled, state == .idle, !isUpdatingMemory else { return nil }
 
         let token = UUID()
         let expectedGeneration = sessionGeneration
@@ -387,13 +425,14 @@ extension CallOrchestrator {
             @MainActor
             func isStillAuthorizedToWrite() -> Bool {
                 guard !Task.isCancelled,
+                      self.state == .idle,
                       self.activeMemoryConsolidationToken == token,
                       self.sessionGeneration == expectedGeneration,
                       self.lastCallMemoryPayload?.payloadID == payload.payloadID,
                       self.lastCallMemoryPayload?.reportID == payload.reportID else {
                     return false
                 }
-                return isManual ? (self.state == .idle) : (self.state == .finishing)
+                return true
             }
 
             let store = self.makeMemoryStore(settings: currentSettings)
@@ -425,7 +464,7 @@ extension CallOrchestrator {
                 model: self.modelForRole(.memoryConsolidation, settings: currentSettings),
                 effort: "low",
                 workingDirectory: currentSettings.workingDirectory,
-                timeoutSeconds: 45,
+                timeoutSeconds: 90,
                 maxTurns: 1,
                 disableThinking: true,
                 includeMCPServers: false,
@@ -434,16 +473,19 @@ extension CallOrchestrator {
             )
 
             var decodedPatch: MemoryPatch?
+            var consolidationFailureMessage: String?
             do {
                 let response = try await backend.run(req, onStatus: nil)
                 guard isStillAuthorizedToWrite() else { return }
                 decodedPatch = PromptTemplates.decodeJSON(MemoryPatch.self, from: response.text)
                 if decodedPatch == nil {
                     CueLogger.shared.warn("memory", "Memory consolidation returned non-JSON or undecodable output")
+                    consolidationFailureMessage = "Memory update failed: could not parse response"
                 }
             } catch {
                 guard isStillAuthorizedToWrite() else { return }
                 CueLogger.shared.warn("memory", "Memory consolidation agent failed: \(error.localizedDescription)")
+                consolidationFailureMessage = "Memory update failed: \(error.localizedDescription)"
             }
 
             guard isStillAuthorizedToWrite() else { return }
@@ -461,7 +503,7 @@ extension CallOrchestrator {
             } else if hasGestureFeedback {
                 patchToApply = MemoryPatch()
             } else {
-                self.lastMemoryStatusMessage = "No new durable memory changes"
+                self.lastMemoryStatusMessage = consolidationFailureMessage ?? "Memory update failed"
                 return
             }
 
@@ -493,14 +535,16 @@ extension CallOrchestrator {
                 if let targetID = payload.reportID,
                    var report = self.lastReport,
                    report.id == targetID {
-                    report.memoryUpdated = !result.changedFiles.isEmpty
+                    report.memoryUpdated = !result.changedFiles.isEmpty && consolidationFailureMessage == nil
                     report.memoryChanges = result.summaryItems
                     report.canUndoMemory = result.didCreateUndoSnapshot
                     report.memoryUndone = false
                     self.lastReport = report
                 }
 
-                if !result.summaryItems.isEmpty {
+                if let failure = consolidationFailureMessage {
+                    self.lastMemoryStatusMessage = failure
+                } else if !result.summaryItems.isEmpty {
                     self.lastMemoryStatusMessage = result.summaryItems.joined(separator: " • ")
                 } else if !result.changedFiles.isEmpty {
                     self.lastMemoryStatusMessage = "Updated \(result.changedFiles.count) memory file\(result.changedFiles.count == 1 ? "" : "s")"
@@ -524,6 +568,6 @@ extension CallOrchestrator {
         }
 
         memoryConsolidationTask = task
-        await task.value
+        return task
     }
 }

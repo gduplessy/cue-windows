@@ -326,7 +326,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func handleOpenMemoryFolder() {
         let currentSettings = settingsStore.settings
-        let store = MarkdownMemoryStore(directoryPath: currentSettings.memoryDirectory)
+        let store = MarkdownMemoryStore.shared(for: currentSettings.memoryDirectory)
         Task {
             try? await store.ensureVaultInitialized(
                 userDisplayName: currentSettings.userDisplayName,
@@ -369,6 +369,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.contentView = NSHostingView(rootView: SettingsView(
             settingsStore: settingsStore,
             releaseUpdater: releaseUpdater,
+            orchestrator: orchestrator,
             onStealthChanged: { [weak self] stealth in
                 self?.hudController.updateStealth(stealth)
             }

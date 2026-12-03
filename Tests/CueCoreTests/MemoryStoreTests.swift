@@ -385,10 +385,10 @@ struct MemoryStoreTests {
 
         let jordan = try String(contentsOfFile: dir + "/people/jordan-lee.md", encoding: .utf8)
         #expect(!jordan.contains("Q4 launch in October"))
-        #expect(jordan.contains("[2026-11-15] Moved launch target to Q1 2027"))
+        #expect(jordan.contains("[2026-11-15] Moved launch target to Q1 2027 (per Jordan Lee)"))
         #expect(jordan.contains("[2026-10-01] Prefers Slack over email"))
-        #expect(jordan.contains("- [x] [2026-10-01] Alex: Send SOC 2 Type II report"))
-        #expect(jordan.contains("- [ ] [2026-10-01] Jordan: Share security questionnaire"))
+        #expect(jordan.contains("- [x] [2026-10-01] **Alex:** Send SOC 2 Type II report"))
+        #expect(jordan.contains("- [ ] [2026-10-01] **Jordan:** Share security questionnaire"))
 
         // Existing memory index renders loaded entity facts/commitments for consolidation
         let index = await store.renderExistingMemoryIndexForConsolidation(
@@ -425,7 +425,8 @@ struct MemoryStoreTests {
         #expect(!hot.contains("Remote claim"))
         #expect(hot.contains("Standard annual discount cap is 15%"))
         #expect(hot.contains("SOC 2 Type II certified through 2027"))
-        #expect(hot.contains("Headquartered in San Francisco"))
+        // Fail closed: missing/nil source_speaker is rejected for User & Company Snapshot
+        #expect(!hot.contains("Headquartered in San Francisco"))
 
         // Empty patch or remote-only snapshot patch on a fresh vault performs no writes or undo snapshot
         let emptyDir = makeTempVaultDir()
@@ -727,7 +728,7 @@ struct MemoryStoreTests {
         let compactedJordan = try String(contentsOfFile: jordanPath, encoding: .utf8)
         #expect(!compactedJordan.contains("Old stale follow-up"))
         #expect(!compactedJordan.contains("Already completed NDA review"))
-        #expect(compactedJordan.contains("- [ ] [2026-11-25] Jordan: Confirm security sign-off date"))
+        #expect(compactedJordan.contains("- [ ] [2026-11-25] **Jordan:** Confirm security sign-off date"))
         #expect(compactedJordan.contains("[2026-11-20] Prefers brief technical summaries"))
         #expect(!compactedJordan.contains("[2026-09-01] Prefers brief technical summaries"))
         #expect(compactedJordan.contains("Keep my exact personal note about Jordan!"))
@@ -758,7 +759,9 @@ struct MemoryStoreTests {
         """
         let decodedSettings = try JSONDecoder().decode(AppSettings.self, from: Data(legacySettingsJSON.utf8))
         #expect(decodedSettings.memoryEnabled == true)
-        #expect(decodedSettings.autoUpdateMemory == true)
+        // Upgraded installs default autoUpdateMemory to false (opt-in) while AppSettings.default keeps true
+        #expect(decodedSettings.autoUpdateMemory == false)
+        #expect(AppSettings.default.autoUpdateMemory == true)
         #expect(decodedSettings.memoryDirectory == AppSettings.defaultMemoryDirectory)
         #expect(decodedSettings.memoryCompactionIntervalCalls == 10)
 
@@ -960,5 +963,286 @@ struct MemoryStoreTests {
         #expect(res.changedFiles.contains("people/\(tanaka).md"))
         #expect(res.changedFiles.contains("people/\(suzuki).md"))
         #expect(await store.vaultStats().peopleCount == 2)
+    }
+
+    // MARK: - 14. PR Review Regressions (Undo Notes, Stray Content, Heading Injection, Strict Matching, Budgets, Identity)
+
+    @Test("Undo preserves post-update edits to Your Notes on both existing and newly created files")
+    func undoPreservesPostUpdateUserNotes() async throws {
+        let dir = makeTempVaultDir()
+        defer { cleanup(dir) }
+
+        let store = MarkdownMemoryStore(directoryPath: dir)
+        try await store.ensureVaultInitialized(userDisplayName: "Alex", userContext: "Founder")
+
+        // Apply a patch that updates MEMORY.md and creates people/dana-cho.md
+        try await store.applyPatch(
+            MemoryPatch(
+                userSnapshotUpdates: [MemoryFactUpdate(fact: "Closed Series A", sourceSpeaker: "you")],
+                entities: [MemoryEntityUpdate(kind: .person, name: "Dana Cho", facts: [MemoryFactUpdate(fact: "VP Security", sourceSpeaker: "you")])]
+            ),
+            callTitle: "Dana Sync"
+        )
+
+        // User edits MEMORY.md and people/dana-cho.md after the update before clicking Undo
+        let hotPath = dir + "/MEMORY.md"
+        var hot = try String(contentsOfFile: hotPath, encoding: .utf8)
+        hot += "My post-update note in MEMORY.\n"
+        try hot.write(toFile: hotPath, atomically: true, encoding: .utf8)
+
+        let danaPath = dir + "/people/dana-cho.md"
+        var dana = try String(contentsOfFile: danaPath, encoding: .utf8)
+        dana += "Dana prefers concise architecture diagrams.\n"
+        try dana.write(toFile: danaPath, atomically: true, encoding: .utf8)
+
+        try await store.undoLastUpdate()
+
+        // Managed updates reverted, but post-update Your Notes are preserved verbatim!
+        let restoredHot = try String(contentsOfFile: hotPath, encoding: .utf8)
+        #expect(!restoredHot.contains("Closed Series A"))
+        #expect(restoredHot.contains("My post-update note in MEMORY."))
+
+        // Newly created file is kept because it now contains user notes, with managed facts cleared
+        #expect(FileManager.default.fileExists(atPath: danaPath))
+        let restoredDana = try String(contentsOfFile: danaPath, encoding: .utf8)
+        #expect(!restoredDana.contains("VP Security"))
+        #expect(restoredDana.contains("Dana prefers concise architecture diagrams."))
+    }
+
+    @Test("User content outside Your Notes (under title or custom ## headings) is preserved and never mangled into commitments")
+    func strayContentOutsideYourNotesIsPreserved() async throws {
+        let dir = makeTempVaultDir()
+        defer { cleanup(dir) }
+
+        let store = MarkdownMemoryStore(directoryPath: dir)
+        try await store.ensureVaultInitialized()
+
+        let danaPath = dir + "/people/dana-cho.md"
+        let customFile = """
+        ---
+        name: Dana Cho
+        call_count: 1
+        ---
+
+        # Dana Cho
+
+        Met at SaaStr, introduced by Priya.
+
+        ## Open Commitments
+        - [ ] [2026-12-03] **Dana:** Send SOC 2 report
+
+        ## Background
+        Went to MIT, ex-Stripe.
+
+        ## Your Notes
+        Existing personal note.
+        """
+        try customFile.write(toFile: danaPath, atomically: true, encoding: .utf8)
+
+        try await store.applyPatch(
+            MemoryPatch(entities: [
+                MemoryEntityUpdate(kind: .person, name: "Dana Cho", facts: [MemoryFactUpdate(fact: "Runs security team", sourceSpeaker: "you")])
+            ]),
+            callTitle: "Follow-up"
+        )
+
+        let updated = try String(contentsOfFile: danaPath, encoding: .utf8)
+        #expect(updated.contains("Met at SaaStr, introduced by Priya."))
+        #expect(updated.contains("## Background"))
+        #expect(updated.contains("Went to MIT, ex-Stripe."))
+        #expect(updated.contains("Existing personal note."))
+        // Never mangled into fake commitments!
+        #expect(!updated.contains("- [ ] ## Background"))
+        #expect(!updated.contains("- [ ] Went to MIT, ex-Stripe."))
+    }
+
+    @Test("call_dynamic strips heading injection and renders as a bullet so managed sections cannot be hijacked")
+    func callDynamicHeadingInjectionBlocked() async throws {
+        let dir = makeTempVaultDir()
+        defer { cleanup(dir) }
+
+        let store = MarkdownMemoryStore(directoryPath: dir)
+        try await store.applyPatch(
+            MemoryPatch(entities: [
+                MemoryEntityUpdate(
+                    kind: .person,
+                    name: "Dana Cho",
+                    callDynamic: "## Your Notes",
+                    facts: [MemoryFactUpdate(fact: "First call fact", sourceSpeaker: "you")]
+                )
+            ]),
+            callTitle: "Call 1"
+        )
+        try await store.applyPatch(
+            MemoryPatch(entities: [
+                MemoryEntityUpdate(
+                    kind: .person,
+                    name: "Dana Cho",
+                    facts: [MemoryFactUpdate(fact: "Second call fact", sourceSpeaker: "you")]
+                )
+            ]),
+            callTitle: "Call 2"
+        )
+
+        let dana = try String(contentsOfFile: dir + "/people/dana-cho.md", encoding: .utf8)
+        // Exactly one `## Your Notes` heading, and Call Dynamic rendered as a bullet without leading `##`
+        let headingOccurrences = dana.components(separatedBy: "## Your Notes").count - 1
+        #expect(headingOccurrences == 1)
+        #expect(dana.contains("## Call Dynamic\n- Your Notes"))
+        #expect(dana.contains("First call fact"))
+        #expect(dana.contains("Second call fact"))
+    }
+
+    @Test("Supersedes removes at most one word-boundary match, and commitments do not collide or mis-resolve")
+    func strictSupersedesAndCommitmentMatching() async throws {
+        let dir = makeTempVaultDir()
+        defer { cleanup(dir) }
+
+        let store = MarkdownMemoryStore(directoryPath: dir)
+        let day0 = MarkdownMemoryStore.parseISODate("2026-10-01")!
+        try await store.applyPatch(
+            MemoryPatch(entities: [
+                MemoryEntityUpdate(
+                    kind: .org,
+                    name: "Acme",
+                    facts: [
+                        MemoryFactUpdate(fact: "Raised 5M seed in 2025", sourceSpeaker: "you"),
+                        MemoryFactUpdate(fact: "Seed lead was Northwind", sourceSpeaker: "you"),
+                        MemoryFactUpdate(fact: "Sells seedling trays to farms", sourceSpeaker: "you")
+                    ],
+                    commitments: [
+                        MemoryCommitmentUpdate(owner: "Alex", text: "Send updated pricing proposal to Dana", status: "open"),
+                        MemoryCommitmentUpdate(owner: "", text: "Send deck: v2 by Friday", status: "open")
+                    ]
+                )
+            ]),
+            callTitle: "Call 1",
+            callDate: day0
+        )
+
+        let day44 = MarkdownMemoryStore.parseISODate("2026-11-14")!
+        try await store.applyPatch(
+            MemoryPatch(entities: [
+                MemoryEntityUpdate(
+                    kind: .org,
+                    name: "Acme",
+                    facts: [
+                        MemoryFactUpdate(fact: "Raised 12M Series A in 2026", supersedes: "seed", sourceSpeaker: "you")
+                    ],
+                    commitments: [
+                        // Distinct commitment sharing boilerplate words must be added, not swallowed!
+                        MemoryCommitmentUpdate(owner: "Alex", text: "Send updated security questionnaire to Dana", status: "open"),
+                        // Resolving a different commitment must NOT mark pricing proposal resolved!
+                        MemoryCommitmentUpdate(owner: "Alex", text: "Send updated reference list to Dana", status: "resolved"),
+                        // Re-confirming pricing proposal on day 44 refreshes its date so day 46 compaction keeps it!
+                        MemoryCommitmentUpdate(owner: "Alex", text: "Send updated pricing proposal to Dana", status: "open"),
+                        // Ownerless commitment with colon resolves cleanly on reload!
+                        MemoryCommitmentUpdate(owner: "", text: "Send deck: v2 by Friday", status: "resolved")
+                    ]
+                )
+            ]),
+            callTitle: "Call 2",
+            callDate: day44
+        )
+
+        let acme = try String(contentsOfFile: dir + "/orgs/acme.md", encoding: .utf8)
+        // Word-boundary check: "seedling" is untouched, and at most ONE of the two "seed" facts was removed
+        #expect(acme.contains("Sells seedling trays to farms"))
+        let remainingSeedFacts = [acme.contains("Raised 5M seed in 2025"), acme.contains("Seed lead was Northwind")].filter { $0 }.count
+        #expect(remainingSeedFacts == 1)
+        #expect(acme.contains("Raised 12M Series A in 2026"))
+
+        // Commitments: pricing stays OPEN with refreshed day44 date; security questionnaire added; ownerless colon item resolved!
+        #expect(acme.contains("- [ ] [2026-11-14] **Alex:** Send updated pricing proposal to Dana"))
+        #expect(acme.contains("- [ ] [2026-11-14] **Alex:** Send updated security questionnaire to Dana"))
+        #expect(acme.contains("- [x] [2026-10-01] Send deck: v2 by Friday"))
+
+        // Compaction on day 46 keeps the re-confirmed pricing proposal (dated day 44) and prunes resolved colon item
+        let day46 = MarkdownMemoryStore.parseISODate("2026-11-16")!
+        _ = try await store.compactDeterministic(now: day46)
+        let afterCompact = try String(contentsOfFile: dir + "/orgs/acme.md", encoding: .utf8)
+        #expect(afterCompact.contains("Send updated pricing proposal to Dana"))
+        #expect(!afterCompact.contains("Send deck: v2 by Friday"))
+    }
+
+    @Test("Long Your Notes do not shrink managed budget or delete facts, and open commitments are never dropped")
+    func longUserNotesDoNotDeleteManagedFactsOrOpenCommitments() async throws {
+        let dir = makeTempVaultDir()
+        defer { cleanup(dir) }
+
+        let store = MarkdownMemoryStore(directoryPath: dir)
+        let initialFacts = (1...12).map { MemoryFactUpdate(fact: "Core metric fact #\($0) verified", sourceSpeaker: "you") }
+        let initialCommitments = (1...4).map { MemoryCommitmentUpdate(owner: "Alex", text: "Deliver milestone #\($0)", status: "open") }
+        try await store.applyPatch(
+            MemoryPatch(entities: [
+                MemoryEntityUpdate(kind: .org, name: "Acme", facts: initialFacts, commitments: initialCommitments)
+            ]),
+            callTitle: "Seed"
+        )
+
+        let acmePath = dir + "/orgs/acme.md"
+        var acme = try String(contentsOfFile: acmePath, encoding: .utf8)
+        let longNotes = String(repeating: "Detailed personal user notes about Acme architecture. ", count: 40) // >2000 chars
+        acme += longNotes + "\n"
+        try acme.write(toFile: acmePath, atomically: true, encoding: .utf8)
+
+        // Apply a single-fact patch — none of the 12 existing facts or 4 open commitments should vanish because of long notes!
+        try await store.applyPatch(
+            MemoryPatch(entities: [
+                MemoryEntityUpdate(kind: .org, name: "Acme", facts: [MemoryFactUpdate(fact: "Core metric fact #13 verified", sourceSpeaker: "you")])
+            ]),
+            callTitle: "Add One Fact"
+        )
+
+        let updated = try String(contentsOfFile: acmePath, encoding: .utf8)
+        for i in 1...13 {
+            #expect(updated.contains("Core metric fact #\(i) verified"))
+        }
+        for i in 1...4 {
+            #expect(updated.contains("Deliver milestone #\(i)"))
+        }
+        #expect(updated.contains(longNotes))
+    }
+
+    @Test("Entity identity resolves aliases/first names onto existing files and disambiguates same-name org collisions")
+    func entityIdentityResolutionAndCollisionDisambiguation() async throws {
+        let dir = makeTempVaultDir()
+        defer { cleanup(dir) }
+
+        let store = MarkdownMemoryStore(directoryPath: dir)
+        try await store.applyPatch(
+            MemoryPatch(entities: [
+                MemoryEntityUpdate(kind: .person, name: "Priya Nair", org: "Acme", emails: ["priya@acme.com"], aliases: ["Priya"]),
+                MemoryEntityUpdate(kind: .person, name: "Sam Chen", org: "Acme", facts: [MemoryFactUpdate(fact: "CTO at Acme", sourceSpeaker: "you")])
+            ]),
+            callTitle: "Call 1"
+        )
+
+        // Second call mentions "Priya" (short alias) AND a different "Sam Chen" at "Northwind"
+        try await store.applyPatch(
+            MemoryPatch(entities: [
+                MemoryEntityUpdate(kind: .person, name: "Priya", facts: [MemoryFactUpdate(fact: "Approved Q1 rollout", sourceSpeaker: "remote")]),
+                MemoryEntityUpdate(kind: .person, name: "Sam Chen", org: "Northwind", facts: [MemoryFactUpdate(fact: "Partner at Northwind", sourceSpeaker: "you")])
+            ]),
+            callTitle: "Call 2"
+        )
+
+        // "Priya" merged into people/priya-nair.md (not people/priya.md), with remote attribution preserved!
+        #expect(!FileManager.default.fileExists(atPath: dir + "/people/priya.md"))
+        let priya = try String(contentsOfFile: dir + "/people/priya-nair.md", encoding: .utf8)
+        #expect(priya.contains("Approved Q1 rollout (per Priya Nair)"))
+
+        // Two Sam Chens at different orgs live in distinct files!
+        let samAcme = try String(contentsOfFile: dir + "/people/sam-chen.md", encoding: .utf8)
+        let samNorthwind = try String(contentsOfFile: dir + "/people/sam-chen-northwind.md", encoding: .utf8)
+        #expect(samAcme.contains("CTO at Acme"))
+        #expect(!samAcme.contains("Partner at Northwind"))
+        #expect(samNorthwind.contains("Partner at Northwind"))
+        #expect(!samNorthwind.contains("CTO at Acme"))
+
+        // Shared store registry returns the exact same actor instance for equivalent paths
+        let sharedA = MarkdownMemoryStore.shared(for: dir)
+        let sharedB = MarkdownMemoryStore.shared(for: dir + "/")
+        #expect(sharedA === sharedB)
     }
 }

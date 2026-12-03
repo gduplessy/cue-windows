@@ -4,7 +4,10 @@ import Foundation
 
 extension CallOrchestrator {
     /// Generates an executive summary via the configured backend and writes a Markdown report to disk.
-    func generatePostCallSummaryAndExport(startedAt start: Date, endedAt end: Date) async {
+    /// Returns `true` when post-call auto-memory consolidation should launch in the background once
+    /// the session transitions to `.idle`.
+    @discardableResult
+    func generatePostCallSummaryAndExport(startedAt start: Date, endedAt end: Date) async -> Bool {
         let allSegments = await contextStore.allSegments()
         let currentDossier = await contextStore.currentDossier()
         let allFindings = await contextStore.allFindings()
@@ -100,11 +103,9 @@ extension CallOrchestrator {
         )
         lastCallMemoryPayload = payload
 
-        if currentSettings.memoryEnabled
+        return currentSettings.memoryEnabled
             && currentSettings.autoUpdateMemory
-            && allSegments.count >= Self.minimumSubstantiveSegmentsForAutoMemory {
-            await consolidateMemory(from: payload, settings: currentSettings, isManual: false)
-        }
+            && allSegments.count >= Self.minimumSubstantiveSegmentsForAutoMemory
     }
 
     /// Runs the user's customizable post-call "Sync Recap" prompt via their configured CLI agent

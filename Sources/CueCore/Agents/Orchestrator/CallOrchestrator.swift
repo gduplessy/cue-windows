@@ -353,10 +353,14 @@ public final class CallOrchestrator {
 
         let end = Date()
         let start = startedAt ?? end
-        await generatePostCallSummaryAndExport(startedAt: start, endedAt: end)
+        let shouldAutoConsolidate = await generatePostCallSummaryAndExport(startedAt: start, endedAt: end)
 
         CueLogger.shared.endSessionTrace()
         state = .idle
+
+        if shouldAutoConsolidate {
+            launchAutoMemoryConsolidationIfNeeded()
+        }
     }
 
     /// Whether the HUD currently has cards, recaps, briefs, or transcript lines that can be cleared.
@@ -808,7 +812,7 @@ public final class CallOrchestrator {
             switch role {
             case .researchWorker, .postCallSync:
                 return CodexCLIBackend(cliPathOverride: settings.codexCLIPath)
-            case .preCallBrief, .fastCoach, .preemptor, .postCallSummary, .memoryConsolidation, .memoryCompaction:
+            case .preCallBrief, .fastCoach, .preemptor, .postCallSummary, .memoryConsolidation:
                 return ClaudeCLIBackend(cliPathOverride: settings.claudeCLIPath)
             }
         }
@@ -820,7 +824,7 @@ public final class CallOrchestrator {
             switch role {
             case .fastCoach, .preCallBrief, .preemptor:
                 return settings.claudeFastModel.isEmpty ? "claude-haiku-4-5" : settings.claudeFastModel
-            case .researchWorker, .postCallSummary, .postCallSync, .memoryConsolidation, .memoryCompaction:
+            case .researchWorker, .postCallSummary, .postCallSync, .memoryConsolidation:
                 return settings.claudeDeepModel.isEmpty ? nil : settings.claudeDeepModel
             }
         case .codexOnly:
@@ -831,7 +835,7 @@ public final class CallOrchestrator {
                 return settings.codexModel.isEmpty ? nil : settings.codexModel
             case .fastCoach, .preCallBrief, .preemptor:
                 return settings.claudeFastModel.isEmpty ? "claude-haiku-4-5" : settings.claudeFastModel
-            case .postCallSummary, .memoryConsolidation, .memoryCompaction:
+            case .postCallSummary, .memoryConsolidation:
                 return settings.claudeDeepModel.isEmpty ? nil : settings.claudeDeepModel
             }
         }

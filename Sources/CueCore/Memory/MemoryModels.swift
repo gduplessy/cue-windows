@@ -223,13 +223,9 @@ public struct MemoryCommitmentUpdate: Codable, Sendable, Equatable {
         if let single = try? decoder.singleValueContainer(),
            let raw = try? single.decode(String.self) {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let colon = trimmed.firstIndex(of: ":") {
-                let ownerPart = String(trimmed[..<colon]).trimmingCharacters(in: .whitespacesAndNewlines)
-                let textPart = String(trimmed[trimmed.index(after: colon)...]).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !ownerPart.isEmpty && !textPart.isEmpty && ownerPart.count <= 40 {
-                    self.init(owner: ownerPart, text: textPart, status: "open")
-                    return
-                }
+            if let parsed = Self.parseExplicitOwnerPrefix(trimmed) {
+                self.init(owner: parsed.owner, text: parsed.text, status: "open")
+                return
             }
             self.init(owner: "", text: trimmed, status: "open")
             return
@@ -239,6 +235,55 @@ public struct MemoryCommitmentUpdate: Codable, Sendable, Equatable {
         let text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
         let status = try? c.decodeIfPresent(String.self, forKey: .status)
         self.init(owner: owner, text: text, status: status)
+    }
+
+    /// Parses an explicit owner marker (`**Alex:** ...`, `@Alex: ...`) or a strict 1–2 capitalized-word
+    /// person name prefix (`Alex: ...`, `Priya Nair: ...`) without fabricating owners from colons inside
+    /// ownerless commitments such as `"Send deck: v2 by Friday"`.
+    internal static func parseExplicitOwnerPrefix(_ raw: String) -> (owner: String, text: String)? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // 1. Explicit Markdown bold marker: **Owner:** text
+        if trimmed.hasPrefix("**"),
+           let closeRange = trimmed.range(of: ":**", range: trimmed.index(trimmed.startIndex, offsetBy: 2)..<trimmed.endIndex) {
+            let ownerPart = String(trimmed[trimmed.index(trimmed.startIndex, offsetBy: 2)..<closeRange.lowerBound])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let textPart = String(trimmed[closeRange.upperBound...])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !ownerPart.isEmpty && !textPart.isEmpty && ownerPart.count <= 40 {
+                return (ownerPart, textPart)
+            }
+        }
+
+        // 2. Explicit @Owner: text
+        if trimmed.hasPrefix("@"), let colon = trimmed.firstIndex(of: ":") {
+            let ownerPart = String(trimmed[trimmed.index(after: trimmed.startIndex)..<colon])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let textPart = String(trimmed[trimmed.index(after: colon)...])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !ownerPart.isEmpty && !textPart.isEmpty && ownerPart.count <= 40 {
+                return (ownerPart, textPart)
+            }
+        }
+
+        // 3. Conservative legacy Name: text (only 1–2 Title-Cased words, never "Send deck: v2")
+        if let colon = trimmed.firstIndex(of: ":") {
+            let ownerPart = String(trimmed[..<colon]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let textPart = String(trimmed[trimmed.index(after: colon)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let words = ownerPart.split(whereSeparator: \.isWhitespace)
+            let looksLikeName = !words.isEmpty
+                && words.count <= 2
+                && ownerPart.count <= 32
+                && words.allSatisfy { word in
+                    guard let first = word.first, first.isUppercase else { return false }
+                    return word.allSatisfy { $0.isLetter || $0 == "-" || $0 == "'" || $0 == "." }
+                }
+            if looksLikeName && !textPart.isEmpty {
+                return (ownerPart, textPart)
+            }
+        }
+
+        return nil
     }
 
     private static func normalizeStatus(_ raw: String?) -> String? {

@@ -5,6 +5,7 @@ import SwiftUI
 struct SettingsView: View {
     @Bindable var settingsStore: SettingsStore
     let releaseUpdater: ReleaseUpdater
+    var orchestrator: CallOrchestrator? = nil
     let onStealthChanged: (Bool) -> Void
 
     @State private var showAdvanced = false
@@ -360,7 +361,7 @@ struct SettingsView: View {
                         Button {
                             runManualCompaction()
                         } label: {
-                            if isCompactingMemory {
+                            if isCompactingMemory || (orchestrator?.isCompactingMemory ?? false) {
                                 HStack(spacing: 4) {
                                     ProgressView()
                                         .controlSize(.mini)
@@ -371,7 +372,7 @@ struct SettingsView: View {
                             }
                         }
                         .controlSize(.small)
-                        .disabled(isCompactingMemory)
+                        .disabled(isCompactButtonDisabled)
 
                         Spacer(minLength: 4)
                     }
@@ -796,9 +797,15 @@ struct SettingsView: View {
         return [people, orgs, topics, terms, calls].joined(separator: " · ")
     }
 
+    private var isCompactButtonDisabled: Bool {
+        if isCompactingMemory { return true }
+        guard let orchestrator else { return false }
+        return orchestrator.state != .idle || orchestrator.isUpdatingMemory || orchestrator.isCompactingMemory
+    }
+
     private func refreshMemoryStats() {
         let directory = settingsStore.settings.memoryDirectory
-        let store = MarkdownMemoryStore(directoryPath: directory)
+        let store = MarkdownMemoryStore.shared(for: directory)
         Task {
             let stats = await store.vaultStats()
             if settingsStore.settings.memoryDirectory == directory {
@@ -809,7 +816,7 @@ struct SettingsView: View {
 
     private func openMemoryMarkdownFile() {
         let currentSettings = settingsStore.settings
-        let store = MarkdownMemoryStore(directoryPath: currentSettings.memoryDirectory)
+        let store = MarkdownMemoryStore.shared(for: currentSettings.memoryDirectory)
         Task {
             do {
                 try await store.ensureVaultInitialized(
@@ -822,24 +829,41 @@ struct SettingsView: View {
                 }
                 NSWorkspace.shared.open(URL(fileURLWithPath: stats.memoryFilePath))
             } catch {
-                memoryActionMessage = "Could not open MEMORY.md: \(error.localizedDescription)"
+                if settingsStore.settings.memoryDirectory == currentSettings.memoryDirectory {
+                    memoryActionMessage = "Could not open MEMORY.md: \(error.localizedDescription)"
+                }
             }
         }
     }
 
     private func runManualCompaction() {
-        guard !isCompactingMemory else { return }
+        guard !isCompactButtonDisabled else { return }
+        if let orchestrator, orchestrator.state != .idle {
+            memoryActionMessage = "Finish the active call before compacting memory"
+            return
+        }
         isCompactingMemory = true
         memoryActionMessage = nil
         let directory = settingsStore.settings.memoryDirectory
-        let store = MarkdownMemoryStore(directoryPath: directory)
+        let store = MarkdownMemoryStore.shared(for: directory)
         Task {
             defer { isCompactingMemory = false }
             do {
-                let result = try await store.compactDeterministic()
+                let result: MemoryCompactionResult?
+                if let orchestrator {
+                    result = await orchestrator.compactMemoryNow()
+                } else {
+                    result = try await store.compactDeterministic()
+                }
                 let stats = await store.vaultStats()
-                if settingsStore.settings.memoryDirectory == directory {
-                    memoryStats = stats
+                guard settingsStore.settings.memoryDirectory == directory else { return }
+                memoryStats = stats
+
+                guard let result else {
+                    if let status = orchestrator?.lastMemoryStatusMessage, !status.isEmpty {
+                        memoryActionMessage = status
+                    }
+                    return
                 }
                 if result.filesCompacted == 0
                     && result.staleCommitmentsPruned == 0
@@ -859,7 +883,9 @@ struct SettingsView: View {
                     memoryActionMessage = parts.isEmpty ? "Memory is already clean" : parts.joined(separator: ", ")
                 }
             } catch {
-                memoryActionMessage = "Compaction failed: \(error.localizedDescription)"
+                if settingsStore.settings.memoryDirectory == directory {
+                    memoryActionMessage = "Compaction failed: \(error.localizedDescription)"
+                }
             }
         }
     }
