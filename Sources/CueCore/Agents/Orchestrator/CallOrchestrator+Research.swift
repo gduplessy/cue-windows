@@ -12,7 +12,7 @@ extension CallOrchestrator {
         triggeredByUtteranceAt: Date = Date(),
         fromPreemptor: Bool = false
     ) {
-        guard state == .active else { return }
+        guard state == .active, pendingAutoEnd == nil else { return }
         let currentSettings = settingsStore.settings
         guard activeResearchTasks.count < currentSettings.maxConcurrentWorkers else { return }
 
@@ -49,7 +49,7 @@ extension CallOrchestrator {
                 topicKey: topicKey,
                 query: query
             )
-            guard self.state == .active, !Task.isCancelled else { return }
+            guard self.state == .active, self.pendingAutoEnd == nil, !Task.isCancelled else { return }
 
             let serializedTopicKey = CallContextStore.normalizeTopicKey(
                 topicKey ?? existingCard?.topicKey ?? ""
@@ -60,7 +60,7 @@ extension CallOrchestrator {
                 while let priorTask = self.inFlightTopicTasks[serializedTopicKey],
                       priorTask != myTaskRef {
                     await priorTask.value
-                    guard self.state == .active, !Task.isCancelled else { return }
+                    guard self.state == .active, self.pendingAutoEnd == nil, !Task.isCancelled else { return }
                 }
                 if let myTaskRef {
                     self.inFlightTopicTasks[serializedTopicKey] = myTaskRef
@@ -71,7 +71,7 @@ extension CallOrchestrator {
                     topicKey: topicKey ?? serializedTopicKey,
                     query: query
                 )
-                guard self.state == .active, !Task.isCancelled else { return }
+                guard self.state == .active, self.pendingAutoEnd == nil, !Task.isCancelled else { return }
             }
 
             // Preemptor per-card churn guard: prevent repeated anticipatory re-fetches on already-rich cards
@@ -115,13 +115,13 @@ extension CallOrchestrator {
                        inFlightTask != myTaskRef {
                         CueLogger.shared.info("research", "Deferring overlapping query until in-flight worker settles: \(query)")
                         await inFlightTask.value
-                        guard self.state == .active, !Task.isCancelled else { return }
+                        guard self.state == .active, self.pendingAutoEnd == nil, !Task.isCancelled else { return }
                         existingCard = await self.contextStore.activeCard(
                             matchingShortID: targetCardID,
                             topicKey: topicKey ?? (serializedTopicKey.isEmpty ? nil : serializedTopicKey),
                             query: query
                         )
-                        guard self.state == .active, !Task.isCancelled else { return }
+                        guard self.state == .active, self.pendingAutoEnd == nil, !Task.isCancelled else { return }
                     }
                     let isNew = await self.contextStore.registerResearchQueryIfNew(query)
                     guard isNew else {
@@ -131,7 +131,14 @@ extension CallOrchestrator {
                 }
             }
 
-            guard self.state == .active, !Task.isCancelled else { return }
+            guard self.state == .active, self.pendingAutoEnd == nil, !Task.isCancelled else {
+                self.workers.removeAll { $0.id == workerID }
+                await self.contextStore.markQueryFinished(id: workerID)
+                if !bypassDedupe {
+                    await self.contextStore.unregisterResearchQuery(query)
+                }
+                return
+            }
 
             if fromPreemptor, let existing = existingCard {
                 let churnState = self.preemptorCardUpdateState[existing.cardID]
@@ -168,7 +175,14 @@ extension CallOrchestrator {
             let activeCardsDirectory = existingCard == nil
                 ? await self.contextStore.renderCompactCardDirectory()
                 : ""
-            guard self.state == .active, !Task.isCancelled else { return }
+            guard self.state == .active, self.pendingAutoEnd == nil, !Task.isCancelled else {
+                self.workers.removeAll { $0.id == workerID }
+                await self.contextStore.markQueryFinished(id: workerID)
+                if !bypassDedupe {
+                    await self.contextStore.unregisterResearchQuery(query)
+                }
+                return
+            }
 
             let activeVocabulary = VocabularyHelper.normalize(
                 self.settingsStore.settings.mergedVocabularyTerms(dossier: currentDossier) + self.sessionLearnedVocabulary,

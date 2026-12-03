@@ -315,6 +315,7 @@ public struct PostCallReport: Identifiable, Codable, Sendable, Equatable {
     public let markdownPath: String
     public var syncedWithAgent: Bool
     public var syncOutput: String?
+    public let autoEndReasonLabel: String?
     public var memoryUpdated: Bool
     public var memoryChanges: [String]
     public var canUndoMemory: Bool
@@ -331,6 +332,7 @@ public struct PostCallReport: Identifiable, Codable, Sendable, Equatable {
         markdownPath: String,
         syncedWithAgent: Bool = false,
         syncOutput: String? = nil,
+        autoEndReasonLabel: String? = nil,
         memoryUpdated: Bool = false,
         memoryChanges: [String] = [],
         canUndoMemory: Bool = false,
@@ -346,6 +348,7 @@ public struct PostCallReport: Identifiable, Codable, Sendable, Equatable {
         self.markdownPath = markdownPath
         self.syncedWithAgent = syncedWithAgent
         self.syncOutput = syncOutput
+        self.autoEndReasonLabel = autoEndReasonLabel
         self.memoryUpdated = memoryUpdated
         self.memoryChanges = memoryChanges
         self.canUndoMemory = canUndoMemory
@@ -364,6 +367,7 @@ public struct PostCallReport: Identifiable, Codable, Sendable, Equatable {
         self.markdownPath = try c.decode(String.self, forKey: .markdownPath)
         self.syncedWithAgent = try c.decodeIfPresent(Bool.self, forKey: .syncedWithAgent) ?? false
         self.syncOutput = try c.decodeIfPresent(String.self, forKey: .syncOutput)
+        self.autoEndReasonLabel = try c.decodeIfPresent(String.self, forKey: .autoEndReasonLabel)
         self.memoryUpdated = try c.decodeIfPresent(Bool.self, forKey: .memoryUpdated) ?? false
         self.memoryChanges = try c.decodeIfPresent([String].self, forKey: .memoryChanges) ?? []
         self.canUndoMemory = try c.decodeIfPresent(Bool.self, forKey: .canUndoMemory) ?? false
@@ -383,6 +387,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var codexModel: String
     public var stealthModeEnabled: Bool
     public var autoDetectCalls: Bool
+    /// When enabled, automatically stops listening and exports notes after the active call ends or goes quiet.
+    public var autoEndCalls: Bool
     public var autoCheckForUpdates: Bool
     public var allowWebSearch: Bool
     /// When enabled, reads active macOS Calendar meetings via EventKit for instant call titles,
@@ -446,6 +452,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
             codexModel: "",
             stealthModeEnabled: true,
             autoDetectCalls: true,
+            autoEndCalls: true,
             autoCheckForUpdates: true,
             allowWebSearch: true,
             useAppleCalendar: true,
@@ -478,6 +485,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         codexModel: String,
         stealthModeEnabled: Bool,
         autoDetectCalls: Bool,
+        autoEndCalls: Bool = true,
         autoCheckForUpdates: Bool = true,
         allowWebSearch: Bool = true,
         useAppleCalendar: Bool = true,
@@ -508,6 +516,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.codexModel = codexModel
         self.stealthModeEnabled = stealthModeEnabled
         self.autoDetectCalls = autoDetectCalls
+        self.autoEndCalls = autoEndCalls
         self.autoCheckForUpdates = autoCheckForUpdates
         self.allowWebSearch = allowWebSearch
         self.useAppleCalendar = useAppleCalendar
@@ -542,6 +551,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.codexModel = try c.decodeIfPresent(String.self, forKey: .codexModel) ?? d.codexModel
         self.stealthModeEnabled = try c.decodeIfPresent(Bool.self, forKey: .stealthModeEnabled) ?? d.stealthModeEnabled
         self.autoDetectCalls = try c.decodeIfPresent(Bool.self, forKey: .autoDetectCalls) ?? d.autoDetectCalls
+        self.autoEndCalls = try c.decodeIfPresent(Bool.self, forKey: .autoEndCalls) ?? true
         self.autoCheckForUpdates = try c.decodeIfPresent(Bool.self, forKey: .autoCheckForUpdates) ?? true
         self.allowWebSearch = try c.decodeIfPresent(Bool.self, forKey: .allowWebSearch) ?? d.allowWebSearch
         self.useAppleCalendar = try c.decodeIfPresent(Bool.self, forKey: .useAppleCalendar) ?? true

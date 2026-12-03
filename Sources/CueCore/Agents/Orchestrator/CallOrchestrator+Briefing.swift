@@ -34,6 +34,8 @@ extension CallOrchestrator {
 
                 calendarMeeting = result.meeting
                 if let meeting = result.meeting {
+                    self.activeCalendarMeeting = meeting
+                    self.callEndMonitor.setCalendarTiming(Self.calendarTiming(from: meeting))
                     CueLogger.shared.info(
                         "brief",
                         "Apple Calendar matched '\(meeting.title)' (\(meeting.externalAttendees.count) external attendees, calendar='\(meeting.calendarName)', candidates=\(result.candidateCount))"

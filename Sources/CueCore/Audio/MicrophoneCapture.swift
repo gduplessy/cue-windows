@@ -26,6 +26,7 @@ public final class MicrophoneCapture: @unchecked Sendable {
     private var continuation: AsyncStream<AVAudioPCMBuffer>.Continuation?
     private var configObserver: NSObjectProtocol?
     private var levelHandler: (@Sendable (Float) -> Void)?
+    private var configChangeHandler: (@Sendable () -> Void)?
     private var isRunning = false
     private var generation: UInt64 = 0
 
@@ -39,7 +40,10 @@ public final class MicrophoneCapture: @unchecked Sendable {
         await AudioPermissions.requestMicrophoneAccess()
     }
 
-    public func start(onLevel: (@Sendable (Float) -> Void)? = nil) throws -> AsyncStream<AVAudioPCMBuffer> {
+    public func start(
+        onLevel: (@Sendable (Float) -> Void)? = nil,
+        onConfigurationChanged: (@Sendable () -> Void)? = nil
+    ) throws -> AsyncStream<AVAudioPCMBuffer> {
         lock.lock()
         defer { lock.unlock() }
 
@@ -50,6 +54,7 @@ public final class MicrophoneCapture: @unchecked Sendable {
         let (stream, cont) = AsyncStream.makeStream(of: AVAudioPCMBuffer.self)
         self.continuation = cont
         self.levelHandler = onLevel
+        self.configChangeHandler = onConfigurationChanged
         self.isRunning = true
         self.generation &+= 1
         let activeGeneration = self.generation
@@ -133,6 +138,7 @@ public final class MicrophoneCapture: @unchecked Sendable {
             lock.unlock()
             return
         }
+        let configCb = configChangeHandler
 
         tearDownEngineLocked()
         CueLogger.shared.info("mic", "Audio engine configuration changed; restarting microphone capture")
@@ -140,9 +146,11 @@ public final class MicrophoneCapture: @unchecked Sendable {
         do {
             let rate = try startEngineLocked(expectedGeneration: expectedGeneration)
             lock.unlock()
+            configCb?()
             CueLogger.shared.info("mic", "Microphone capture recovered after configuration change (\(Int(rate))Hz)")
         } catch {
             lock.unlock()
+            configCb?()
             CueLogger.shared.warn("mic", "Immediate microphone restart failed (\(error.localizedDescription)); scheduling retry")
             scheduleRestartRetry(attempt: 0, expectedGeneration: expectedGeneration)
         }
@@ -198,6 +206,7 @@ public final class MicrophoneCapture: @unchecked Sendable {
         continuation?.finish()
         continuation = nil
         levelHandler = nil
+        configChangeHandler = nil
     }
 
     private static func makeMonoCopy(_ source: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {

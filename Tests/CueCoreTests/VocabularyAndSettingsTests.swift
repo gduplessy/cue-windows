@@ -338,4 +338,73 @@ struct VocabularyAndSettingsTests {
         #expect(reloadedEnabled.didRecoverFromCorruption == false)
         #expect(reloadedEnabled.settings.useAppleCalendar == true)
     }
+
+    @Test("AppSettings.autoEndCalls defaults to true for legacy JSON and persists across SettingsStore save/reload")
+    @MainActor
+    func appSettingsAutoEndCallsDefaultAndPersistence() throws {
+        #expect(AppSettings.default.autoEndCalls == true)
+
+        let legacyJSON = """
+        {
+          "backendChoice": "claude",
+          "claudeFastModel": "claude-haiku-4-5",
+          "claudeDeepModel": "sonnet",
+          "codexModel": "",
+          "stealthModeEnabled": true,
+          "autoDetectCalls": true,
+          "coachIntervalSeconds": 3,
+          "preemptIntervalSeconds": 45,
+          "maxConcurrentWorkers": 3,
+          "exportDirectory": "/tmp/cue",
+          "workingDirectory": "/tmp",
+          "userDisplayName": "Alice"
+        }
+        """
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: Data(legacyJSON.utf8))
+        #expect(decoded.autoEndCalls == true)
+
+        let suiteName = "com.cueapp.tests.autoEndCalls.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = SettingsStore(userDefaults: defaults)
+        #expect(store.settings.autoEndCalls == true)
+
+        store.settings.autoEndCalls = false
+        let reloadedDisabled = SettingsStore(userDefaults: defaults)
+        #expect(reloadedDisabled.didRecoverFromCorruption == false)
+        #expect(reloadedDisabled.settings.autoEndCalls == false)
+
+        reloadedDisabled.settings.autoEndCalls = true
+        let reloadedEnabled = SettingsStore(userDefaults: defaults)
+        #expect(reloadedEnabled.didRecoverFromCorruption == false)
+        #expect(reloadedEnabled.settings.autoEndCalls == true)
+    }
+
+    @Test("PostCallReport preserves optional autoEndReasonLabel and decodes legacy payloads as nil")
+    func postCallReportAutoEndReasonLabel() throws {
+        let now = Date()
+        let reportWithReason = PostCallReport(
+            title: "Zoom Sync",
+            startedAt: now.addingTimeInterval(-600),
+            endedAt: now,
+            summary: "Wrapped up sprint planning.",
+            markdownPath: "/tmp/zoom-sync.md",
+            autoEndReasonLabel: "AUTO-SAVED · Zoom ended"
+        )
+        #expect(reportWithReason.autoEndReasonLabel == "AUTO-SAVED · Zoom ended")
+
+        let encoded = try JSONEncoder().encode(reportWithReason)
+        let decoded = try JSONDecoder().decode(PostCallReport.self, from: encoded)
+        #expect(decoded.autoEndReasonLabel == "AUTO-SAVED · Zoom ended")
+
+        let manualReport = PostCallReport(
+            title: "Manual Call",
+            startedAt: now.addingTimeInterval(-300),
+            endedAt: now,
+            summary: "Quick check-in.",
+            markdownPath: "/tmp/manual.md"
+        )
+        #expect(manualReport.autoEndReasonLabel == nil)
+    }
 }

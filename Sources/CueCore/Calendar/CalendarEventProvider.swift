@@ -40,6 +40,8 @@ public struct CalendarMeetingContext: Sendable, Equatable {
     public let attendees: [CalendarAttendee]
     public let otherNearbyTitles: [String]
     public let isAllDay: Bool
+    public let hasVideoConferenceLink: Bool
+    internal let hasPrimaryVideoConferenceLink: Bool
 
     public init(
         title: String,
@@ -51,7 +53,8 @@ public struct CalendarMeetingContext: Sendable, Equatable {
         notes: String? = nil,
         attendees: [CalendarAttendee] = [],
         otherNearbyTitles: [String] = [],
-        isAllDay: Bool = false
+        isAllDay: Bool = false,
+        hasVideoConferenceLink: Bool? = nil
     ) {
         self.title = title
         self.calendarName = calendarName
@@ -63,6 +66,93 @@ public struct CalendarMeetingContext: Sendable, Equatable {
         self.attendees = attendees
         self.otherNearbyTitles = otherNearbyTitles
         self.isAllDay = isAllDay
+        self.hasVideoConferenceLink = hasVideoConferenceLink
+            ?? Self.detectVideoConferenceLink(url: url, location: location, notes: notes)
+        self.hasPrimaryVideoConferenceLink = hasVideoConferenceLink
+            ?? Self.detectVideoConferenceLink(url: url, location: location, notes: nil)
+    }
+
+    private static let videoConferenceHosts: [String] = [
+        "zoom.us",
+        "meet.google.com",
+        "teams.microsoft",
+        "teams.live.com",
+        "whereby.com",
+        "webex",
+        "cal.com",
+        "facetime"
+    ]
+
+    private static let notesVideoConferenceHosts: [String] = [
+        "zoom.us",
+        "meet.google.com",
+        "teams.microsoft",
+        "teams.live.com",
+        "whereby.com",
+        "webex.com",
+        "cal.com",
+        "facetime.apple.com"
+    ]
+
+    public static func detectVideoConferenceLink(url: URL?, location: String?, notes: String?) -> Bool {
+        let primaryCandidates = [
+            url?.absoluteString.lowercased(),
+            location?.lowercased()
+        ].compactMap { $0 }
+
+        for text in primaryCandidates {
+            if videoConferenceHosts.contains(where: { containsHostToken($0, in: text) }) {
+                return true
+            }
+        }
+
+        if let normalizedNotes = notes?.lowercased(), !normalizedNotes.isEmpty {
+            if notesVideoConferenceHosts.contains(where: { containsHostToken($0, in: normalizedNotes) }) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    /// Matches `host` on a domain/token boundary so `"cal.com"` matches `https://cal.com/alex`
+    /// or `app.cal.com/room` without false-positiving on `"medical.com"` or `"local.com"`.
+    private static func containsHostToken(_ host: String, in text: String) -> Bool {
+        var searchRange = text.startIndex..<text.endIndex
+        while let matchRange = text.range(of: host, range: searchRange) {
+            let validStart: Bool
+            if matchRange.lowerBound == text.startIndex {
+                validStart = true
+            } else {
+                let prev = text[text.index(before: matchRange.lowerBound)]
+                validStart = !(prev.isLetter || prev.isNumber || prev == "-")
+            }
+
+            let validEnd: Bool
+            if matchRange.upperBound == text.endIndex {
+                validEnd = true
+            } else {
+                let next = text[matchRange.upperBound]
+                // Allow partial prefix hosts like "teams.microsoft" (followed by ".com") or "webex" / "facetime"
+                // when host itself has no TLD, while requiring a non-label char after full domain hosts.
+                let hostHasDot = host.contains(".")
+                if hostHasDot && !host.hasSuffix("microsoft") {
+                    validEnd = !(next.isLetter || next.isNumber || next == "-")
+                } else {
+                    validEnd = !(next.isLetter || next.isNumber) || next == "."
+                }
+            }
+
+            if validStart && validEnd {
+                return true
+            }
+
+            if matchRange.upperBound >= text.endIndex {
+                break
+            }
+            searchRange = matchRange.upperBound..<text.endIndex
+        }
+        return false
     }
 
     public var externalAttendees: [CalendarAttendee] {
@@ -518,7 +608,8 @@ public final class CalendarEventProvider: @unchecked Sendable {
             notes: winner.notes,
             attendees: winner.attendees,
             otherNearbyTitles: otherTitles,
-            isAllDay: winner.isAllDay
+            isAllDay: winner.isAllDay,
+            hasVideoConferenceLink: winner.hasVideoConferenceLink
         )
     }
 
@@ -549,16 +640,6 @@ public final class CalendarEventProvider: @unchecked Sendable {
 
     // MARK: - Scoring & EventKit Mapping
 
-    private static let videoConferenceHosts: [String] = [
-        "zoom.us",
-        "meet.google.com",
-        "teams.microsoft",
-        "whereby.com",
-        "webex",
-        "cal.com",
-        "facetime"
-    ]
-
     private static func scoreMeeting(_ candidate: CalendarMeetingContext, now: Date) -> Int {
         var score = 0
 
@@ -583,17 +664,9 @@ public final class CalendarEventProvider: @unchecked Sendable {
     }
 
     private static func hasVideoConferenceLink(_ candidate: CalendarMeetingContext) -> Bool {
-        let candidates = [
-            candidate.url?.absoluteString.lowercased(),
-            candidate.location?.lowercased()
-        ].compactMap { $0 }
-
-        for text in candidates {
-            if videoConferenceHosts.contains(where: { text.contains($0) }) {
-                return true
-            }
-        }
-        return false
+        // Preserve `scoreMeeting`'s url/location-only conference link signal (plus explicit test overrides)
+        // so description prose or reschedule links in notes do not alter meeting selection for pre-call briefs.
+        candidate.hasPrimaryVideoConferenceLink
     }
 
     private static func loadMappedEvents(around now: Date) -> [CalendarMeetingContext] {

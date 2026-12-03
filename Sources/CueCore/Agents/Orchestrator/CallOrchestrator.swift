@@ -18,6 +18,8 @@ public final class CallOrchestrator {
     public static let maxRetainedTips = 80
     public static let maxLiveTranscriptSegments = 500
     public static let maxRetainedWorkers = 40
+    /// Time window after a call stops during which the user can click `Resume` to continue the same session.
+    public static let resumeTTLSeconds: TimeInterval = 15 * 60
     /// Minimum substantive transcript segments required before automatic post-call memory consolidation runs.
     public static let minimumSubstantiveSegmentsForAutoMemory = 6
 
@@ -29,7 +31,14 @@ public final class CallOrchestrator {
         }
     }
     public var onSessionStateChanged: ((CallSessionState) -> Void)?
+    public var onPendingAutoEndChanged: ((PendingAutoEnd?) -> Void)?
+    public var onTrackedFamilyChanged: ((String?) -> Void)?
     public var activeCallName: String = "Live Call"
+    public private(set) var sessionOrigin: SessionOrigin = .manual
+    public internal(set) var activeCalendarMeeting: CalendarMeetingContext?
+    public internal(set) var pendingAutoEnd: PendingAutoEnd?
+    public private(set) var lastCallEndReason: CallEndReason?
+    public private(set) var lastEndedTrackedFamilyKey: String?
     public var startedAt: Date?
     public var errorMessage: String?
     public var remoteSilentWarning: Bool = false
@@ -60,6 +69,10 @@ public final class CallOrchestrator {
     public var isCompactingMemory: Bool = false
     public var lastMemoryStatusMessage: String?
 
+    // Resumable post-call state (tracked by @Observable so `canResumeLastSession` updates live in HUD views)
+    internal var resumableMarkdownPath: String?
+    internal var resumableEndedAt: Date?
+
     // Internal collaborators & task handles shared across extension files
     @ObservationIgnored let settingsStore: SettingsStore
     @ObservationIgnored let audioManager = DualAudioCaptureManager()
@@ -67,6 +80,10 @@ public final class CallOrchestrator {
     @ObservationIgnored let backendFactory: (@Sendable (AgentRole, AppSettings) -> any AgentBackend)?
     @ObservationIgnored let contextStore = CallContextStore()
     @ObservationIgnored let questionExtractor = AppleFoundationQuestionExtractor()
+    @ObservationIgnored let callEndMonitor: CallEndMonitor
+    @ObservationIgnored let nowProvider: @Sendable () -> Date
+    @ObservationIgnored let micLevelThrottle = AudioLevelThrottle(minInterval: 0.05)
+    @ObservationIgnored let remoteLevelThrottle = AudioLevelThrottle(minInterval: 0.05)
 
     @ObservationIgnored var persistentCoachSession: ClaudePersistentSession?
     @ObservationIgnored var warmResearchSession: ClaudePersistentSession?
@@ -89,6 +106,13 @@ public final class CallOrchestrator {
     @ObservationIgnored internal var lastPreemptorSegmentCount: Int = 0
     @ObservationIgnored internal var lastCoachNudgeAt: Date?
     @ObservationIgnored internal var preemptorCardUpdateState: [UUID: (lastUpdatedAt: Date, updateCount: Int)] = [:]
+    @ObservationIgnored internal var activeExportPath: String?
+    @ObservationIgnored internal var pendingGraceSegments: [TranscriptSegment] = []
+    @ObservationIgnored internal var pendingGraceEchoRemovals: Set<UUID> = []
+    @ObservationIgnored internal var forceCoachContextReseed: Bool = false
+    @ObservationIgnored internal var lastAudioCaptureEnabled: Bool = true
+    @ObservationIgnored internal var isPendingAutoFinalize: Bool = false
+    @ObservationIgnored internal var queuedAutoFinalize: (effectiveEndedAt: Date, reason: CallEndReason)?
 
     // Session memory hydration & behavioral HUD feedback state
     @ObservationIgnored var sessionLearnedVocabulary: [String] = []
@@ -106,11 +130,34 @@ public final class CallOrchestrator {
     public init(
         settingsStore: SettingsStore,
         speechEngine: any TranscriptionEngine = AppleSpeechEngine(),
+        callEndMonitor: CallEndMonitor? = nil,
+        nowProvider: @escaping @Sendable () -> Date = { Date() },
         backendFactory: (@Sendable (AgentRole, AppSettings) -> any AgentBackend)? = nil
     ) {
         self.settingsStore = settingsStore
         self.speechEngine = speechEngine
         self.backendFactory = backendFactory
+        self.nowProvider = nowProvider
+        self.callEndMonitor = callEndMonitor ?? CallEndMonitor(nowProvider: nowProvider)
+        wireCallEndMonitorCallbacks()
+    }
+
+    /// Canonical tracked conferencing app family key for the current session (if auto-detected or late-bound).
+    public var trackedFamilyKey: String? {
+        callEndMonitor.trackedFamilyKey ?? sessionOrigin.familyKey
+    }
+
+    /// Whether the most recently ended session can be resumed cleanly (within 15 minutes and not yet synced).
+    public var canResumeLastSession: Bool {
+        guard state == .idle,
+              let report = lastReport,
+              let path = resumableMarkdownPath, !path.isEmpty,
+              let endedAt = resumableEndedAt,
+              !isSyncingPostCall,
+              !report.syncedWithAgent else {
+            return false
+        }
+        return nowProvider().timeIntervalSince(endedAt) <= Self.resumeTTLSeconds
     }
 
     public var visibleTips: [TipCard] {
@@ -128,13 +175,34 @@ public final class CallOrchestrator {
 
     // MARK: - Session Lifecycle
 
-    public func startSession(callLabel: String = "Live Call", enableAudioCapture: Bool = true) async {
+    public func startSession(
+        callLabel: String = "Live Call",
+        origin: SessionOrigin = .manual,
+        enableAudioCapture: Bool = true
+    ) async {
         guard state == .idle else { return }
         CueLogger.shared.startSessionTrace(label: callLabel, backend: settingsStore.settings.backendChoice.rawValue)
         CueLogger.shared.info(
             "session",
-            "Starting session '\(callLabel)' (audio=\(enableAudioCapture), backend=\(settingsStore.settings.backendChoice.rawValue), fast=\(settingsStore.settings.claudeFastModel), deep=\(settingsStore.settings.claudeDeepModel), tier0=\(settingsStore.settings.useOnDeviceExtractor && AppleFoundationQuestionExtractor.isAvailable))"
+            "Starting session '\(callLabel)' (origin=\(origin.familyKey ?? "manual"), audio=\(enableAudioCapture), backend=\(settingsStore.settings.backendChoice.rawValue), fast=\(settingsStore.settings.claudeFastModel), deep=\(settingsStore.settings.claudeDeepModel), tier0=\(settingsStore.settings.useOnDeviceExtractor && AppleFoundationQuestionExtractor.isAvailable))"
         )
+
+        // Set session provenance BEFORE `state = .starting` so `onSessionStateChanged` observers see `trackedFamilyKey`.
+        sessionOrigin = origin
+        lastAudioCaptureEnabled = enableAudioCapture
+        activeCalendarMeeting = nil
+        activeExportPath = nil
+        resumableMarkdownPath = nil
+        resumableEndedAt = nil
+        pendingAutoEnd = nil
+        pendingGraceSegments.removeAll()
+        pendingGraceEchoRemovals.removeAll()
+        forceCoachContextReseed = false
+        isPendingAutoFinalize = false
+        queuedAutoFinalize = nil
+        lastCallEndReason = nil
+        lastEndedTrackedFamilyKey = nil
+
         state = .starting
         sessionGeneration &+= 1
         let startGeneration = sessionGeneration
@@ -146,7 +214,8 @@ public final class CallOrchestrator {
         cancelActiveMemoryConsolidation()
         resetSessionMemoryState()
         activeCallName = callLabel
-        startedAt = Date()
+        let sessionStart = nowProvider()
+        startedAt = sessionStart
         transcript = []
         volatileLocalText = ""
         volatileRemoteText = ""
@@ -177,40 +246,7 @@ public final class CallOrchestrator {
 
         if enableAudioCapture {
             do {
-                let streams = try await audioManager.start(
-                    captureMic: true,
-                    captureSystemAudio: true,
-                    onMicLevel: { [weak self] level in
-                        Task { @MainActor [weak self] in
-                            self?.micLevel = level
-                        }
-                    },
-                    onRemoteLevel: { [weak self] level in
-                        Task { @MainActor [weak self] in
-                            self?.remoteLevel = level
-                        }
-                    },
-                    onRemoteSilentWarning: { [weak self] silent in
-                        Task { @MainActor [weak self] in
-                            self?.remoteSilentWarning = silent
-                        }
-                    }
-                )
-
-                if let micStream = streams.micStream {
-                    try await speechEngine.startChannel(.localMic, audioStream: micStream) { [weak self] update in
-                        Task { @MainActor [weak self] in
-                            self?.handleTranscriptionUpdate(update)
-                        }
-                    }
-                }
-                if let remoteStream = streams.remoteStream {
-                    try await speechEngine.startChannel(.remoteSystem, audioStream: remoteStream) { [weak self] update in
-                        Task { @MainActor [weak self] in
-                            self?.handleTranscriptionUpdate(update)
-                        }
-                    }
-                }
+                try await startAudioAndSpeechPipeline()
             } catch {
                 audioManager.stop()
                 await speechEngine.stopAll()
@@ -220,52 +256,7 @@ public final class CallOrchestrator {
             }
         }
 
-        // Prepare & pre-warm Tier 0 (Apple Foundation Models), Tier 1 (Persistent Fast Coach),
-        // and Tier 2 (Primary Warm Research Worker) in parallel so live suggestions arrive fast.
-        if backendFactory == nil && currentSettings.backendChoice != .codexOnly {
-            persistentCoachSession = ClaudePersistentSession(
-                cliPathOverride: currentSettings.claudeCLIPath,
-                systemPrompt: PromptTemplates.fastCoachSystem(settings: currentSettings),
-                model: currentSettings.claudeFastModel.isEmpty ? "claude-haiku-4-5" : currentSettings.claudeFastModel,
-                effort: "low",
-                allowTools: false,
-                readOnly: true,
-                allowWebSearch: false,
-                maxTurnsBeforeRecycle: 55,
-                workingDirectory: currentSettings.workingDirectory,
-                maxTurnsPerRequest: 1,
-                disableThinking: true,
-                includeMCPServers: false,
-                includeCloudMCPServers: false,
-                includeUserSkills: false
-            )
-        } else {
-            persistentCoachSession = nil
-        }
-
-        if backendFactory == nil && currentSettings.backendChoice == .claudeOnly {
-            warmResearchSession = ClaudePersistentSession(
-                cliPathOverride: currentSettings.claudeCLIPath,
-                systemPrompt: PromptTemplates.researchWorkerSystem(
-                    settings: currentSettings,
-                    vocabularyTerms: initialVocabulary
-                ),
-                model: currentSettings.claudeDeepModel.isEmpty ? "sonnet" : currentSettings.claudeDeepModel,
-                effort: "low",
-                allowTools: true,
-                readOnly: true,
-                allowWebSearch: currentSettings.allowWebSearch,
-                maxTurnsBeforeRecycle: 6,
-                workingDirectory: currentSettings.workingDirectory,
-                maxTurnsPerRequest: 10,
-                disableThinking: true,
-                includeMCPServers: true,
-                includeCloudMCPServers: false,
-                includeUserSkills: true
-            )
-        } else {
-            warmResearchSession = nil
-        }
+        configurePersistentSessions(settings: currentSettings, vocabulary: initialVocabulary)
 
         lastExtractorSummary = nil
         lastPipelineRunAt = nil
@@ -278,35 +269,31 @@ public final class CallOrchestrator {
         preemptorCardUpdateState.removeAll()
         state = .active
 
-        let extractor = questionExtractor
-        let coachSession = persistentCoachSession
-        let researchSession = warmResearchSession
-        let enableTier0 = currentSettings.useOnDeviceExtractor
-        prewarmTask = Task {
-            if enableTier0 {
-                await extractor.prewarm()
-            }
-            async let warmCoach: Void = {
-                if let coachSession {
-                    await coachSession.prewarm()
-                }
-            }()
-            async let warmResearch: Void = {
-                if let researchSession {
-                    await researchSession.prewarm()
-                }
-            }()
-            _ = await (warmCoach, warmResearch)
-        }
+        callEndMonitor.start(
+            origin: origin,
+            startedAt: sessionStart,
+            enabled: currentSettings.autoEndCalls
+        )
+        launchPrewarmTask(settings: currentSettings)
 
         launchPreCallBriefing(appName: callLabel)
         startCoachLoop()
         startPreemptLoop()
     }
 
-    public func stopSessionAndExport() async {
+    public func stopSessionAndExport(
+        effectiveEndedAt: Date? = nil,
+        autoEndReason: CallEndReason? = nil
+    ) async {
         guard state == .active || state == .starting else { return }
         sessionGeneration &+= 1
+        let resolvedEffectiveEndedAt = effectiveEndedAt ?? queuedAutoFinalize?.effectiveEndedAt
+        let resolvedAutoEndReason = autoEndReason ?? queuedAutoFinalize?.reason
+        let endingTrackedFamilyKey = trackedFamilyKey
+        isPendingAutoFinalize = false
+        queuedAutoFinalize = nil
+        callEndMonitor.stop()
+        discardPendingAutoEndState()
         state = .finishing
 
         // Stop capture & background streams
@@ -351,16 +338,388 @@ public final class CallOrchestrator {
             warmResearchSession = nil
         }
 
-        let end = Date()
+        let end = resolvedEffectiveEndedAt ?? nowProvider()
         let start = startedAt ?? end
-        let shouldAutoConsolidate = await generatePostCallSummaryAndExport(startedAt: start, endedAt: end)
+        let clampedEnd = max(start, end)
+        let targetExportPath = activeExportPath
+        activeExportPath = nil
 
+        // When auto-end clamps `effectiveEndedAt` back to hangup / sleep start, prune any segments
+        // committed during the pre-countdown debounce window (e.g. post-hangup YouTube audio) so
+        // they never appear in the exported transcript or post-call summary.
+        if resolvedEffectiveEndedAt != nil {
+            transcript.removeAll { $0.timestamp > clampedEnd }
+            let pruned = await contextStore.pruneSegments(after: clampedEnd)
+            if pruned > 0 {
+                CueLogger.shared.info("session", "Pruned \(pruned) post-hangup transcript segment(s) timestamped after clamped end \(clampedEnd)")
+            }
+        }
+
+        let shouldAutoConsolidate = await generatePostCallSummaryAndExport(
+            startedAt: start,
+            endedAt: clampedEnd,
+            autoEndReason: resolvedAutoEndReason,
+            existingPath: targetExportPath
+        )
+
+        lastCallEndReason = resolvedAutoEndReason
+        lastEndedTrackedFamilyKey = endingTrackedFamilyKey
         CueLogger.shared.endSessionTrace()
         state = .idle
 
         if shouldAutoConsolidate {
             launchAutoMemoryConsolidationIfNeeded()
         }
+    }
+
+    /// Resumes the most recently ended session in place (within the 15-minute TTL and before post-call sync):
+    /// preserves transcript, dossier, tips, links, preempted questions, workers, `startedAt`, calendar context,
+    /// and `contextStore`, forces persistent-coach context re-seeding, and overwrites the prior Markdown file on stop.
+    public func resumeLastSession(enableAudioCapture: Bool? = nil) async {
+        guard canResumeLastSession else {
+            if let endedAt = resumableEndedAt,
+               nowProvider().timeIntervalSince(endedAt) > Self.resumeTTLSeconds {
+                resumableMarkdownPath = nil
+                resumableEndedAt = nil
+            }
+            return
+        }
+
+        let priorReport = lastReport
+        let resumePath = resumableMarkdownPath
+        let priorEndedAt = resumableEndedAt
+        let useAudioCapture = enableAudioCapture ?? lastAudioCaptureEnabled
+        let currentSettings = settingsStore.settings
+
+        CueLogger.shared.startSessionTrace(
+            label: "\(activeCallName) (resumed)",
+            backend: currentSettings.backendChoice.rawValue
+        )
+        CueLogger.shared.info(
+            "session",
+            "Resuming session '\(activeCallName)' (origin=\(sessionOrigin.familyKey ?? "manual"), audio=\(useAudioCapture), overwritePath=\(resumePath ?? "none"))"
+        )
+
+        pendingAutoEnd = nil
+        pendingGraceSegments.removeAll()
+        pendingGraceEchoRemovals.removeAll()
+        isPendingAutoFinalize = false
+        queuedAutoFinalize = nil
+        lastCallEndReason = nil
+        lastEndedTrackedFamilyKey = nil
+        lastReport = nil
+        lastMemoryStatusMessage = nil
+        lastCallMemoryPayload = nil
+        cancelActiveMemoryConsolidation()
+        activeExportPath = resumePath
+        resumableMarkdownPath = nil
+        resumableEndedAt = nil
+        errorMessage = nil
+        remoteSilentWarning = false
+        state = .starting
+        sessionGeneration &+= 1
+
+        let baseVocabulary = currentSettings.mergedVocabularyTerms(dossier: dossier)
+        let calendarVocabulary = activeCalendarMeeting?.vocabularyTerms ?? []
+        let mergedVocabulary = calendarVocabulary.isEmpty
+            ? baseVocabulary
+            : VocabularyHelper.normalize(baseVocabulary + calendarVocabulary)
+        await speechEngine.updateVocabulary(mergedVocabulary)
+
+        if useAudioCapture {
+            do {
+                try await startAudioAndSpeechPipeline()
+            } catch {
+                audioManager.stop()
+                await speechEngine.stopAll()
+                lastReport = priorReport
+                resumableMarkdownPath = resumePath
+                resumableEndedAt = priorEndedAt
+                activeExportPath = nil
+                errorMessage = error.localizedDescription
+                state = .idle
+                return
+            }
+        }
+
+        // Reset persistent coach cursors AND force a fresh context re-seed on the first resumed coach turn
+        // so prewarmed subprocesses still receive the full dossier, findings, links, and recent transcript tail.
+        await contextStore.resetPersistentCoachCursors()
+        forceCoachContextReseed = true
+
+        let existingSegments = await contextStore.allSegments()
+        let existingRemoteCount = existingSegments.filter { $0.channel == .remoteSystem }.count
+        let existingTotalCount = existingSegments.count
+
+        configurePersistentSessions(settings: currentSettings, vocabulary: mergedVocabulary)
+
+        lastPipelineRunAt = nil
+        isPipelineTurnActive = false
+        pendingDebounceIsUrgent = false
+        pendingRerunAfterCoach = false
+        lastCoachProcessGeneration = 0
+        lastCoachNudgeAt = nil
+        preemptorCardUpdateState.removeAll()
+        state = .active
+
+        callEndMonitor.start(
+            origin: sessionOrigin,
+            startedAt: nowProvider(),
+            enabled: currentSettings.autoEndCalls,
+            initialRemoteSegmentCount: existingRemoteCount,
+            initialTotalSegmentCount: existingTotalCount,
+            initialCalendarTiming: activeCalendarMeeting.map(Self.calendarTiming(from:))
+        )
+        launchPrewarmTask(settings: currentSettings)
+
+        if dossier == nil {
+            launchPreCallBriefing(appName: activeCallName)
+        }
+        startCoachLoop()
+        startPreemptLoop()
+    }
+
+    // MARK: - Auto-End Detection Controls & Signal Forwarding
+
+    /// Cancels an active soft-pause countdown, flushes staged grace segments with zero lost words,
+    /// and snoozes the triggering auto-end path.
+    public func keepListening() {
+        guard state == .active else { return }
+        if pendingAutoEnd != nil {
+            callEndMonitor.userKeepListening()
+            // Ensure local soft-pause state is cleared even if invoked when monitor was already idle.
+            if pendingAutoEnd != nil {
+                cancelPendingAutoEndAndFlushGraceBuffer()
+            }
+        }
+    }
+
+    /// Immediately confirms and finalizes an active soft-pause countdown (discarding post-hangup grace noise
+    /// and clamping `endedAt` to `effectiveEndedAt`).
+    public func confirmAutoEndNow() async {
+        guard state == .active, !isPendingAutoFinalize else { return }
+        if let pending = pendingAutoEnd {
+            callEndMonitor.stop()
+            discardPendingAutoEndState()
+            await stopSessionAndExport(
+                effectiveEndedAt: pending.effectiveEndedAt,
+                autoEndReason: pending.reason
+            )
+        } else {
+            await stopSessionAndExport()
+        }
+    }
+
+    /// Forwards per-process OS monitoring snapshots from `CallDetector` into `CallEndMonitor`.
+    public func handleCallMonitoringSnapshot(_ snapshot: ActiveCallMonitoringSnapshot) {
+        guard state == .active else { return }
+        callEndMonitor.recordMonitoringSnapshot(snapshot)
+    }
+
+    /// Forwards instant main-app termination notifications from `CallDetector` into `CallEndMonitor`.
+    public func handleTrackedAppTerminated(_ familyKey: String) {
+        guard state == .active else { return }
+        callEndMonitor.recordTrackedAppTerminated(familyKey: familyKey)
+    }
+
+    /// Forwards macOS sleep entry from `CallDetector` into `CallEndMonitor`.
+    public func handleSystemWillSleep(at date: Date = Date()) {
+        guard state == .active else { return }
+        callEndMonitor.recordSystemWillSleep(at: date)
+    }
+
+    /// Forwards macOS wake notification from `CallDetector` into `CallEndMonitor`.
+    public func handleSystemDidWake(at date: Date = Date(), sleepDuration: TimeInterval) {
+        guard state == .active else { return }
+        callEndMonitor.recordSystemDidWake(at: date, sleepDuration: sleepDuration)
+    }
+
+    /// Propagates live changes to `AppSettings.autoEndCalls` into `CallEndMonitor`.
+    public func handleAutoEndSettingChanged(_ enabled: Bool) {
+        callEndMonitor.setEnabled(enabled)
+    }
+
+    // MARK: - Private Session Setup Helpers
+
+    private func wireCallEndMonitorCallbacks() {
+        callEndMonitor.onPendingAutoEndChanged = { [weak self] pending in
+            guard let self else { return }
+            if let pending {
+                let enteringSoftPause = (self.pendingAutoEnd == nil)
+                self.pendingAutoEnd = pending
+                if enteringSoftPause {
+                    self.debounceTask?.cancel()
+                    self.debounceTask = nil
+                    self.pendingDebounceIsUrgent = false
+                }
+                self.onPendingAutoEndChanged?(pending)
+            } else {
+                self.cancelPendingAutoEndAndFlushGraceBuffer()
+            }
+        }
+
+        callEndMonitor.onAutoFinalize = { [weak self] reason, effectiveEndedAt in
+            guard let self, self.state == .active, !self.isPendingAutoFinalize else { return }
+            self.isPendingAutoFinalize = true
+            self.queuedAutoFinalize = (effectiveEndedAt: effectiveEndedAt, reason: reason)
+            self.discardPendingAutoEndState()
+            Task { @MainActor [weak self] in
+                await self?.stopSessionAndExport(
+                    effectiveEndedAt: effectiveEndedAt,
+                    autoEndReason: reason
+                )
+            }
+        }
+
+        callEndMonitor.onLateBoundFamily = { [weak self] familyKey in
+            self?.onTrackedFamilyChanged?(familyKey)
+        }
+    }
+
+    private func startAudioAndSpeechPipeline() async throws {
+        let micThrottle = micLevelThrottle
+        let remoteThrottle = remoteLevelThrottle
+        micThrottle.reset()
+        remoteThrottle.reset()
+
+        let streams = try await audioManager.start(
+            captureMic: true,
+            captureSystemAudio: true,
+            onMicLevel: { [weak self] level in
+                guard let throttled = micThrottle.ingest(level) else { return }
+                Task { @MainActor [weak self] in
+                    guard let self, self.state == .active else { return }
+                    self.micLevel = throttled
+                    self.callEndMonitor.recordAudioLevel(channel: .localMic, level: throttled)
+                }
+            },
+            onRemoteLevel: { [weak self] level in
+                guard let throttled = remoteThrottle.ingest(level) else { return }
+                Task { @MainActor [weak self] in
+                    guard let self, self.state == .active else { return }
+                    self.remoteLevel = throttled
+                    self.callEndMonitor.recordAudioLevel(channel: .remoteSystem, level: throttled)
+                }
+            },
+            onRemoteSilentWarning: { [weak self] silent in
+                Task { @MainActor [weak self] in
+                    guard let self, self.state == .active else { return }
+                    self.remoteSilentWarning = silent
+                }
+            },
+            onAudioRouteOrConfigChanged: { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self, self.state == .active else { return }
+                    self.callEndMonitor.recordRouteOrConfigChange()
+                }
+            }
+        )
+
+        if let micStream = streams.micStream {
+            try await speechEngine.startChannel(.localMic, audioStream: micStream) { [weak self] update in
+                Task { @MainActor [weak self] in
+                    self?.handleTranscriptionUpdate(update)
+                }
+            }
+        }
+        if let remoteStream = streams.remoteStream {
+            try await speechEngine.startChannel(.remoteSystem, audioStream: remoteStream) { [weak self] update in
+                Task { @MainActor [weak self] in
+                    self?.handleTranscriptionUpdate(update)
+                }
+            }
+        }
+    }
+
+    private func configurePersistentSessions(settings: AppSettings, vocabulary: [String]) {
+        if backendFactory == nil && settings.backendChoice != .codexOnly {
+            persistentCoachSession = ClaudePersistentSession(
+                cliPathOverride: settings.claudeCLIPath,
+                systemPrompt: PromptTemplates.fastCoachSystem(settings: settings),
+                model: settings.claudeFastModel.isEmpty ? "claude-haiku-4-5" : settings.claudeFastModel,
+                effort: "low",
+                allowTools: false,
+                readOnly: true,
+                allowWebSearch: false,
+                maxTurnsBeforeRecycle: 55,
+                workingDirectory: settings.workingDirectory,
+                maxTurnsPerRequest: 1,
+                disableThinking: true,
+                includeMCPServers: false,
+                includeCloudMCPServers: false,
+                includeUserSkills: false
+            )
+        } else {
+            persistentCoachSession = nil
+        }
+
+        if backendFactory == nil && settings.backendChoice == .claudeOnly {
+            warmResearchSession = ClaudePersistentSession(
+                cliPathOverride: settings.claudeCLIPath,
+                systemPrompt: PromptTemplates.researchWorkerSystem(
+                    settings: settings,
+                    vocabularyTerms: vocabulary
+                ),
+                model: settings.claudeDeepModel.isEmpty ? "sonnet" : settings.claudeDeepModel,
+                effort: "low",
+                allowTools: true,
+                readOnly: true,
+                allowWebSearch: settings.allowWebSearch,
+                maxTurnsBeforeRecycle: 6,
+                workingDirectory: settings.workingDirectory,
+                maxTurnsPerRequest: 10,
+                disableThinking: true,
+                includeMCPServers: true,
+                includeCloudMCPServers: false,
+                includeUserSkills: true
+            )
+        } else {
+            warmResearchSession = nil
+        }
+    }
+
+    private func launchPrewarmTask(settings: AppSettings) {
+        let extractor = questionExtractor
+        let coachSession = persistentCoachSession
+        let researchSession = warmResearchSession
+        let enableTier0 = settings.useOnDeviceExtractor
+        prewarmTask?.cancel()
+        prewarmTask = Task {
+            if enableTier0 {
+                await extractor.prewarm()
+            }
+            async let warmCoach: Void = {
+                if let coachSession {
+                    await coachSession.prewarm()
+                }
+            }()
+            async let warmResearch: Void = {
+                if let researchSession {
+                    await researchSession.prewarm()
+                }
+            }()
+            _ = await (warmCoach, warmResearch)
+        }
+    }
+
+    internal func discardPendingAutoEndState() {
+        let wasPending = pendingAutoEnd != nil
+        pendingAutoEnd = nil
+        pendingGraceSegments.removeAll()
+        pendingGraceEchoRemovals.removeAll()
+        if wasPending {
+            onPendingAutoEndChanged?(nil)
+        }
+    }
+
+    internal static func calendarTiming(from meeting: CalendarMeetingContext) -> CalendarMeetingTiming {
+        CalendarMeetingTiming(
+            startDate: meeting.startDate,
+            endDate: meeting.endDate,
+            isAllDay: meeting.isAllDay,
+            hasExternalAttendees: !meeting.externalAttendees.isEmpty,
+            hasVideoConferenceLink: meeting.hasVideoConferenceLink
+        )
     }
 
     /// Whether the HUD currently has cards, recaps, briefs, or transcript lines that can be cleared.
@@ -411,6 +770,19 @@ public final class CallOrchestrator {
         }
         inFlightTopicTasks.removeAll()
         activeCallName = "Live Call"
+        sessionOrigin = .manual
+        activeCalendarMeeting = nil
+        activeExportPath = nil
+        resumableMarkdownPath = nil
+        resumableEndedAt = nil
+        pendingAutoEnd = nil
+        pendingGraceSegments.removeAll()
+        pendingGraceEchoRemovals.removeAll()
+        forceCoachContextReseed = false
+        isPendingAutoFinalize = false
+        queuedAutoFinalize = nil
+        lastCallEndReason = nil
+        lastEndedTrackedFamilyKey = nil
         startedAt = nil
         errorMessage = nil
         remoteSilentWarning = false
@@ -441,13 +813,16 @@ public final class CallOrchestrator {
     public func injectSimulatedUtterance(channel: AudioChannel, text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        handleTranscriptionUpdate(TranscriptionUpdate(channel: channel, text: trimmed, isFinal: true))
+        handleTranscriptionUpdate(TranscriptionUpdate(channel: channel, text: trimmed, isFinal: true, timestamp: nowProvider()))
     }
 
     /// Manually dispatches a high-priority Deep Research Worker from the HUD "Ask Cue" bar.
     public func askManualQuestion(_ query: String) {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        if pendingAutoEnd != nil {
+            keepListening()
+        }
         recordManualAskQuery(trimmed)
         dispatchResearchWorker(query: trimmed, reason: "Directly asked by user during call", bypassDedupe: true)
     }

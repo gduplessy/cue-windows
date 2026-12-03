@@ -42,7 +42,8 @@ public final class DualAudioCaptureManager: @unchecked Sendable {
         captureSystemAudio: Bool = true,
         onMicLevel: (@Sendable (Float) -> Void)? = nil,
         onRemoteLevel: (@Sendable (Float) -> Void)? = nil,
-        onRemoteSilentWarning: (@Sendable (Bool) -> Void)? = nil
+        onRemoteSilentWarning: (@Sendable (Bool) -> Void)? = nil,
+        onAudioRouteOrConfigChanged: (@Sendable () -> Void)? = nil
     ) async throws -> DualAudioStreams {
         // Ensure any prior capture resources are stopped before starting anew
         stop()
@@ -59,7 +60,10 @@ public final class DualAudioCaptureManager: @unchecked Sendable {
                 throw MicrophoneCaptureError.permissionDenied
             }
             // When AEC pipeline is active, mic RMS level is computed post-AEC in the wrapper
-            rawMicStream = try micCapture.start(onLevel: enableAECPipeline ? nil : onMicLevel)
+            rawMicStream = try micCapture.start(
+                onLevel: enableAECPipeline ? nil : onMicLevel,
+                onConfigurationChanged: onAudioRouteOrConfigChanged
+            )
         }
 
         if captureSystemAudio {
@@ -67,7 +71,8 @@ public final class DualAudioCaptureManager: @unchecked Sendable {
                 try Task.checkCancellation()
                 rawRemoteStream = try processTap.start(
                     onLevel: onRemoteLevel,
-                    onSilentTapWarning: onRemoteSilentWarning
+                    onSilentTapWarning: onRemoteSilentWarning,
+                    onSampleRateChanged: onAudioRouteOrConfigChanged
                 )
             } catch {
                 micCapture.stop()
@@ -79,6 +84,16 @@ public final class DualAudioCaptureManager: @unchecked Sendable {
         guard enableAECPipeline,
               let sourceMicStream = rawMicStream,
               let sourceRemoteStream = rawRemoteStream else {
+            if let onAudioRouteOrConfigChanged {
+                let monitor = AudioOutputRouteMonitor()
+                monitor.start { route in
+                    CueLogger.shared.info("aec", "Output route changed to \(route.summary)")
+                    onAudioRouteOrConfigChanged()
+                }
+                stateLock.withLock {
+                    self.routeMonitor = monitor
+                }
+            }
             return DualAudioStreams(micStream: rawMicStream, remoteStream: rawRemoteStream)
         }
 
@@ -88,6 +103,7 @@ public final class DualAudioCaptureManager: @unchecked Sendable {
             aec.reset()
             let mode = route.shouldEnableAEC ? "enabled" : "bypassed"
             CueLogger.shared.info("aec", "Output route changed to \(route.summary) (aec=\(mode))")
+            onAudioRouteOrConfigChanged?()
         }
 
         let initialRoute = monitor.currentRoute

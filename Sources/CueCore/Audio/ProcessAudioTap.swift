@@ -50,6 +50,7 @@ public final class ProcessAudioTap: @unchecked Sendable {
     private var continuation: AsyncStream<AVAudioPCMBuffer>.Continuation?
     private var levelHandler: (@Sendable (Float) -> Void)?
     private var permissionWarningHandler: (@Sendable (Bool) -> Void)?
+    private var sampleRateChangeHandler: (@Sendable () -> Void)?
 
     public init() {
         // ~4 seconds of 48kHz mono Float32 headroom
@@ -63,7 +64,8 @@ public final class ProcessAudioTap: @unchecked Sendable {
     public func start(
         excludedBundleIDs: [String] = [Bundle.main.bundleIdentifier ?? "com.cueapp.Cue"],
         onLevel: (@Sendable (Float) -> Void)? = nil,
-        onSilentTapWarning: (@Sendable (Bool) -> Void)? = nil
+        onSilentTapWarning: (@Sendable (Bool) -> Void)? = nil,
+        onSampleRateChanged: (@Sendable () -> Void)? = nil
     ) throws -> AsyncStream<AVAudioPCMBuffer> {
         stateLock.lock()
         defer { stateLock.unlock() }
@@ -74,6 +76,7 @@ public final class ProcessAudioTap: @unchecked Sendable {
 
         self.levelHandler = onLevel
         self.permissionWarningHandler = onSilentTapWarning
+        self.sampleRateChangeHandler = onSampleRateChanged
         self.callbackCount.store(0, ordering: .relaxed)
         self.nonZeroFrameSeen.store(false, ordering: .relaxed)
         self.silentWarningActive.store(false, ordering: .relaxed)
@@ -198,6 +201,7 @@ public final class ProcessAudioTap: @unchecked Sendable {
         continuation = nil
         levelHandler = nil
         permissionWarningHandler = nil
+        sampleRateChangeHandler = nil
         cleanupCoreAudioLocked()
     }
 
@@ -422,9 +426,11 @@ public final class ProcessAudioTap: @unchecked Sendable {
                 self.stateLock.lock()
                 let changed = self.sampleRate != updated
                 self.sampleRate = updated
+                let rateCb = self.isRunning ? self.sampleRateChangeHandler : nil
                 self.stateLock.unlock()
                 if changed {
                     CueLogger.shared.info("audio-tap", "Tap sample rate changed to \(Int(updated))Hz")
+                    rateCb?()
                 }
             }
         }

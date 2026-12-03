@@ -12,6 +12,8 @@ struct HUDView: View {
     let onStartDetectedCall: (DetectedCall) -> Void
     let onDismissDetectedCall: () -> Void
     let onCloseHUD: () -> Void
+    var onStartListening: (() -> Void)? = nil
+    var onStopListening: (() -> Void)? = nil
 
     @State private var manualQuery = ""
     @State private var showTranscript = false
@@ -49,6 +51,7 @@ struct HUDView: View {
                 stealthModeEnabled: settingsStore.settings.stealthModeEnabled,
                 showTranscript: showTranscript,
                 canClearHUD: orchestrator.state == .idle && orchestrator.hasClearableUIContent,
+                isPendingAutoEnd: orchestrator.pendingAutoEnd != nil,
                 onToggleStealth: {
                     var updated = settingsStore.settings
                     updated.stealthModeEnabled.toggle()
@@ -65,19 +68,49 @@ struct HUDView: View {
                 },
                 onOpenSettings: onOpenSettings,
                 onStartListening: {
-                    Task {
-                        await orchestrator.startSession(callLabel: "Live Call", enableAudioCapture: true)
+                    if let onStartListening {
+                        onStartListening()
+                    } else if let active = detectedCallState.activeCall {
+                        onStartDetectedCall(active)
+                    } else {
+                        Task {
+                            await orchestrator.startSession(callLabel: "Live Call", origin: .manual, enableAudioCapture: true)
+                        }
                     }
                 },
                 onStopListening: {
-                    Task {
-                        await orchestrator.stopSessionAndExport()
+                    if let onStopListening {
+                        onStopListening()
+                    } else {
+                        Task {
+                            if orchestrator.pendingAutoEnd != nil {
+                                await orchestrator.confirmAutoEndNow()
+                            } else {
+                                await orchestrator.stopSessionAndExport()
+                            }
+                        }
                     }
                 },
                 onCloseHUD: onCloseHUD
             )
 
             HUDHairlineDivider()
+
+            if let pending = orchestrator.pendingAutoEnd {
+                HUDAutoEndStrip(
+                    pending: pending,
+                    onKeepListening: {
+                        orchestrator.keepListening()
+                    },
+                    onEndNow: {
+                        Task {
+                            await orchestrator.confirmAutoEndNow()
+                        }
+                    }
+                )
+                .transition(.opacity.combined(with: .move(edge: .top)))
+                HUDHairlineDivider()
+            }
 
             if let err = orchestrator.errorMessage {
                 HUDWarningStrip(text: err, color: .red) {
@@ -114,11 +147,15 @@ struct HUDView: View {
                         HUDPostCallView(
                             report: report,
                             isSyncing: orchestrator.isSyncingPostCall,
+                            canResume: orchestrator.canResumeLastSession,
                             memoryEnabled: settingsStore.settings.memoryEnabled,
                             isUpdatingMemory: orchestrator.isUpdatingMemory,
                             memoryStatusMessage: orchestrator.lastMemoryStatusMessage,
                             onSyncRecap: {
                                 Task { await orchestrator.runPostCallAgentSync() }
+                            },
+                            onResume: {
+                                Task { await orchestrator.resumeLastSession() }
                             },
                             onUpdateMemory: {
                                 Task { await orchestrator.updateMemoryNow() }
@@ -231,6 +268,7 @@ struct HUDView: View {
         .animation(.snappy(duration: 0.22), value: showTranscript)
         .animation(.snappy(duration: 0.22), value: orchestrator.errorMessage != nil)
         .animation(.snappy(duration: 0.22), value: orchestrator.remoteSilentWarning)
+        .animation(.snappy(duration: 0.22), value: orchestrator.pendingAutoEnd != nil)
         .animation(.snappy(duration: 0.22), value: orchestrator.state)
         .animation(.snappy(duration: 0.22), value: orchestrator.isUpdatingMemory)
         .animation(.snappy(duration: 0.22), value: detectedCallState.activeCall)
@@ -315,5 +353,96 @@ struct HUDView: View {
             let path = await store.directoryPath
             NSWorkspace.shared.open(URL(fileURLWithPath: path))
         }
+    }
+}
+
+// MARK: - Inline Auto-End Countdown Strip
+
+private struct HUDAutoEndStrip: View {
+    let pending: PendingAutoEnd
+    let onKeepListening: () -> Void
+    let onEndNow: () -> Void
+
+    @State private var isHoveringKeep = false
+    @State private var isHoveringEnd = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(HUDTheme.amber)
+                    .frame(width: 7, height: 7)
+                    .shadow(color: HUDTheme.amber.opacity(0.55), radius: 3)
+
+                Text(pending.reason.countdownTitle)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Text("·")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(HUDTheme.amber.opacity(0.75))
+
+                Text(pending.countdownActionSubtitle)
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(HUDTheme.amber)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+
+                Spacer(minLength: 0)
+            }
+
+            HStack(spacing: 6) {
+                Button(action: onKeepListening) {
+                    Text("Keep Listening")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(
+                            Capsule()
+                                .fill(Color.white.opacity(isHoveringKeep ? 0.16 : 0.10))
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5)
+                        )
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .onHover { isHoveringKeep = $0 }
+                .animation(.snappy(duration: 0.15), value: isHoveringKeep)
+
+                Button(action: onEndNow) {
+                    Text("End Now")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(HUDTheme.amber)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(
+                            Capsule()
+                                .fill(HUDTheme.amber.opacity(isHoveringEnd ? 0.28 : 0.18))
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(HUDTheme.amber.opacity(0.45), lineWidth: 0.5)
+                        )
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .onHover { isHoveringEnd = $0 }
+                .animation(.snappy(duration: 0.15), value: isHoveringEnd)
+
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, HUDTheme.horizontalPadding)
+        .padding(.vertical, 8)
+        .background(HUDTheme.amber.opacity(0.13))
     }
 }

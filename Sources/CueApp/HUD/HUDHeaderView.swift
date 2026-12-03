@@ -10,6 +10,7 @@ struct HUDHeaderView: View {
     let stealthModeEnabled: Bool
     let showTranscript: Bool
     let canClearHUD: Bool
+    var isPendingAutoEnd: Bool = false
     let onToggleStealth: () -> Void
     let onToggleTranscript: () -> Void
     let onClearHUD: () -> Void
@@ -22,7 +23,7 @@ struct HUDHeaderView: View {
         HStack(spacing: 8) {
             HStack(spacing: 8) {
                 LiveStatusDot(
-                    color: HUDTheme.statusColor(for: state),
+                    color: HUDTheme.statusColor(for: state, isPendingAutoEnd: isPendingAutoEnd),
                     isPulsing: state == .active
                 )
 

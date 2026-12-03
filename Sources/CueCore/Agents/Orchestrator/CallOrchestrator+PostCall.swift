@@ -7,7 +7,12 @@ extension CallOrchestrator {
     /// Returns `true` when post-call auto-memory consolidation should launch in the background once
     /// the session transitions to `.idle`.
     @discardableResult
-    func generatePostCallSummaryAndExport(startedAt start: Date, endedAt end: Date) async -> Bool {
+    func generatePostCallSummaryAndExport(
+        startedAt start: Date,
+        endedAt end: Date,
+        autoEndReason: CallEndReason? = nil,
+        existingPath: String? = nil
+    ) async -> Bool {
         let allSegments = await contextStore.allSegments()
         let currentDossier = await contextStore.currentDossier()
         let allFindings = await contextStore.allFindings()
@@ -69,7 +74,8 @@ extension CallOrchestrator {
                 tips: tips,
                 referencedLinks: allLinks,
                 segments: allSegments,
-                exportDirectory: currentSettings.exportDirectory
+                exportDirectory: currentSettings.exportDirectory,
+                existingPath: existingPath
             )
             exportedMarkdownPath = mdPath
             lastReport = PostCallReport(
@@ -79,8 +85,11 @@ extension CallOrchestrator {
                 summary: summaryText,
                 keyDecisions: decisions,
                 actionItems: actions,
-                markdownPath: mdPath
+                markdownPath: mdPath,
+                autoEndReasonLabel: autoEndReason?.badgeLabel
             )
+            resumableMarkdownPath = mdPath
+            resumableEndedAt = nowProvider()
         } catch {
             errorMessage = "Export failed: \(error.localizedDescription)"
         }
@@ -149,6 +158,9 @@ extension CallOrchestrator {
                 latest.syncedWithAgent = true
                 latest.syncOutput = response.text
                 lastReport = latest
+                resumableMarkdownPath = nil
+                resumableEndedAt = nil
+                activeExportPath = nil
             }
         } catch {
             if lastReport?.id == reportID {
