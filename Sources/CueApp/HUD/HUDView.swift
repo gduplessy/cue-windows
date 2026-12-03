@@ -148,11 +148,23 @@ struct HUDView: View {
                             report: report,
                             isSyncing: orchestrator.isSyncingPostCall,
                             canResume: orchestrator.canResumeLastSession,
+                            memoryEnabled: settingsStore.settings.memoryEnabled,
+                            isUpdatingMemory: orchestrator.isUpdatingMemory,
+                            memoryStatusMessage: orchestrator.lastMemoryStatusMessage,
                             onSyncRecap: {
                                 Task { await orchestrator.runPostCallAgentSync() }
                             },
                             onResume: {
                                 Task { await orchestrator.resumeLastSession() }
+                            },
+                            onUpdateMemory: {
+                                Task { await orchestrator.updateMemoryNow() }
+                            },
+                            onUndoMemory: {
+                                Task { await orchestrator.undoLastMemoryUpdate() }
+                            },
+                            onOpenMemoryFolder: {
+                                openMemoryFolder()
                             }
                         )
                         .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
@@ -258,6 +270,7 @@ struct HUDView: View {
         .animation(.snappy(duration: 0.22), value: orchestrator.remoteSilentWarning)
         .animation(.snappy(duration: 0.22), value: orchestrator.pendingAutoEnd != nil)
         .animation(.snappy(duration: 0.22), value: orchestrator.state)
+        .animation(.snappy(duration: 0.22), value: orchestrator.isUpdatingMemory)
         .animation(.snappy(duration: 0.22), value: detectedCallState.activeCall)
     }
 
@@ -327,6 +340,19 @@ struct HUDView: View {
 
     private func refreshReadiness() {
         readiness = SystemReadinessSnapshot.evaluate(settings: settingsStore.settings)
+    }
+
+    private func openMemoryFolder() {
+        let currentSettings = settingsStore.settings
+        let store = MarkdownMemoryStore.shared(for: currentSettings.memoryDirectory)
+        Task {
+            try? await store.ensureVaultInitialized(
+                userDisplayName: currentSettings.userDisplayName,
+                userContext: currentSettings.userContext
+            )
+            let path = await store.directoryPath
+            NSWorkspace.shared.open(URL(fileURLWithPath: path))
+        }
     }
 }
 

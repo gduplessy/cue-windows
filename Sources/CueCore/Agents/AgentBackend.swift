@@ -7,6 +7,7 @@ public enum AgentRole: String, Sendable {
     case preemptor
     case postCallSummary
     case postCallSync
+    case memoryConsolidation
 }
 
 public struct AgentRunRequest: Sendable {

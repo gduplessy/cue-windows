@@ -45,6 +45,7 @@ extension CallOrchestrator {
                 transcript.removeAll { $0.id == echoID }
                 appendBoundedLiveTranscript(seg)
                 callEndMonitor.recordAcceptedFinalSegment(seg, removedEchoCount: 1)
+                maybeHydrateMemoryEntitiesMidCall(for: seg)
                 Task { [weak self] in
                     guard let self else { return }
                     await self.contextStore.removeSegment(id: echoID)
@@ -57,6 +58,7 @@ extension CallOrchestrator {
                 transcript.removeAll { echoIDSet.contains($0.id) }
                 appendBoundedLiveTranscript(seg)
                 callEndMonitor.recordAcceptedFinalSegment(seg, removedEchoCount: echoIDs.count)
+                maybeHydrateMemoryEntitiesMidCall(for: seg)
                 Task { [weak self] in
                     guard let self else { return }
                     for echoID in echoIDs {
@@ -68,6 +70,7 @@ extension CallOrchestrator {
             case .accept:
                 appendBoundedLiveTranscript(seg)
                 callEndMonitor.recordAcceptedFinalSegment(seg)
+                maybeHydrateMemoryEntitiesMidCall(for: seg)
                 Task { [weak self] in
                     guard let self else { return }
                     await self.contextStore.appendFinalSegment(seg)
@@ -294,7 +297,10 @@ extension CallOrchestrator {
             isExtractingIntents = true
             let compactHeader = await contextStore.renderCompactCallHeader()
             let currentDossier = await contextStore.currentDossier()
-            let activeVocabulary = currentSettings.mergedVocabularyTerms(dossier: currentDossier)
+            let activeVocabulary = VocabularyHelper.normalize(
+                currentSettings.mergedVocabularyTerms(dossier: currentDossier) + sessionLearnedVocabulary,
+                limit: VocabularyHelper.defaultLimit
+            )
             let extraction = await questionExtractor.extract(
                 recentTail: tail,
                 newDelta: delta,
@@ -560,7 +566,10 @@ extension CallOrchestrator {
             lastPreemptorSegmentCount = previousSegmentCount
             return
         }
-        let activeVocabulary = currentSettings.mergedVocabularyTerms(dossier: currentDossier)
+        let activeVocabulary = VocabularyHelper.normalize(
+            currentSettings.mergedVocabularyTerms(dossier: currentDossier) + sessionLearnedVocabulary,
+            limit: VocabularyHelper.defaultLimit
+        )
         let backend = makeBackend(for: .preemptor, settings: currentSettings)
 
         let req = AgentRunRequest(

@@ -4,16 +4,23 @@ import Foundation
 
 extension CallOrchestrator {
     /// Generates an executive summary via the configured backend and writes a Markdown report to disk.
+    /// Returns `true` when post-call auto-memory consolidation should launch in the background once
+    /// the session transitions to `.idle`.
+    @discardableResult
     func generatePostCallSummaryAndExport(
         startedAt start: Date,
         endedAt end: Date,
         autoEndReason: CallEndReason? = nil,
         existingPath: String? = nil
-    ) async {
+    ) async -> Bool {
         let allSegments = await contextStore.allSegments()
         let currentDossier = await contextStore.currentDossier()
+        let allFindings = await contextStore.allFindings()
+        let allLinks = await contextStore.allReferencedLinks()
+        let loadedMemoryKeys = Array(await contextStore.loadedMemoryEntityKeys()).sorted()
         let digest = await contextStore.renderContextDigest(maxRecentLines: 50)
         let singleChannelRoomAudio = await contextStore.isSingleChannelMicOnly()
+        let feedbackSignals = currentFeedbackSignals()
         let currentSettings = settingsStore.settings
 
         var summaryTitle = currentDossier?.meetingTitle ?? activeCallName
@@ -54,8 +61,8 @@ extension CallOrchestrator {
             }
         }
 
+        var exportedMarkdownPath: String?
         do {
-            let allLinks = await contextStore.allReferencedLinks()
             let mdPath = try CallExporter.exportMarkdown(
                 title: summaryTitle,
                 startedAt: start,
@@ -70,6 +77,7 @@ extension CallOrchestrator {
                 exportDirectory: currentSettings.exportDirectory,
                 existingPath: existingPath
             )
+            exportedMarkdownPath = mdPath
             lastReport = PostCallReport(
                 title: summaryTitle,
                 startedAt: start,
@@ -85,12 +93,37 @@ extension CallOrchestrator {
         } catch {
             errorMessage = "Export failed: \(error.localizedDescription)"
         }
+
+        let payload = makeLastCallMemoryPayload(
+            reportID: lastReport?.id,
+            callTitle: summaryTitle,
+            callDate: end,
+            dossier: currentDossier,
+            summary: summaryText,
+            decisions: decisions,
+            actionItems: actions,
+            findings: allFindings,
+            links: allLinks,
+            segments: allSegments,
+            singleChannelRoomAudio: singleChannelRoomAudio,
+            feedbackSignals: feedbackSignals,
+            markdownPath: exportedMarkdownPath,
+            loadedMemoryEntityKeys: loadedMemoryKeys
+        )
+        lastCallMemoryPayload = payload
+
+        return currentSettings.memoryEnabled
+            && currentSettings.autoUpdateMemory
+            && allSegments.count >= Self.minimumSubstantiveSegmentsForAutoMemory
     }
 
     /// Runs the user's customizable post-call "Sync Recap" prompt via their configured CLI agent
     /// (which has access to their installed skills and MCP servers).
     public func runPostCallAgentSync() async {
-        guard var report = lastReport, !isSyncingPostCall else { return }
+        guard let report = lastReport, !isSyncingPostCall else { return }
+        let reportID = report.id
+        let reportMarkdownPath = report.markdownPath
+        let reportTitle = report.title
         isSyncingPostCall = true
         defer { isSyncingPostCall = false }
 
@@ -99,8 +132,8 @@ extension CallOrchestrator {
         let prompt = """
         \(currentSettings.postCallSyncPrompt)
 
-        Saved call report file: \(report.markdownPath)
-        Call title: \(report.title)
+        Saved call report file: \(reportMarkdownPath)
+        Call title: \(reportTitle)
         """
         let req = AgentRunRequest(
             role: .postCallSync,
@@ -121,14 +154,18 @@ extension CallOrchestrator {
 
         do {
             let response = try await backend.run(req, onStatus: nil)
-            report.syncedWithAgent = true
-            report.syncOutput = response.text
-            lastReport = report
-            resumableMarkdownPath = nil
-            resumableEndedAt = nil
-            activeExportPath = nil
+            if var latest = lastReport, latest.id == reportID {
+                latest.syncedWithAgent = true
+                latest.syncOutput = response.text
+                lastReport = latest
+                resumableMarkdownPath = nil
+                resumableEndedAt = nil
+                activeExportPath = nil
+            }
         } catch {
-            errorMessage = "Post-call sync failed: \(error.localizedDescription)"
+            if lastReport?.id == reportID {
+                errorMessage = "Post-call sync failed: \(error.localizedDescription)"
+            }
         }
     }
 }

@@ -2,13 +2,19 @@ import AppKit
 import CueCore
 import SwiftUI
 
-/// Post-call summary card with Markdown export link, one-click `Sync Recap`, and optional `Resume` safety net.
+/// Post-call summary card with Markdown export link, Markdown Memory controls, one-click `Sync Recap`, and optional `Resume` safety net.
 struct HUDPostCallView: View {
     let report: PostCallReport
     let isSyncing: Bool
     var canResume: Bool = false
+    let memoryEnabled: Bool
+    let isUpdatingMemory: Bool
+    let memoryStatusMessage: String?
     let onSyncRecap: () -> Void
     var onResume: (() -> Void)? = nil
+    let onUpdateMemory: () -> Void
+    let onUndoMemory: () -> Void
+    let onOpenMemoryFolder: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -94,6 +100,8 @@ struct HUDPostCallView: View {
                 .clipShape(RoundedRectangle(cornerRadius: HUDTheme.innerCornerRadius, style: .continuous))
             }
 
+            memoryStatusSection
+
             HStack(spacing: 8) {
                 if report.syncedWithAgent {
                     Label("Recap Synced", systemImage: "checkmark.circle.fill")
@@ -125,7 +133,26 @@ struct HUDPostCallView: View {
                     .help("Continue listening in this session without losing transcript or notes")
                 }
 
+                if memoryEnabled && !report.memoryUpdated && !report.memoryUndone && !isUpdatingMemory {
+                    Button(action: onUpdateMemory) {
+                        Label("Save to Memory", systemImage: "brain.head.profile")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+
                 Spacer()
+            }
+
+            if !isUpdatingMemory,
+               !report.memoryUpdated,
+               !report.memoryUndone,
+               let status = memoryStatusMessage?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !status.isEmpty {
+                Text(status)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
             }
 
             if let syncOut = report.syncOutput, !syncOut.isEmpty {
@@ -142,5 +169,92 @@ struct HUDPostCallView: View {
             RoundedRectangle(cornerRadius: HUDTheme.cardCornerRadius, style: .continuous)
                 .strokeBorder(Color.green.opacity(0.24), lineWidth: 0.75)
         )
+    }
+
+    @ViewBuilder
+    private var memoryStatusSection: some View {
+        if isUpdatingMemory {
+            HStack(spacing: 6) {
+                ProgressView()
+                    .controlSize(.mini)
+                Text("Updating memory…")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.cyan.opacity(0.08))
+            .clipShape(RoundedRectangle(cornerRadius: HUDTheme.innerCornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: HUDTheme.innerCornerRadius, style: .continuous)
+                    .strokeBorder(Color.cyan.opacity(0.18), lineWidth: 0.75)
+            )
+        } else if report.memoryUpdated && !report.memoryUndone {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Image(systemName: "brain.head.profile")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.cyan)
+
+                    Text("Memory updated")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.primary.opacity(0.95))
+
+                    Spacer(minLength: 4)
+
+                    Button("Open", action: onOpenMemoryFolder)
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+
+                    if report.canUndoMemory {
+                        Button("Undo", action: onUndoMemory)
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                    }
+                }
+
+                if !report.memoryChanges.isEmpty {
+                    Text(report.memoryChanges.joined(separator: " · "))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.cyan.opacity(0.10))
+            .clipShape(RoundedRectangle(cornerRadius: HUDTheme.innerCornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: HUDTheme.innerCornerRadius, style: .continuous)
+                    .strokeBorder(Color.cyan.opacity(0.22), lineWidth: 0.75)
+            )
+        } else if report.memoryUndone {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.uturn.backward.circle")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+
+                Text("Memory update reverted")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+
+                Spacer(minLength: 4)
+
+                if memoryEnabled {
+                    Button("Save to Memory", action: onUpdateMemory)
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.white.opacity(0.04))
+            .clipShape(RoundedRectangle(cornerRadius: HUDTheme.innerCornerRadius, style: .continuous))
+        }
     }
 }

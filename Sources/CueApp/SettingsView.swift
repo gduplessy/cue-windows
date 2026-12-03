@@ -5,12 +5,16 @@ import SwiftUI
 struct SettingsView: View {
     @Bindable var settingsStore: SettingsStore
     let releaseUpdater: ReleaseUpdater
+    var orchestrator: CallOrchestrator? = nil
     let onStealthChanged: (Bool) -> Void
     var onAutoDetectCallsChanged: (Bool) -> Void = { _ in }
     var onAutoEndCallsChanged: (Bool) -> Void = { _ in }
 
     @State private var showAdvanced = false
     @State private var isRequestingCalendarAccess = false
+    @State private var memoryStats: MemoryVaultStats?
+    @State private var isCompactingMemory = false
+    @State private var memoryActionMessage: String?
     @State private var readiness = SystemReadinessSnapshot(
         microphone: .pending,
         speechRecognition: .pending,
@@ -31,9 +35,11 @@ struct SettingsView: View {
         .frame(minWidth: 480, minHeight: 440)
         .onAppear {
             refreshReadiness()
+            refreshMemoryStats()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshReadiness()
+            refreshMemoryStats()
         }
         .onChange(of: settingsStore.settings.claudeCLIPath) { _, _ in
             refreshReadiness()
@@ -43,6 +49,15 @@ struct SettingsView: View {
         }
         .onChange(of: settingsStore.settings.useAppleCalendar) { _, _ in
             refreshReadiness()
+        }
+        .onChange(of: settingsStore.settings.memoryDirectory) { _, _ in
+            memoryActionMessage = nil
+            refreshMemoryStats()
+        }
+        .onChange(of: settingsStore.settings.memoryEnabled) { _, isEnabled in
+            if isEnabled {
+                refreshMemoryStats()
+            }
         }
     }
 
@@ -57,6 +72,8 @@ struct SettingsView: View {
             duringCallsSection
 
             notesAndIdentitySection
+
+            memorySection
 
             vocabularySection
 
@@ -107,6 +124,12 @@ struct SettingsView: View {
                         "Max parallel workers: \(settingsStore.settings.maxConcurrentWorkers)",
                         value: binding(\.maxConcurrentWorkers),
                         in: 1...5
+                    )
+                    Stepper(
+                        "Compact memory every \(settingsStore.settings.memoryCompactionIntervalCalls) calls",
+                        value: binding(\.memoryCompactionIntervalCalls),
+                        in: 3...50,
+                        step: 1
                     )
 
                     TextField("Custom claude path", text: binding(\.claudeCLIPath), prompt: Text("Auto-detect from PATH"))
@@ -292,6 +315,89 @@ struct SettingsView: View {
                 var updated = settingsStore.settings
                 updated.exportDirectory = selected
                 settingsStore.settings = updated
+            }
+        }
+    }
+
+    // MARK: - Memory Section
+
+    private var memorySection: some View {
+        Section("Memory") {
+            Toggle(isOn: binding(\.memoryEnabled)) {
+                toggleLabel(
+                    title: "Remember across calls",
+                    subtitle: "Maintains a local Markdown vault (MEMORY.md, people, orgs, topics, vocabulary) so Cue improves over time."
+                )
+            }
+
+            if settingsStore.settings.memoryEnabled {
+                Toggle(isOn: binding(\.autoUpdateMemory)) {
+                    toggleLabel(
+                        title: "Auto-update after calls",
+                        subtitle: "Extracts durable facts, open commitments, and vocabulary after substantive calls with 1-click Undo."
+                    )
+                }
+
+                folderPickerRow(
+                    title: "Memory Vault",
+                    path: settingsStore.settings.memoryDirectory,
+                    panelTitle: "Choose Memory Vault Folder",
+                    createBeforeReveal: true
+                ) { selected in
+                    var updated = settingsStore.settings
+                    updated.memoryDirectory = selected
+                    settingsStore.settings = updated
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: "brain.head.profile")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(memoryStatsSummary)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    HStack(spacing: 8) {
+                        Button("Open MEMORY.md") {
+                            openMemoryMarkdownFile()
+                        }
+                        .controlSize(.small)
+
+                        Button {
+                            runManualCompaction()
+                        } label: {
+                            if isCompactingMemory || (orchestrator?.isCompactingMemory ?? false) {
+                                HStack(spacing: 4) {
+                                    ProgressView()
+                                        .controlSize(.mini)
+                                    Text("Compacting…")
+                                }
+                            } else {
+                                Text("Compact Now")
+                            }
+                        }
+                        .controlSize(.small)
+                        .disabled(isCompactButtonDisabled)
+
+                        Spacer(minLength: 4)
+                    }
+
+                    if let memoryActionMessage, !memoryActionMessage.isEmpty {
+                        HStack(alignment: .firstTextBaseline, spacing: 5) {
+                            Image(systemName: "info.circle.fill")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            Text(memoryActionMessage)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
             }
         }
     }
@@ -680,6 +786,117 @@ struct SettingsView: View {
 
     private func refreshReadiness() {
         readiness = SystemReadinessSnapshot.evaluate(settings: settingsStore.settings)
+    }
+
+    private var memoryStatsSummary: String {
+        guard let stats = memoryStats,
+              stats.peopleCount > 0
+                || stats.orgsCount > 0
+                || stats.topicsCount > 0
+                || stats.vocabularyCount > 0
+                || stats.totalCallsRecorded > 0 else {
+            return "Vault ready — will populate after your first call"
+        }
+
+        let people = "\(stats.peopleCount) \(stats.peopleCount == 1 ? "person" : "people")"
+        let orgs = "\(stats.orgsCount) \(stats.orgsCount == 1 ? "org" : "orgs")"
+        let topics = "\(stats.topicsCount) \(stats.topicsCount == 1 ? "topic" : "topics")"
+        let terms = "\(stats.vocabularyCount) learned \(stats.vocabularyCount == 1 ? "term" : "terms")"
+        let calls = "\(stats.totalCallsRecorded) \(stats.totalCallsRecorded == 1 ? "call" : "calls")"
+        return [people, orgs, topics, terms, calls].joined(separator: " · ")
+    }
+
+    private var isCompactButtonDisabled: Bool {
+        if isCompactingMemory { return true }
+        guard let orchestrator else { return false }
+        return orchestrator.state != .idle || orchestrator.isUpdatingMemory || orchestrator.isCompactingMemory
+    }
+
+    private func refreshMemoryStats() {
+        let directory = settingsStore.settings.memoryDirectory
+        let store = MarkdownMemoryStore.shared(for: directory)
+        Task {
+            let stats = await store.vaultStats()
+            if settingsStore.settings.memoryDirectory == directory {
+                memoryStats = stats
+            }
+        }
+    }
+
+    private func openMemoryMarkdownFile() {
+        let currentSettings = settingsStore.settings
+        let store = MarkdownMemoryStore.shared(for: currentSettings.memoryDirectory)
+        Task {
+            do {
+                try await store.ensureVaultInitialized(
+                    userDisplayName: currentSettings.userDisplayName,
+                    userContext: currentSettings.userContext
+                )
+                let stats = await store.vaultStats()
+                if settingsStore.settings.memoryDirectory == currentSettings.memoryDirectory {
+                    memoryStats = stats
+                }
+                NSWorkspace.shared.open(URL(fileURLWithPath: stats.memoryFilePath))
+            } catch {
+                if settingsStore.settings.memoryDirectory == currentSettings.memoryDirectory {
+                    memoryActionMessage = "Could not open MEMORY.md: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    private func runManualCompaction() {
+        guard !isCompactButtonDisabled else { return }
+        if let orchestrator, orchestrator.state != .idle {
+            memoryActionMessage = "Finish the active call before compacting memory"
+            return
+        }
+        isCompactingMemory = true
+        memoryActionMessage = nil
+        let directory = settingsStore.settings.memoryDirectory
+        let store = MarkdownMemoryStore.shared(for: directory)
+        Task {
+            defer { isCompactingMemory = false }
+            do {
+                let result: MemoryCompactionResult?
+                if let orchestrator {
+                    result = await orchestrator.compactMemoryNow()
+                } else {
+                    result = try await store.compactDeterministic()
+                }
+                let stats = await store.vaultStats()
+                guard settingsStore.settings.memoryDirectory == directory else { return }
+                memoryStats = stats
+
+                guard let result else {
+                    if let status = orchestrator?.lastMemoryStatusMessage, !status.isEmpty {
+                        memoryActionMessage = status
+                    }
+                    return
+                }
+                if result.filesCompacted == 0
+                    && result.staleCommitmentsPruned == 0
+                    && result.duplicateFactsRemoved == 0 {
+                    memoryActionMessage = "Memory is already clean"
+                } else {
+                    var parts: [String] = []
+                    if result.filesCompacted > 0 {
+                        parts.append("Compacted \(result.filesCompacted) \(result.filesCompacted == 1 ? "file" : "files")")
+                    }
+                    if result.staleCommitmentsPruned > 0 {
+                        parts.append("pruned \(result.staleCommitmentsPruned) stale \(result.staleCommitmentsPruned == 1 ? "commitment" : "commitments")")
+                    }
+                    if result.duplicateFactsRemoved > 0 {
+                        parts.append("removed \(result.duplicateFactsRemoved) \(result.duplicateFactsRemoved == 1 ? "duplicate" : "duplicates")")
+                    }
+                    memoryActionMessage = parts.isEmpty ? "Memory is already clean" : parts.joined(separator: ", ")
+                }
+            } catch {
+                if settingsStore.settings.memoryDirectory == directory {
+                    memoryActionMessage = "Compaction failed: \(error.localizedDescription)"
+                }
+            }
+        }
     }
 
     private func cliStatus(path: String?, required: Bool) -> ReadinessStatus {
