@@ -99,6 +99,7 @@ public final class SettingsStore {
         updated.coachIntervalSeconds = defaults.coachIntervalSeconds
         updated.preemptIntervalSeconds = defaults.preemptIntervalSeconds
         updated.maxConcurrentWorkers = defaults.maxConcurrentWorkers
+        updated.memoryCompactionIntervalCalls = defaults.memoryCompactionIntervalCalls
         updated.settingsVersion = AppSettings.currentSettingsVersion
         settings = updated
     }

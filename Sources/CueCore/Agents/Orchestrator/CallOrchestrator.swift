@@ -742,7 +742,7 @@ public final class CallOrchestrator {
             switch role {
             case .researchWorker, .postCallSync:
                 return CodexCLIBackend(cliPathOverride: settings.codexCLIPath)
-            case .preCallBrief, .fastCoach, .preemptor, .postCallSummary:
+            case .preCallBrief, .fastCoach, .preemptor, .postCallSummary, .memoryConsolidation, .memoryCompaction:
                 return ClaudeCLIBackend(cliPathOverride: settings.claudeCLIPath)
             }
         }
@@ -754,7 +754,7 @@ public final class CallOrchestrator {
             switch role {
             case .fastCoach, .preCallBrief, .preemptor:
                 return settings.claudeFastModel.isEmpty ? "claude-haiku-4-5" : settings.claudeFastModel
-            case .researchWorker, .postCallSummary, .postCallSync:
+            case .researchWorker, .postCallSummary, .postCallSync, .memoryConsolidation, .memoryCompaction:
                 return settings.claudeDeepModel.isEmpty ? nil : settings.claudeDeepModel
             }
         case .codexOnly:
@@ -765,7 +765,7 @@ public final class CallOrchestrator {
                 return settings.codexModel.isEmpty ? nil : settings.codexModel
             case .fastCoach, .preCallBrief, .preemptor:
                 return settings.claudeFastModel.isEmpty ? "claude-haiku-4-5" : settings.claudeFastModel
-            case .postCallSummary:
+            case .postCallSummary, .memoryConsolidation, .memoryCompaction:
                 return settings.claudeDeepModel.isEmpty ? nil : settings.claudeDeepModel
             }
         }
