@@ -35,9 +35,9 @@ struct MemoryOrchestratorTests {
     private actor RecordingMockBackend: AgentBackend {
         nonisolated let name = "MockBackend"
         private var requests: [AgentRunRequest] = []
-        private let handler: @Sendable (AgentRunRequest) throws -> String
+        private let handler: @Sendable (AgentRunRequest) async throws -> String
 
-        init(handler: @escaping @Sendable (AgentRunRequest) throws -> String) {
+        init(handler: @escaping @Sendable (AgentRunRequest) async throws -> String) {
             self.handler = handler
         }
 
@@ -46,7 +46,7 @@ struct MemoryOrchestratorTests {
             onStatus: (@Sendable (String) -> Void)?
         ) async throws -> AgentRunResponse {
             requests.append(request)
-            let text = try handler(request)
+            let text = try await handler(request)
             return AgentRunResponse(text: text, backendName: name)
         }
 
@@ -56,6 +56,47 @@ struct MemoryOrchestratorTests {
 
         func requests(for role: AgentRole) -> [AgentRunRequest] {
             requests.filter { $0.role == role }
+        }
+    }
+
+    private actor AsyncGate {
+        private var entered = false
+        private var released = false
+        private var enterWaiters: [CheckedContinuation<Void, Never>] = []
+        private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+
+        func enterAndWait() async {
+            entered = true
+            let waiters = enterWaiters
+            enterWaiters.removeAll()
+            for w in waiters { w.resume() }
+
+            if released { return }
+            await withCheckedContinuation { cont in
+                if released {
+                    cont.resume()
+                } else {
+                    releaseWaiters.append(cont)
+                }
+            }
+        }
+
+        func waitUntilEntered() async {
+            if entered { return }
+            await withCheckedContinuation { cont in
+                if entered {
+                    cont.resume()
+                } else {
+                    enterWaiters.append(cont)
+                }
+            }
+        }
+
+        func release() {
+            released = true
+            let waiters = releaseWaiters
+            releaseWaiters.removeAll()
+            for w in waiters { w.resume() }
         }
     }
 
@@ -975,5 +1016,321 @@ struct MemoryOrchestratorTests {
         #expect(statsAfter.callsSinceCompaction == 0)
         let topicContent = readFile(atRelativePath: "topics/soc-2-audit.md", inRoot: harness.memoryDir) ?? ""
         #expect(!topicContent.contains("Old stale task"))
+    }
+
+    @Test("startSession and clearSession abort stale in-flight updateMemoryNow, guard undo, and avoid double-counting feedback")
+    @MainActor
+    func staleConsolidationAbortUndoGuardAndFeedbackDedup() async throws {
+        let harness = TestHarness { settings in
+            settings.autoUpdateMemory = false
+        }
+        defer { harness.cleanup() }
+
+        // --- Part A: startSession cancels in-flight updateMemoryNow so zero files are written during Call 2 ---
+        let call1Gate = AsyncGate()
+        let backendA = RecordingMockBackend { req in
+            switch req.role {
+            case .postCallSummary:
+                return #"{"title":"Call 1","summary":"First call.","key_decisions":[],"action_items":[]}"#
+            case .memoryConsolidation:
+                await call1Gate.enterAndWait()
+                return """
+                {
+                  "entities": [
+                    {"kind": "person", "name": "Stale Ghost", "snapshot": ["Should never be written during Call 2"]}
+                  ]
+                }
+                """
+            default:
+                return "{}"
+            }
+        }
+        let orchestrator = CallOrchestrator(
+            settingsStore: harness.settingsStore,
+            speechEngine: MockTranscriptionEngine(),
+            backendFactory: { _, _ in backendA }
+        )
+
+        await orchestrator.startSession(callLabel: "Call 1", enableAudioCapture: false)
+        await orchestrator.briefingTask?.value
+        orchestrator.injectSimulatedUtterance(channel: .remoteSystem, text: "Let's wrap up Call 1 with a quick summary.")
+        await waitForSegmentCount(orchestrator, expected: 1)
+        await orchestrator.stopSessionAndExport()
+
+        // Launch manual consolidation for Call 1 and wait until it is blocked in backend.run
+        let staleUpdateTask = Task { @MainActor in
+            await orchestrator.updateMemoryNow()
+        }
+        await call1Gate.waitUntilEntered()
+        #expect(orchestrator.isUpdatingMemory == true)
+
+        // undoLastMemoryUpdate is blocked while consolidation is in-flight
+        await orchestrator.undoLastMemoryUpdate()
+        #expect(orchestrator.lastMemoryStatusMessage == nil)
+
+        // Start Call 2 while Call 1 consolidation is still suspended
+        await orchestrator.startSession(callLabel: "Call 2", enableAudioCapture: false)
+        #expect(orchestrator.state == .active)
+        #expect(orchestrator.isUpdatingMemory == false)
+
+        // Release Call 1's blocked backend and await completion
+        await call1Gate.release()
+        await staleUpdateTask.value
+
+        // Zero vault writes occurred during Call 2, and Call 2 state was untouched
+        #expect(readFile(atRelativePath: "people/stale-ghost.md", inRoot: harness.memoryDir) == nil)
+        #expect(orchestrator.lastMemoryStatusMessage == nil)
+        #expect(orchestrator.lastReport == nil)
+
+        // undoLastMemoryUpdate is also a no-op while Call 2 is active
+        await orchestrator.undoLastMemoryUpdate()
+        #expect(orchestrator.lastMemoryStatusMessage == nil)
+
+        await orchestrator.stopSessionAndExport()
+
+        // --- Part B: clearSession aborts in-flight updateMemoryNow without repopulating status ---
+        let clearGate = AsyncGate()
+        let backendB = RecordingMockBackend { req in
+            switch req.role {
+            case .postCallSummary:
+                return #"{"title":"Call Clear","summary":"Cleared mid-update.","key_decisions":[],"action_items":[]}"#
+            case .memoryConsolidation:
+                await clearGate.enterAndWait()
+                return #"{"new_vocabulary":["NeverPersistedAfterClear"]}"#
+            default:
+                return "{}"
+            }
+        }
+        let orchClear = CallOrchestrator(
+            settingsStore: harness.settingsStore,
+            speechEngine: MockTranscriptionEngine(),
+            backendFactory: { _, _ in backendB }
+        )
+        await orchClear.startSession(callLabel: "Call Clear", enableAudioCapture: false)
+        await orchClear.briefingTask?.value
+        orchClear.injectSimulatedUtterance(channel: .remoteSystem, text: "Discussing a call that will be cleared.")
+        await waitForSegmentCount(orchClear, expected: 1)
+        await orchClear.stopSessionAndExport()
+
+        let clearUpdateTask = Task { @MainActor in
+            await orchClear.updateMemoryNow()
+        }
+        await clearGate.waitUntilEntered()
+        orchClear.clearSession()
+        await clearGate.release()
+        await clearUpdateTask.value
+
+        #expect(orchClear.lastReport == nil)
+        #expect(orchClear.lastMemoryStatusMessage == nil)
+        #expect(readFile(atRelativePath: "vocabulary.md", inRoot: harness.memoryDir)?.contains("NeverPersistedAfterClear") != true)
+
+        // --- Part C: Re-running updateMemoryNow without Undo does NOT double-count feedbackSignals ---
+        let backendC = RecordingMockBackend { req in
+            switch req.role {
+            case .postCallSummary:
+                return #"{"title":"Feedback Dedup","summary":"One pin only.","key_decisions":[],"action_items":[]}"#
+            case .memoryConsolidation:
+                return #"{"new_vocabulary":["DedupCheck"]}"#
+            default:
+                return "{}"
+            }
+        }
+        let orchFeedback = CallOrchestrator(
+            settingsStore: harness.settingsStore,
+            speechEngine: MockTranscriptionEngine(),
+            backendFactory: { _, _ in backendC }
+        )
+        await orchFeedback.startSession(callLabel: "Feedback Dedup", enableAudioCapture: false)
+        await orchFeedback.briefingTask?.value
+        // Pin ONLY 1 research card (threshold for Coaching Preferences is >= 2 pins)
+        let singleCard = TipCard(kind: .research, title: "Single Pinned Card", bullets: ["One pin"])
+        orchFeedback.insertTip(singleCard)
+        orchFeedback.togglePin(singleCard.id)
+        orchFeedback.injectSimulatedUtterance(channel: .remoteSystem, text: "Quick call with a single pinned card.")
+        await waitForSegmentCount(orchFeedback, expected: 1)
+        await orchFeedback.stopSessionAndExport()
+
+        await orchFeedback.updateMemoryNow()
+        await orchFeedback.updateMemoryNow()
+
+        // If feedback had been double-counted (1 + 1 = 2 pins), Coaching Preferences would have been written
+        let memoryAfterRepeat = readFile(atRelativePath: "MEMORY.md", inRoot: harness.memoryDir) ?? ""
+        #expect(!memoryAfterRepeat.contains("Values Research (`research`) cards"))
+    }
+
+    @Test("sessionGeneration prevents Session 1 briefing hydration from leaking into Session 2 CallContextStore")
+    @MainActor
+    func sessionGenerationPreventsCrossSessionHydrationLeak() async throws {
+        let harness = TestHarness { settings in
+            settings.autoUpdateMemory = false
+        }
+        defer { harness.cleanup() }
+
+        try writeFile(
+            """
+            ---
+            name: Acme Corp
+            aliases:
+              - Acme
+            ---
+
+            # Acme Corp
+
+            ## Snapshot
+            - Enterprise healthcare prospect.
+
+            ## Your Notes
+            """,
+            atRelativePath: "orgs/acme-corp.md",
+            inRoot: harness.memoryDir
+        )
+
+        let briefGate = AsyncGate()
+        let callCounter = RecordingMockBackend { req in
+            if req.role == .preCallBrief {
+                if req.prompt.contains("Session One") {
+                    await briefGate.enterAndWait()
+                    return """
+                    {
+                      "meeting_title": "Acme Corp Deep Dive",
+                      "attendees": ["Jordan (Acme Corp)"],
+                      "summary": "Session 1 dossier that must not leak into Session 2",
+                      "key_facts": ["Acme fact from session 1"],
+                      "open_commitments": [],
+                      "likely_topics": ["Acme Corp"]
+                    }
+                    """
+                }
+                return #"{"meeting_title":"","attendees":[],"summary":"","key_facts":[],"open_commitments":[],"likely_topics":[]}"#
+            }
+            return "{}"
+        }
+
+        let orchestrator = CallOrchestrator(
+            settingsStore: harness.settingsStore,
+            speechEngine: MockTranscriptionEngine(),
+            backendFactory: { _, _ in callCounter }
+        )
+
+        // Start Session 1 and wait until its Pre-Call Brief is mid-flight
+        await orchestrator.startSession(callLabel: "Session One", enableAudioCapture: false)
+        let session1BriefTask = orchestrator.briefingTask
+        await briefGate.waitUntilEntered()
+
+        // Stop Session 1 and immediately start Session 2 before Session 1's brief completes
+        await orchestrator.stopSessionAndExport()
+        await orchestrator.startSession(callLabel: "Session Two", enableAudioCapture: false)
+        await orchestrator.briefingTask?.value
+
+        // Release Session 1's blocked brief task and wait for it to unwind
+        await briefGate.release()
+        await session1BriefTask?.value
+
+        // Session 2's CallContextStore and dossier MUST NOT contain Session 1's Acme Corp entity or dossier
+        #expect(orchestrator.dossier == nil)
+        #expect(await orchestrator.contextStore.loadedMemoryEntityKeys().isEmpty)
+        #expect(!(await orchestrator.contextStore.renderedMemoryContext().contains("Acme Corp")))
+
+        await orchestrator.stopSessionAndExport()
+    }
+
+    @Test("Concurrent runPostCallAgentSync preserves lastReport memory fields and never resurrects cleared reports")
+    @MainActor
+    func concurrentPostCallSyncPreservesMemoryFieldsAndRespectsClear() async throws {
+        let harness = TestHarness { settings in
+            settings.autoUpdateMemory = false
+        }
+        defer { harness.cleanup() }
+
+        let syncGate = AsyncGate()
+        let mockBackend = RecordingMockBackend { req in
+            switch req.role {
+            case .postCallSummary:
+                return #"{"title":"Sync Race Call","summary":"Testing sync + memory concurrency.","key_decisions":[],"action_items":[]}"#
+            case .postCallSync:
+                await syncGate.enterAndWait()
+                return "Synced recap to CRM successfully."
+            case .memoryConsolidation:
+                return """
+                {
+                  "entities": [
+                    {"kind": "org", "name": "Northstar Bio", "snapshot": ["Partner org"]}
+                  ]
+                }
+                """
+            default:
+                return "{}"
+            }
+        }
+
+        let orchestrator = CallOrchestrator(
+            settingsStore: harness.settingsStore,
+            speechEngine: MockTranscriptionEngine(),
+            backendFactory: { _, _ in mockBackend }
+        )
+
+        await orchestrator.startSession(callLabel: "Sync Race Call", enableAudioCapture: false)
+        await orchestrator.briefingTask?.value
+        orchestrator.injectSimulatedUtterance(channel: .remoteSystem, text: "Northstar Bio confirmed next month's rollout.")
+        await waitForSegmentCount(orchestrator, expected: 1)
+        await orchestrator.stopSessionAndExport()
+
+        // Start Sync Recap first and hold it mid-flight
+        let syncTask = Task { @MainActor in
+            await orchestrator.runPostCallAgentSync()
+        }
+        await syncGate.waitUntilEntered()
+
+        // Complete manual memory update while Sync Recap is still running
+        await orchestrator.updateMemoryNow()
+        #expect(orchestrator.lastReport?.memoryUpdated == true)
+        #expect(orchestrator.lastReport?.canUndoMemory == true)
+        let savedChanges = orchestrator.lastReport?.memoryChanges ?? []
+        #expect(!savedChanges.isEmpty)
+
+        // Now finish Sync Recap — it must preserve memoryUpdated / memoryChanges / canUndoMemory!
+        await syncGate.release()
+        await syncTask.value
+
+        #expect(orchestrator.lastReport?.syncedWithAgent == true)
+        #expect(orchestrator.lastReport?.syncOutput == "Synced recap to CRM successfully.")
+        #expect(orchestrator.lastReport?.memoryUpdated == true)
+        #expect(orchestrator.lastReport?.canUndoMemory == true)
+        #expect(orchestrator.lastReport?.memoryChanges == savedChanges)
+
+        // Also verify clearSession during an in-flight sync never resurrects lastReport
+        let clearSyncGate = AsyncGate()
+        let clearSyncBackend = RecordingMockBackend { req in
+            switch req.role {
+            case .postCallSummary:
+                return #"{"title":"Clear Sync Call","summary":"Cleared while syncing.","key_decisions":[],"action_items":[]}"#
+            case .postCallSync:
+                await clearSyncGate.enterAndWait()
+                return "Late sync output"
+            default:
+                return "{}"
+            }
+        }
+        let orch2 = CallOrchestrator(
+            settingsStore: harness.settingsStore,
+            speechEngine: MockTranscriptionEngine(),
+            backendFactory: { _, _ in clearSyncBackend }
+        )
+        await orch2.startSession(callLabel: "Clear Sync Call", enableAudioCapture: false)
+        await orch2.briefingTask?.value
+        orch2.injectSimulatedUtterance(channel: .remoteSystem, text: "Short call before clear during sync.")
+        await waitForSegmentCount(orch2, expected: 1)
+        await orch2.stopSessionAndExport()
+
+        let syncTask2 = Task { @MainActor in
+            await orch2.runPostCallAgentSync()
+        }
+        await clearSyncGate.waitUntilEntered()
+        orch2.clearSession()
+        #expect(orch2.lastReport == nil)
+
+        await clearSyncGate.release()
+        await syncTask2.value
+        #expect(orch2.lastReport == nil)
     }
 }

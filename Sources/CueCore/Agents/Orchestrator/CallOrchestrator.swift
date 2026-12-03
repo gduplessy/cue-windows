@@ -76,6 +76,9 @@ public final class CallOrchestrator {
     @ObservationIgnored var preemptLoopTask: Task<Void, Never>?
     @ObservationIgnored var briefingTask: Task<Void, Never>?
     @ObservationIgnored var midCallMemoryHydrationTask: Task<Void, Never>?
+    @ObservationIgnored var memoryConsolidationTask: Task<Void, Never>?
+    @ObservationIgnored var activeMemoryConsolidationToken: UUID?
+    @ObservationIgnored var sessionGeneration: UInt64 = 0
     @ObservationIgnored var activeResearchTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored internal var inFlightTopicTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored var lastPipelineRunAt: Date?
@@ -133,11 +136,14 @@ public final class CallOrchestrator {
             "Starting session '\(callLabel)' (audio=\(enableAudioCapture), backend=\(settingsStore.settings.backendChoice.rawValue), fast=\(settingsStore.settings.claudeFastModel), deep=\(settingsStore.settings.claudeDeepModel), tier0=\(settingsStore.settings.useOnDeviceExtractor && AppleFoundationQuestionExtractor.isAvailable))"
         )
         state = .starting
+        sessionGeneration &+= 1
+        let startGeneration = sessionGeneration
         errorMessage = nil
         remoteSilentWarning = false
         lastReport = nil
         lastMemoryStatusMessage = nil
         lastCallMemoryPayload = nil
+        cancelActiveMemoryConsolidation()
         resetSessionMemoryState()
         activeCallName = callLabel
         startedAt = Date()
@@ -150,17 +156,24 @@ public final class CallOrchestrator {
         preemptedQuestions = []
         workers = []
         await contextStore.reset()
+        guard sessionGeneration == startGeneration, state == .starting else { return }
 
         let currentSettings = settingsStore.settings
         var initialVocabulary = currentSettings.parsedVocabularyTerms()
         if currentSettings.memoryEnabled {
-            let hydration = await hydrateInitialMemoryOnCallStart(callLabel: callLabel, settings: currentSettings)
+            let hydration = await hydrateInitialMemoryOnCallStart(
+                callLabel: callLabel,
+                settings: currentSettings,
+                expectedGeneration: startGeneration
+            )
+            guard sessionGeneration == startGeneration, state == .starting else { return }
             initialVocabulary = VocabularyHelper.normalize(
                 initialVocabulary + hydration.learnedVocabulary,
                 limit: VocabularyHelper.defaultLimit
             )
         }
         await speechEngine.updateVocabulary(initialVocabulary)
+        guard sessionGeneration == startGeneration, state == .starting else { return }
 
         if enableAudioCapture {
             do {
@@ -293,6 +306,7 @@ public final class CallOrchestrator {
 
     public func stopSessionAndExport() async {
         guard state == .active || state == .starting else { return }
+        sessionGeneration &+= 1
         state = .finishing
 
         // Stop capture & background streams
@@ -386,6 +400,8 @@ public final class CallOrchestrator {
     /// Clears idle session state (cards, transcript preview, dossier, and last post-call report).
     public func clearSession() {
         guard state == .idle else { return }
+        sessionGeneration &+= 1
+        cancelActiveMemoryConsolidation()
         for task in inFlightTopicTasks.values {
             task.cancel()
         }

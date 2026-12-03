@@ -83,6 +83,7 @@ extension CallOrchestrator {
         }
 
         let payload = makeLastCallMemoryPayload(
+            reportID: lastReport?.id,
             callTitle: summaryTitle,
             callDate: end,
             dossier: currentDossier,
@@ -102,14 +103,17 @@ extension CallOrchestrator {
         if currentSettings.memoryEnabled
             && currentSettings.autoUpdateMemory
             && allSegments.count >= Self.minimumSubstantiveSegmentsForAutoMemory {
-            await consolidateMemory(from: payload, settings: currentSettings)
+            await consolidateMemory(from: payload, settings: currentSettings, isManual: false)
         }
     }
 
     /// Runs the user's customizable post-call "Sync Recap" prompt via their configured CLI agent
     /// (which has access to their installed skills and MCP servers).
     public func runPostCallAgentSync() async {
-        guard var report = lastReport, !isSyncingPostCall else { return }
+        guard let report = lastReport, !isSyncingPostCall else { return }
+        let reportID = report.id
+        let reportMarkdownPath = report.markdownPath
+        let reportTitle = report.title
         isSyncingPostCall = true
         defer { isSyncingPostCall = false }
 
@@ -118,8 +122,8 @@ extension CallOrchestrator {
         let prompt = """
         \(currentSettings.postCallSyncPrompt)
 
-        Saved call report file: \(report.markdownPath)
-        Call title: \(report.title)
+        Saved call report file: \(reportMarkdownPath)
+        Call title: \(reportTitle)
         """
         let req = AgentRunRequest(
             role: .postCallSync,
@@ -140,11 +144,15 @@ extension CallOrchestrator {
 
         do {
             let response = try await backend.run(req, onStatus: nil)
-            report.syncedWithAgent = true
-            report.syncOutput = response.text
-            lastReport = report
+            if var latest = lastReport, latest.id == reportID {
+                latest.syncedWithAgent = true
+                latest.syncOutput = response.text
+                lastReport = latest
+            }
         } catch {
-            errorMessage = "Post-call sync failed: \(error.localizedDescription)"
+            if lastReport?.id == reportID {
+                errorMessage = "Post-call sync failed: \(error.localizedDescription)"
+            }
         }
     }
 }

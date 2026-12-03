@@ -3,6 +3,8 @@ import Foundation
 // MARK: - Cross-Call Markdown Memory Hydration, Feedback Signals, Consolidation & Maintenance
 
 struct LastCallMemoryPayload: Sendable {
+    let payloadID: UUID
+    let reportID: UUID?
     let callTitle: String
     let callDate: Date
     let dossierSummary: String
@@ -16,6 +18,7 @@ struct LastCallMemoryPayload: Sendable {
     let feedbackSignals: MemoryFeedbackSignals
     let markdownReportFilename: String
     let loadedMemoryEntityKeys: [String]
+    var didApplyFeedback: Bool = false
 }
 
 extension CallOrchestrator {
@@ -23,18 +26,29 @@ extension CallOrchestrator {
 
     /// Reverts the most recent post-call memory update using the vault's 1-click undo snapshot.
     public func undoLastMemoryUpdate() async {
+        guard state == .idle, !isUpdatingMemory else { return }
+        let targetReportID = lastReport?.id
+        let expectedGeneration = sessionGeneration
         let store = makeMemoryStore(settings: settingsStore.settings)
         do {
             _ = try await store.undoLastUpdate()
-            if var report = lastReport {
+            guard sessionGeneration == expectedGeneration, state == .idle else { return }
+            if let targetReportID, var report = lastReport, report.id == targetReportID {
                 report.memoryUndone = true
                 report.canUndoMemory = false
                 report.memoryUpdated = false
                 report.memoryChanges = []
                 lastReport = report
             }
+            if let targetReportID,
+               var payload = lastCallMemoryPayload,
+               payload.reportID == targetReportID {
+                payload.didApplyFeedback = false
+                lastCallMemoryPayload = payload
+            }
             lastMemoryStatusMessage = "Reverted last memory update"
         } catch {
+            guard sessionGeneration == expectedGeneration else { return }
             errorMessage = "Failed to undo memory update: \(error.localizedDescription)"
         }
     }
@@ -94,13 +108,20 @@ extension CallOrchestrator {
             lastMemoryStatusMessage = "No recent call available to update memory"
             return
         }
-        await consolidateMemory(from: payload, settings: currentSettings)
+        await consolidateMemory(from: payload, settings: currentSettings, isManual: true)
     }
 
     // MARK: - Store Construction & Session Reset
 
     func makeMemoryStore(settings: AppSettings) -> MarkdownMemoryStore {
         MarkdownMemoryStore(directoryPath: settings.memoryDirectory)
+    }
+
+    func cancelActiveMemoryConsolidation() {
+        memoryConsolidationTask?.cancel()
+        memoryConsolidationTask = nil
+        activeMemoryConsolidationToken = nil
+        isUpdatingMemory = false
     }
 
     func resetSessionMemoryState() {
@@ -124,19 +145,26 @@ extension CallOrchestrator {
     /// entity files at T=0 before live audio/briefing begins. Strictly read-only.
     func hydrateInitialMemoryOnCallStart(
         callLabel: String,
-        settings: AppSettings
+        settings: AppSettings,
+        expectedGeneration: UInt64
     ) async -> MemoryHydrationResult {
         guard settings.memoryEnabled else { return .empty }
+        guard sessionGeneration == expectedGeneration, !Task.isCancelled else { return .empty }
+
         let store = makeMemoryStore(settings: settings)
         let hydration = await store.hydrateForCallStart(
             calendarMeeting: nil,
             callLabel: callLabel
         )
+        guard sessionGeneration == expectedGeneration, !Task.isCancelled else { return .empty }
+
         let entityBlocks = hydration.matchedEntities.map { (key: $0.key, block: $0.content) }
         await contextStore.setMemoryContext(
             hotMemory: hydration.hotMemory,
             matchedEntities: entityBlocks
         )
+        guard sessionGeneration == expectedGeneration, !Task.isCancelled else { return .empty }
+
         let matchedVocab = hydration.matchedEntities.flatMap(\.vocabularyTerms)
         let combinedVocab = VocabularyHelper.normalize(
             hydration.learnedVocabulary + matchedVocab,
@@ -172,22 +200,43 @@ extension CallOrchestrator {
             scannedMidCallMemoryTexts.insert(scanKey)
         }
 
+        let expectedGeneration = sessionGeneration
         let previousTask = midCallMemoryHydrationTask
         let store = makeMemoryStore(settings: currentSettings)
         let contextStore = self.contextStore
 
         midCallMemoryHydrationTask = Task { [weak self] in
             await previousTask?.value
-            guard let self, self.state == .active, !Task.isCancelled else { return }
+            guard let self,
+                  self.sessionGeneration == expectedGeneration,
+                  self.state == .active,
+                  !Task.isCancelled else {
+                return
+            }
 
             let loadedKeys = await contextStore.loadedMemoryEntityKeys()
+            guard self.sessionGeneration == expectedGeneration,
+                  self.state == .active,
+                  !Task.isCancelled else {
+                return
+            }
             guard loadedKeys.count < CallContextStore.maxMemoryEntityBlocks else { return }
 
             let matches = await store.matchEntitiesInText(text, excludingKeys: loadedKeys)
-            guard self.state == .active, !Task.isCancelled, !matches.isEmpty else { return }
+            guard self.sessionGeneration == expectedGeneration,
+                  self.state == .active,
+                  !Task.isCancelled,
+                  !matches.isEmpty else {
+                return
+            }
 
             var addedKeys: [String] = []
             for entity in matches {
+                guard self.sessionGeneration == expectedGeneration,
+                      self.state == .active,
+                      !Task.isCancelled else {
+                    return
+                }
                 if await contextStore.appendMemoryEntityIfNew(key: entity.key, block: entity.content) {
                     addedKeys.append(entity.key)
                 }
@@ -242,6 +291,7 @@ extension CallOrchestrator {
     // MARK: - Post-Call Consolidation Payload & Execution
 
     func makeLastCallMemoryPayload(
+        reportID: UUID?,
         callTitle: String,
         callDate: Date,
         dossier: CallDossier?,
@@ -286,6 +336,8 @@ extension CallOrchestrator {
         let reportFilename = markdownPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? ""
 
         return LastCallMemoryPayload(
+            payloadID: UUID(),
+            reportID: reportID,
             callTitle: callTitle,
             callDate: callDate,
             dossierSummary: dossierParts.joined(separator: "\n"),
@@ -304,119 +356,174 @@ extension CallOrchestrator {
 
     /// Runs pure-reasoning post-call memory consolidation (`allowTools: false`, `readOnly: true`),
     /// applies the resulting `MemoryPatch` + UI `MemoryFeedbackSignals` atomically to the vault,
-    /// updates `lastReport`, and triggers automatic deterministic compaction when due.
+    /// updates `lastReport` (only if `reportID` still matches), and triggers automatic deterministic
+    /// compaction when due. Tracked in `memoryConsolidationTask` and cancelled immediately if a new
+    /// call starts or the session is cleared.
     func consolidateMemory(
         from payload: LastCallMemoryPayload,
-        settings currentSettings: AppSettings
+        settings currentSettings: AppSettings,
+        isManual: Bool = false
     ) async {
         guard currentSettings.memoryEnabled, !isUpdatingMemory else { return }
+        if isManual {
+            guard state == .idle else { return }
+        }
+
+        let token = UUID()
+        let expectedGeneration = sessionGeneration
+        activeMemoryConsolidationToken = token
         isUpdatingMemory = true
-        defer { isUpdatingMemory = false }
 
-        let store = makeMemoryStore(settings: currentSettings)
-        let existingIndex = await store.renderExistingMemoryIndexForConsolidation(
-            matchedEntityKeys: payload.loadedMemoryEntityKeys
-        )
-        let fullTranscript = payload.segments.map(\.formattedLine).joined(separator: "\n")
-
-        let backend = makeBackend(for: .memoryConsolidation, settings: currentSettings)
-        let req = AgentRunRequest(
-            role: .memoryConsolidation,
-            prompt: PromptTemplates.memoryConsolidationPrompt(
-                callTitle: payload.callTitle,
-                existingMemoryDigest: existingIndex,
-                dossierSummary: payload.dossierSummary,
-                callSummary: payload.callSummary,
-                keyDecisions: payload.keyDecisions,
-                actionItems: payload.actionItems,
-                researchFindings: payload.researchFindings,
-                referencedLinks: payload.referencedLinks,
-                fullTranscript: fullTranscript,
-                singleChannelRoomAudio: payload.singleChannelRoomAudio
-            ),
-            systemPrompt: PromptTemplates.memoryConsolidationSystem(settings: currentSettings),
-            allowTools: false,
-            readOnly: true,
-            allowWebSearch: false,
-            model: modelForRole(.memoryConsolidation, settings: currentSettings),
-            effort: "low",
-            workingDirectory: currentSettings.workingDirectory,
-            timeoutSeconds: 45,
-            maxTurns: 1,
-            disableThinking: true,
-            includeMCPServers: false,
-            includeCloudMCPServers: false,
-            includeUserSkills: false
-        )
-
-        var decodedPatch: MemoryPatch?
-        do {
-            let response = try await backend.run(req, onStatus: nil)
-            decodedPatch = PromptTemplates.decodeJSON(MemoryPatch.self, from: response.text)
-            if decodedPatch == nil {
-                CueLogger.shared.warn("memory", "Memory consolidation returned non-JSON or undecodable output")
-            }
-        } catch {
-            CueLogger.shared.warn("memory", "Memory consolidation agent failed: \(error.localizedDescription)")
-        }
-
-        let hasGestureFeedback = !payload.feedbackSignals.pinnedKinds.isEmpty
-            || !payload.feedbackSignals.dismissedKinds.isEmpty
-            || !payload.feedbackSignals.manualQuestions.isEmpty
-
-        let patchToApply: MemoryPatch
-        if let decodedPatch {
-            patchToApply = decodedPatch
-        } else if hasGestureFeedback {
-            patchToApply = MemoryPatch()
-        } else {
-            lastMemoryStatusMessage = "No new durable memory changes"
-            return
-        }
-
-        guard !patchToApply.isEmpty || payload.feedbackSignals.hasSignals else {
-            lastMemoryStatusMessage = "No new durable memory changes"
-            return
-        }
-
-        do {
-            let result = try await store.applyPatch(
-                patchToApply,
-                callTitle: payload.callTitle,
-                callDate: payload.callDate,
-                feedback: payload.feedbackSignals.hasSignals ? payload.feedbackSignals : nil,
-                userDisplayName: currentSettings.userDisplayName,
-                userContext: currentSettings.userContext,
-                compactionIntervalCalls: currentSettings.memoryCompactionIntervalCalls
-            )
-
-            if var report = lastReport {
-                report.memoryUpdated = !result.changedFiles.isEmpty
-                report.memoryChanges = result.summaryItems
-                report.canUndoMemory = result.didCreateUndoSnapshot
-                report.memoryUndone = false
-                lastReport = report
-            }
-
-            if !result.summaryItems.isEmpty {
-                lastMemoryStatusMessage = result.summaryItems.joined(separator: " • ")
-            } else if !result.changedFiles.isEmpty {
-                lastMemoryStatusMessage = "Updated \(result.changedFiles.count) memory file\(result.changedFiles.count == 1 ? "" : "s")"
-            } else {
-                lastMemoryStatusMessage = "No new durable memory changes"
-            }
-
-            if result.shouldRunCompaction {
-                if let compaction = try? await store.compactDeterministic(), compaction.filesCompacted > 0 {
-                    CueLogger.shared.info(
-                        "memory",
-                        "Auto-compacted memory vault (\(compaction.filesCompacted) files, \(compaction.staleCommitmentsPruned) stale commitments pruned)"
-                    )
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.activeMemoryConsolidationToken == token {
+                    self.activeMemoryConsolidationToken = nil
+                    self.memoryConsolidationTask = nil
+                    self.isUpdatingMemory = false
                 }
             }
-        } catch {
-            CueLogger.shared.warn("memory", "Failed to apply memory patch: \(error.localizedDescription)")
-            lastMemoryStatusMessage = "Memory update failed: \(error.localizedDescription)"
+
+            @MainActor
+            func isStillAuthorizedToWrite() -> Bool {
+                guard !Task.isCancelled,
+                      self.activeMemoryConsolidationToken == token,
+                      self.sessionGeneration == expectedGeneration,
+                      self.lastCallMemoryPayload?.payloadID == payload.payloadID,
+                      self.lastCallMemoryPayload?.reportID == payload.reportID else {
+                    return false
+                }
+                return isManual ? (self.state == .idle) : (self.state == .finishing)
+            }
+
+            let store = self.makeMemoryStore(settings: currentSettings)
+            let existingIndex = await store.renderExistingMemoryIndexForConsolidation(
+                matchedEntityKeys: payload.loadedMemoryEntityKeys
+            )
+            guard isStillAuthorizedToWrite() else { return }
+
+            let fullTranscript = payload.segments.map(\.formattedLine).joined(separator: "\n")
+            let backend = self.makeBackend(for: .memoryConsolidation, settings: currentSettings)
+            let req = AgentRunRequest(
+                role: .memoryConsolidation,
+                prompt: PromptTemplates.memoryConsolidationPrompt(
+                    callTitle: payload.callTitle,
+                    existingMemoryDigest: existingIndex,
+                    dossierSummary: payload.dossierSummary,
+                    callSummary: payload.callSummary,
+                    keyDecisions: payload.keyDecisions,
+                    actionItems: payload.actionItems,
+                    researchFindings: payload.researchFindings,
+                    referencedLinks: payload.referencedLinks,
+                    fullTranscript: fullTranscript,
+                    singleChannelRoomAudio: payload.singleChannelRoomAudio
+                ),
+                systemPrompt: PromptTemplates.memoryConsolidationSystem(settings: currentSettings),
+                allowTools: false,
+                readOnly: true,
+                allowWebSearch: false,
+                model: self.modelForRole(.memoryConsolidation, settings: currentSettings),
+                effort: "low",
+                workingDirectory: currentSettings.workingDirectory,
+                timeoutSeconds: 45,
+                maxTurns: 1,
+                disableThinking: true,
+                includeMCPServers: false,
+                includeCloudMCPServers: false,
+                includeUserSkills: false
+            )
+
+            var decodedPatch: MemoryPatch?
+            do {
+                let response = try await backend.run(req, onStatus: nil)
+                guard isStillAuthorizedToWrite() else { return }
+                decodedPatch = PromptTemplates.decodeJSON(MemoryPatch.self, from: response.text)
+                if decodedPatch == nil {
+                    CueLogger.shared.warn("memory", "Memory consolidation returned non-JSON or undecodable output")
+                }
+            } catch {
+                guard isStillAuthorizedToWrite() else { return }
+                CueLogger.shared.warn("memory", "Memory consolidation agent failed: \(error.localizedDescription)")
+            }
+
+            guard isStillAuthorizedToWrite() else { return }
+
+            let shouldApplyFeedback = !payload.didApplyFeedback && payload.feedbackSignals.hasSignals
+            let hasGestureFeedback = !payload.didApplyFeedback && (
+                !payload.feedbackSignals.pinnedKinds.isEmpty
+                    || !payload.feedbackSignals.dismissedKinds.isEmpty
+                    || !payload.feedbackSignals.manualQuestions.isEmpty
+            )
+
+            let patchToApply: MemoryPatch
+            if let decodedPatch {
+                patchToApply = decodedPatch
+            } else if hasGestureFeedback {
+                patchToApply = MemoryPatch()
+            } else {
+                self.lastMemoryStatusMessage = "No new durable memory changes"
+                return
+            }
+
+            guard !patchToApply.isEmpty || shouldApplyFeedback else {
+                self.lastMemoryStatusMessage = "No new durable memory changes"
+                return
+            }
+
+            do {
+                let result = try await store.applyPatch(
+                    patchToApply,
+                    callTitle: payload.callTitle,
+                    callDate: payload.callDate,
+                    feedback: shouldApplyFeedback ? payload.feedbackSignals : nil,
+                    userDisplayName: currentSettings.userDisplayName,
+                    userContext: currentSettings.userContext,
+                    compactionIntervalCalls: currentSettings.memoryCompactionIntervalCalls
+                )
+
+                guard isStillAuthorizedToWrite() else { return }
+
+                if shouldApplyFeedback,
+                   var currentPayload = self.lastCallMemoryPayload,
+                   currentPayload.payloadID == payload.payloadID {
+                    currentPayload.didApplyFeedback = true
+                    self.lastCallMemoryPayload = currentPayload
+                }
+
+                if let targetID = payload.reportID,
+                   var report = self.lastReport,
+                   report.id == targetID {
+                    report.memoryUpdated = !result.changedFiles.isEmpty
+                    report.memoryChanges = result.summaryItems
+                    report.canUndoMemory = result.didCreateUndoSnapshot
+                    report.memoryUndone = false
+                    self.lastReport = report
+                }
+
+                if !result.summaryItems.isEmpty {
+                    self.lastMemoryStatusMessage = result.summaryItems.joined(separator: " • ")
+                } else if !result.changedFiles.isEmpty {
+                    self.lastMemoryStatusMessage = "Updated \(result.changedFiles.count) memory file\(result.changedFiles.count == 1 ? "" : "s")"
+                } else {
+                    self.lastMemoryStatusMessage = "No new durable memory changes"
+                }
+
+                if result.shouldRunCompaction && isStillAuthorizedToWrite() {
+                    if let compaction = try? await store.compactDeterministic(), compaction.filesCompacted > 0 {
+                        CueLogger.shared.info(
+                            "memory",
+                            "Auto-compacted memory vault (\(compaction.filesCompacted) files, \(compaction.staleCommitmentsPruned) stale commitments pruned)"
+                        )
+                    }
+                }
+            } catch {
+                guard isStillAuthorizedToWrite() else { return }
+                CueLogger.shared.warn("memory", "Failed to apply memory patch: \(error.localizedDescription)")
+                self.lastMemoryStatusMessage = "Memory update failed: \(error.localizedDescription)"
+            }
         }
+
+        memoryConsolidationTask = task
+        await task.value
     }
 }
