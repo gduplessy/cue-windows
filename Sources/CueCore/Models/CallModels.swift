@@ -315,6 +315,10 @@ public struct PostCallReport: Identifiable, Codable, Sendable, Equatable {
     public let markdownPath: String
     public var syncedWithAgent: Bool
     public var syncOutput: String?
+    public var memoryUpdated: Bool
+    public var memoryChanges: [String]
+    public var canUndoMemory: Bool
+    public var memoryUndone: Bool
 
     public init(
         id: UUID = UUID(),
@@ -326,7 +330,11 @@ public struct PostCallReport: Identifiable, Codable, Sendable, Equatable {
         actionItems: [String] = [],
         markdownPath: String,
         syncedWithAgent: Bool = false,
-        syncOutput: String? = nil
+        syncOutput: String? = nil,
+        memoryUpdated: Bool = false,
+        memoryChanges: [String] = [],
+        canUndoMemory: Bool = false,
+        memoryUndone: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -338,6 +346,28 @@ public struct PostCallReport: Identifiable, Codable, Sendable, Equatable {
         self.markdownPath = markdownPath
         self.syncedWithAgent = syncedWithAgent
         self.syncOutput = syncOutput
+        self.memoryUpdated = memoryUpdated
+        self.memoryChanges = memoryChanges
+        self.canUndoMemory = canUndoMemory
+        self.memoryUndone = memoryUndone
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.title = try c.decode(String.self, forKey: .title)
+        self.startedAt = try c.decode(Date.self, forKey: .startedAt)
+        self.endedAt = try c.decode(Date.self, forKey: .endedAt)
+        self.summary = try c.decode(String.self, forKey: .summary)
+        self.keyDecisions = try c.decodeIfPresent([String].self, forKey: .keyDecisions) ?? []
+        self.actionItems = try c.decodeIfPresent([String].self, forKey: .actionItems) ?? []
+        self.markdownPath = try c.decode(String.self, forKey: .markdownPath)
+        self.syncedWithAgent = try c.decodeIfPresent(Bool.self, forKey: .syncedWithAgent) ?? false
+        self.syncOutput = try c.decodeIfPresent(String.self, forKey: .syncOutput)
+        self.memoryUpdated = try c.decodeIfPresent(Bool.self, forKey: .memoryUpdated) ?? false
+        self.memoryChanges = try c.decodeIfPresent([String].self, forKey: .memoryChanges) ?? []
+        self.canUndoMemory = try c.decodeIfPresent(Bool.self, forKey: .canUndoMemory) ?? false
+        self.memoryUndone = try c.decodeIfPresent(Bool.self, forKey: .memoryUndone) ?? false
     }
 }
 
@@ -378,6 +408,19 @@ public struct AppSettings: Codable, Sendable, Equatable {
     /// Comma- or newline-separated custom vocabulary (names, companies, acronyms, technical terms)
     /// used to bias live on-device speech recognition and provide spelling hints.
     public var customVocabulary: String
+    /// When enabled, Cue hydrates relevant local Markdown memory files before/during calls.
+    public var memoryEnabled: Bool
+    /// When enabled, Cue automatically extracts durable learnings into Markdown memory after each call.
+    public var autoUpdateMemory: Bool
+    /// Local folder storing `MEMORY.md`, `vocabulary.md`, and `people/`, `orgs/`, `topics/` Markdown files.
+    public var memoryDirectory: String
+    /// Number of recorded calls between automatic deterministic memory compactions (clamped to 3...100).
+    public var memoryCompactionIntervalCalls: Int
+
+    public static var defaultMemoryDirectory: String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return "\(home)/Documents/Cue Calls/Memory"
+    }
 
     public static let defaultResearchInstructions = """
     Use whatever local skills, MCP tools, CLI utilities, and workspace files are already available in your environment to gather real context for the user:
@@ -418,6 +461,10 @@ public struct AppSettings: Codable, Sendable, Equatable {
             researchInstructions: defaultResearchInstructions,
             postCallSyncPrompt: defaultPostCallSyncPrompt,
             customVocabulary: "",
+            memoryEnabled: true,
+            autoUpdateMemory: true,
+            memoryDirectory: "\(home)/Documents/Cue Calls/Memory",
+            memoryCompactionIntervalCalls: 10,
             settingsVersion: currentSettingsVersion
         )
     }
@@ -446,6 +493,10 @@ public struct AppSettings: Codable, Sendable, Equatable {
         researchInstructions: String = AppSettings.defaultResearchInstructions,
         postCallSyncPrompt: String = AppSettings.defaultPostCallSyncPrompt,
         customVocabulary: String = "",
+        memoryEnabled: Bool = true,
+        autoUpdateMemory: Bool = true,
+        memoryDirectory: String = AppSettings.defaultMemoryDirectory,
+        memoryCompactionIntervalCalls: Int = 10,
         settingsVersion: Int = AppSettings.currentSettingsVersion
     ) {
         self.settingsVersion = settingsVersion
@@ -472,6 +523,11 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.researchInstructions = researchInstructions
         self.postCallSyncPrompt = postCallSyncPrompt
         self.customVocabulary = customVocabulary
+        self.memoryEnabled = memoryEnabled
+        self.autoUpdateMemory = autoUpdateMemory
+        let trimmedMemoryDir = memoryDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.memoryDirectory = trimmedMemoryDir.isEmpty ? Self.defaultMemoryDirectory : trimmedMemoryDir
+        self.memoryCompactionIntervalCalls = max(3, min(100, memoryCompactionIntervalCalls))
     }
 
     public init(from decoder: Decoder) throws {
@@ -503,5 +559,15 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.researchInstructions = try c.decodeIfPresent(String.self, forKey: .researchInstructions) ?? d.researchInstructions
         self.postCallSyncPrompt = try c.decodeIfPresent(String.self, forKey: .postCallSyncPrompt) ?? d.postCallSyncPrompt
         self.customVocabulary = try c.decodeIfPresent(String.self, forKey: .customVocabulary) ?? ""
+        self.memoryEnabled = try c.decodeIfPresent(Bool.self, forKey: .memoryEnabled) ?? d.memoryEnabled
+        // Upgraded installs missing `autoUpdateMemory` default to off (opt-in) so existing users
+        // are not surprised by an extra deep-model pass or automatic writes to ~/Documents;
+        // brand-new installs still get `AppSettings.default.autoUpdateMemory == true`.
+        self.autoUpdateMemory = try c.decodeIfPresent(Bool.self, forKey: .autoUpdateMemory) ?? false
+        let rawMemoryDir = try c.decodeIfPresent(String.self, forKey: .memoryDirectory)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        self.memoryDirectory = (rawMemoryDir?.isEmpty == false) ? rawMemoryDir! : d.memoryDirectory
+        let rawCompactionInterval = try c.decodeIfPresent(Int.self, forKey: .memoryCompactionIntervalCalls) ?? d.memoryCompactionIntervalCalls
+        self.memoryCompactionIntervalCalls = max(3, min(100, rawCompactionInterval))
     }
 }

@@ -170,7 +170,10 @@ extension CallOrchestrator {
                 : ""
             guard self.state == .active, !Task.isCancelled else { return }
 
-            let activeVocabulary = self.settingsStore.settings.mergedVocabularyTerms(dossier: currentDossier)
+            let activeVocabulary = VocabularyHelper.normalize(
+                self.settingsStore.settings.mergedVocabularyTerms(dossier: currentDossier) + self.sessionLearnedVocabulary,
+                limit: VocabularyHelper.defaultLimit
+            )
             let prompt = PromptTemplates.researchWorkerPrompt(
                 query: query,
                 reason: reason,

@@ -197,6 +197,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         openExports.target = self
         menu.addItem(openExports)
 
+        let openMemory = NSMenuItem(title: "Open Memory Folder", action: #selector(handleOpenMemoryFolder), keyEquivalent: "")
+        openMemory.target = self
+        menu.addItem(openMemory)
+
         let openLogs = NSMenuItem(title: "Open Diagnostic Log (cue.log)", action: #selector(handleOpenLogs), keyEquivalent: "")
         openLogs.target = self
         menu.addItem(openLogs)
@@ -320,6 +324,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.open(URL(fileURLWithPath: dir))
     }
 
+    @objc private func handleOpenMemoryFolder() {
+        let currentSettings = settingsStore.settings
+        let store = MarkdownMemoryStore.shared(for: currentSettings.memoryDirectory)
+        Task {
+            try? await store.ensureVaultInitialized(
+                userDisplayName: currentSettings.userDisplayName,
+                userContext: currentSettings.userContext
+            )
+            let path = await store.directoryPath
+            NSWorkspace.shared.open(URL(fileURLWithPath: path))
+        }
+    }
+
     @objc private func handleOpenLogs() {
         let path = CueLogger.shared.logPath
         if !FileManager.default.fileExists(atPath: path) {
@@ -352,6 +369,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.contentView = NSHostingView(rootView: SettingsView(
             settingsStore: settingsStore,
             releaseUpdater: releaseUpdater,
+            orchestrator: orchestrator,
             onStealthChanged: { [weak self] stealth in
                 self?.hudController.updateStealth(stealth)
             }

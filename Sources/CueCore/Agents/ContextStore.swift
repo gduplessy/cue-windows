@@ -33,6 +33,7 @@ public actor CallContextStore {
     public static let maxReferencedLinks = 200
     public static let maxShownTipKeys = 500
     public static let maxActiveCards = 40
+    public static let maxMemoryEntityBlocks = 8
 
     public struct ActiveCardSummary: Sendable, Equatable {
         public let shortID: String
@@ -181,6 +182,10 @@ public actor CallContextStore {
     private var lastSentDossierTimestamp: Date?
     private var lastSentFindingCount: Int = 0
     private var lastSentLinkCount: Int = 0
+    private var memoryHotContext: String = ""
+    private var memoryEntityBlocks: [(key: String, block: String)] = []
+    private var memoryRevision: Int = 0
+    private var lastSentMemoryRevision: Int = 0
     private var activeCards: [ActiveCardSummary] = []
     private var nextCardNumber: Int = 1
 
@@ -206,6 +211,10 @@ public actor CallContextStore {
         lastSentDossierTimestamp = nil
         lastSentFindingCount = 0
         lastSentLinkCount = 0
+        memoryHotContext = ""
+        memoryEntityBlocks = []
+        memoryRevision = 0
+        lastSentMemoryRevision = 0
         activeCards = []
         nextCardNumber = 1
     }
@@ -265,6 +274,110 @@ public actor CallContextStore {
 
     public func currentDossier() -> CallDossier? {
         dossier
+    }
+
+    // MARK: - Cross-Call Memory Hydration
+
+    /// Hydrates cross-call hot memory and initial matched entity blocks into this call session.
+    /// Deduplicates entity blocks by normalized key, caps at `maxMemoryEntityBlocks`, and increments
+    /// `memoryRevision` only when the stored memory content actually changes.
+    public func setMemoryContext(
+        hotMemory: String,
+        matchedEntities: [(key: String, block: String)] = []
+    ) {
+        let trimmedHot = hotMemory.trimmingCharacters(in: .whitespacesAndNewlines)
+        var dedupedEntities: [(key: String, block: String)] = []
+        var seenKeys: Set<String> = []
+        dedupedEntities.reserveCapacity(min(matchedEntities.count, Self.maxMemoryEntityBlocks))
+
+        for entry in matchedEntities {
+            let normalizedKey = Self.normalizeMemoryEntityKey(entry.key)
+            let trimmedBlock = entry.block.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !normalizedKey.isEmpty, !trimmedBlock.isEmpty else { continue }
+            guard seenKeys.insert(normalizedKey).inserted else { continue }
+            dedupedEntities.append((key: normalizedKey, block: trimmedBlock))
+            if dedupedEntities.count >= Self.maxMemoryEntityBlocks {
+                break
+            }
+        }
+
+        let hotChanged = trimmedHot != memoryHotContext
+        let entitiesChanged = dedupedEntities.count != memoryEntityBlocks.count ||
+            zip(dedupedEntities, memoryEntityBlocks).contains { lhs, rhs in
+                lhs.key != rhs.key || lhs.block != rhs.block
+            }
+
+        guard hotChanged || entitiesChanged else { return }
+        memoryHotContext = trimmedHot
+        memoryEntityBlocks = dedupedEntities
+        memoryRevision += 1
+    }
+
+    /// Lazily appends a mid-call matched entity block if `key` is not already loaded and under `maxMemoryEntityBlocks`.
+    /// Increments `memoryRevision` and returns `true` when added.
+    @discardableResult
+    public func appendMemoryEntityIfNew(key: String, block: String) -> Bool {
+        let normalizedKey = Self.normalizeMemoryEntityKey(key)
+        let trimmedBlock = block.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalizedKey.isEmpty, !trimmedBlock.isEmpty else { return false }
+        guard memoryEntityBlocks.count < Self.maxMemoryEntityBlocks else { return false }
+        guard !memoryEntityBlocks.contains(where: { $0.key == normalizedKey }) else { return false }
+
+        memoryEntityBlocks.append((key: normalizedKey, block: trimmedBlock))
+        memoryRevision += 1
+        return true
+    }
+
+    /// Returns the set of normalized memory entity keys currently hydrated in this call session.
+    public func loadedMemoryEntityKeys() -> Set<String> {
+        Set(memoryEntityBlocks.map(\.key))
+    }
+
+    /// Renders hot memory plus hydrated entity blocks bounded cleanly to `maxChars` (preserving newlines).
+    public func renderedMemoryContext(maxChars: Int = 3_600) -> String {
+        guard maxChars > 0 else { return "" }
+        guard !memoryHotContext.isEmpty || !memoryEntityBlocks.isEmpty else { return "" }
+
+        var fullParts: [String] = []
+        if !memoryHotContext.isEmpty {
+            fullParts.append(memoryHotContext)
+        }
+        fullParts.append(contentsOf: memoryEntityBlocks.map(\.block))
+        let combined = fullParts.joined(separator: "\n\n")
+        if combined.count <= maxChars {
+            return combined
+        }
+
+        if memoryHotContext.isEmpty || memoryEntityBlocks.isEmpty {
+            return Self.truncatePreservingNewlines(combined, maxChars: maxChars)
+        }
+
+        // Balance budget between hot memory and entity blocks so an oversized hot summary never crowds out matched entities.
+        let entityBlocksText = memoryEntityBlocks.map(\.block).joined(separator: "\n\n")
+        let separatorCost = 2
+        let minEntityBudget = min(entityBlocksText.count, max(0, (maxChars * 2) / 5))
+        let hotBudget = max(0, min(memoryHotContext.count, maxChars - separatorCost - minEntityBudget))
+        let boundedHot = Self.truncatePreservingNewlines(memoryHotContext, maxChars: hotBudget)
+        let remainingForEntities = max(0, maxChars - boundedHot.count - separatorCost)
+
+        guard remainingForEntities > 0 else {
+            return Self.truncatePreservingNewlines(boundedHot, maxChars: maxChars)
+        }
+
+        var selectedEntities: [String] = []
+        var usedEntityChars = 0
+        for entry in memoryEntityBlocks {
+            let prefixCost = selectedEntities.isEmpty ? 0 : separatorCost
+            let available = remainingForEntities - usedEntityChars - prefixCost
+            guard available > 16 else { break }
+            let boundedBlock = Self.truncatePreservingNewlines(entry.block, maxChars: available)
+            selectedEntities.append(boundedBlock)
+            usedEntityChars += prefixCost + boundedBlock.count
+        }
+
+        var parts = [boundedHot]
+        parts.append(contentsOf: selectedEntities)
+        return Self.truncatePreservingNewlines(parts.joined(separator: "\n\n"), maxChars: maxChars)
     }
 
     public func addFinding(_ finding: ResearchFinding) {
@@ -716,6 +829,12 @@ public actor CallContextStore {
             }
         }
 
+        let workerMemory = renderWorkerMemoryContext(forQuery: query, maxChars: 1_150)
+        if !workerMemory.isEmpty,
+           let wrappedMemory = PromptTemplates.cueMemoryBlock(from: workerMemory, maxChars: 1_400) {
+            sections.append("## Cross-Call Memory\n" + wrappedMemory)
+        }
+
         if !finalizedSegments.isEmpty && maxRecentLines > 0 {
             let recent = finalizedSegments
                 .suffix(maxRecentLines)
@@ -727,8 +846,9 @@ public actor CallContextStore {
     }
 
     /// Renders a strictly bounded context digest (~4.2 KB default) for the Preemptor:
-    /// compact Call Header + top 3 dossier key facts + up to `maxFindings` most recent 1-line findings
-    /// + last `maxRecentLines` transcript lines, strictly bounded to `maxTotalChars`.
+    /// compact Call Header + top 3 dossier key facts + bounded cross-call memory (when present)
+    /// + up to `maxFindings` most recent 1-line findings + last `maxRecentLines` transcript lines,
+    /// strictly bounded to `maxTotalChars`.
     public func renderPreemptorContextDigest(
         maxRecentLines: Int = 18,
         maxFindings: Int = 8,
@@ -765,6 +885,13 @@ public actor CallContextStore {
             }
         }
 
+        let memoryRaw = renderedMemoryContext(maxChars: 950)
+        var activeMemory = ""
+        if !memoryRaw.isEmpty,
+           let wrappedMemory = PromptTemplates.cueMemoryBlock(from: memoryRaw, maxChars: 1_200) {
+            activeMemory = "## Cross-Call Memory\n" + wrappedMemory
+        }
+
         let findingLines: [String] = maxFindings > 0
             ? findings.suffix(maxFindings).map { finding in
                 "- " + Self.compactLine("\(finding.query): \(finding.factSummary)", maxChars: 158)
@@ -777,10 +904,13 @@ public actor CallContextStore {
             }
             : []
 
-        func assemble(header: String, findings: [String], transcript: [String]) -> String {
+        func assemble(header: String, memory: String, findings: [String], transcript: [String]) -> String {
             var parts: [String] = []
             if !header.isEmpty {
                 parts.append(header)
+            }
+            if !memory.isEmpty {
+                parts.append(memory)
             }
             if !findings.isEmpty {
                 parts.append("## Recent Findings\n" + findings.joined(separator: "\n"))
@@ -795,27 +925,41 @@ public actor CallContextStore {
         var activeFindings = findingLines
         var activeTranscript = transcriptLines
 
-        var result = assemble(header: activeHeader, findings: activeFindings, transcript: activeTranscript)
+        var result = assemble(header: activeHeader, memory: activeMemory, findings: activeFindings, transcript: activeTranscript)
         if result.count <= maxTotalChars {
             return result
         }
 
-        // First shed oldest findings while keeping recent transcript lines intact
+        // First shed oldest findings while keeping memory & recent transcript lines intact
         while result.count > maxTotalChars && !activeFindings.isEmpty {
             activeFindings.removeFirst()
-            result = assemble(header: activeHeader, findings: activeFindings, transcript: activeTranscript)
+            result = assemble(header: activeHeader, memory: activeMemory, findings: activeFindings, transcript: activeTranscript)
+        }
+
+        // Next compact or shed cross-call memory BEFORE shedding recent transcript lines
+        if result.count > maxTotalChars && !activeMemory.isEmpty {
+            let compactMem = renderedMemoryContext(maxChars: 350)
+            if !compactMem.isEmpty,
+               let wrappedCompact = PromptTemplates.cueMemoryBlock(from: compactMem, maxChars: 600) {
+                activeMemory = "## Cross-Call Memory\n" + wrappedCompact
+                result = assemble(header: activeHeader, memory: activeMemory, findings: activeFindings, transcript: activeTranscript)
+            }
+            if result.count > maxTotalChars {
+                activeMemory = ""
+                result = assemble(header: activeHeader, memory: activeMemory, findings: activeFindings, transcript: activeTranscript)
+            }
         }
 
         // Next shed oldest transcript lines so the newest conversation window stays intact
         while result.count > maxTotalChars && activeTranscript.count > 1 {
             activeTranscript.removeFirst()
-            result = assemble(header: activeHeader, findings: activeFindings, transcript: activeTranscript)
+            result = assemble(header: activeHeader, memory: activeMemory, findings: activeFindings, transcript: activeTranscript)
         }
 
         // Finally, if still over a tight budget, compact the header and hard-truncate
         if result.count > maxTotalChars {
             activeHeader = Self.truncatePreservingNewlines(activeHeader, maxChars: max(0, maxTotalChars / 3))
-            result = assemble(header: activeHeader, findings: activeFindings, transcript: activeTranscript)
+            result = assemble(header: activeHeader, memory: activeMemory, findings: activeFindings, transcript: activeTranscript)
         }
 
         return Self.truncatePreservingNewlines(result, maxChars: maxTotalChars)
@@ -852,13 +996,34 @@ public actor CallContextStore {
         public let dossierTimestamp: Date?
         public let findingCount: Int
         public let linkCount: Int
+        public let memoryRevision: Int
+
+        public init(
+            dossierTimestamp: Date?,
+            findingCount: Int,
+            linkCount: Int,
+            memoryRevision: Int = 0
+        ) {
+            self.dossierTimestamp = dossierTimestamp
+            self.findingCount = findingCount
+            self.linkCount = linkCount
+            self.memoryRevision = memoryRevision
+        }
     }
 
-    /// Peeks at newly added dossier, findings, and links WITHOUT advancing cursors until commit,
+    /// Peeks at newly added memory, dossier, findings, and links WITHOUT advancing cursors until commit,
     /// so failed turns or restarted subprocesses never permanently drop context.
     public func peekDeltaContextForPersistentCoach() -> (text: String, snapshot: PersistentCoachCursorSnapshot) {
         var sections: [String] = []
         var nextDossierTs = lastSentDossierTimestamp
+
+        if memoryRevision != lastSentMemoryRevision {
+            let renderedMemory = renderedMemoryContext()
+            if !renderedMemory.isEmpty,
+               let wrappedMemory = PromptTemplates.cueMemoryBlock(from: renderedMemory) {
+                sections.append("## Prior Memory Context\n" + wrappedMemory)
+            }
+        }
 
         if let dossier, lastSentDossierTimestamp != dossier.generatedAt {
             var lines = ["Meeting: \(dossier.meetingTitle)"]
@@ -896,7 +1061,8 @@ public actor CallContextStore {
         let snapshot = PersistentCoachCursorSnapshot(
             dossierTimestamp: nextDossierTs,
             findingCount: droppedFindingCount + findings.count,
-            linkCount: referencedLinks.count
+            linkCount: referencedLinks.count,
+            memoryRevision: memoryRevision
         )
         return (sections.joined(separator: "\n\n"), snapshot)
     }
@@ -906,15 +1072,17 @@ public actor CallContextStore {
         let relativeFindingCount = max(0, min(snapshot.findingCount - droppedFindingCount, findings.count))
         lastSentFindingCount = max(lastSentFindingCount, relativeFindingCount)
         lastSentLinkCount = max(lastSentLinkCount, min(snapshot.linkCount, referencedLinks.count))
+        lastSentMemoryRevision = max(lastSentMemoryRevision, min(snapshot.memoryRevision, memoryRevision))
     }
 
     public func resetPersistentCoachCursors() {
         lastSentDossierTimestamp = nil
         lastSentFindingCount = 0
         lastSentLinkCount = 0
+        lastSentMemoryRevision = 0
     }
 
-    /// Returns ONLY newly added dossier, newly completed research findings, and newly discovered links
+    /// Returns ONLY newly added memory, dossier, newly completed research findings, and newly discovered links
     /// since the last persistent Coach turn, advancing cursors immediately.
     public func consumeDeltaContextForPersistentCoach() -> String {
         let (text, snapshot) = peekDeltaContextForPersistentCoach()
@@ -935,6 +1103,12 @@ public actor CallContextStore {
     /// Renders a compact, token-efficient context digest injected into Fast Coach, Research, and Preemptor prompts.
     public func renderContextDigest(maxRecentLines: Int = 35) -> String {
         var sections: [String] = []
+
+        let memoryRaw = renderedMemoryContext(maxChars: 1_550)
+        if !memoryRaw.isEmpty,
+           let wrappedMemory = PromptTemplates.cueMemoryBlock(from: memoryRaw, maxChars: 1_800) {
+            sections.append("## Cross-Call Memory\n" + wrappedMemory)
+        }
 
         if let dossier {
             var lines = ["Meeting: \(dossier.meetingTitle)"]
@@ -1430,6 +1604,121 @@ public actor CallContextStore {
         let unmatchedFindingTokens = findingTextSig.tokens.subtracting(exactOverlap)
         for qTok in unmatchedQueryTokens {
             if unmatchedFindingTokens.contains(where: { areEntityTokensMatching(qTok, $0) }) {
+                score += 4
+            }
+        }
+
+        return score
+    }
+
+    private static func normalizeMemoryEntityKey(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private func renderWorkerMemoryContext(forQuery query: String, maxChars: Int) -> String {
+        guard maxChars > 0 else { return "" }
+        guard !memoryHotContext.isEmpty || !memoryEntityBlocks.isEmpty else { return "" }
+
+        let querySig = Self.querySignature(for: query)
+        let scored = memoryEntityBlocks.enumerated().map { index, entry in
+            (
+                index: index,
+                entry: entry,
+                score: Self.memoryEntityRelevanceScore(key: entry.key, block: entry.block, against: querySig)
+            )
+        }
+        let matched = scored
+            .filter { $0.score > 0 }
+            .sorted { lhs, rhs in
+                if lhs.score != rhs.score {
+                    return lhs.score > rhs.score
+                }
+                return lhs.index < rhs.index
+            }
+            .map(\.entry)
+        let unmatched = scored
+            .filter { $0.score == 0 }
+            .sorted { $0.index < $1.index }
+            .map(\.entry)
+
+        var parts: [String] = []
+        var usedChars = 0
+        let separatorCost = 2
+
+        if !matched.isEmpty {
+            let reservedHot = memoryHotContext.isEmpty ? 0 : min(memoryHotContext.count, min(360, maxChars / 3))
+            let entityBudget = max(0, maxChars - (reservedHot > 0 ? reservedHot + separatorCost : 0))
+
+            for entry in matched {
+                let prefixCost = parts.isEmpty ? 0 : separatorCost
+                let available = entityBudget - usedChars - prefixCost
+                guard available > 24 else { break }
+                let bounded = Self.truncatePreservingNewlines(entry.block, maxChars: available)
+                parts.append(bounded)
+                usedChars += prefixCost + bounded.count
+            }
+
+            if !memoryHotContext.isEmpty {
+                let prefixCost = parts.isEmpty ? 0 : separatorCost
+                let remaining = maxChars - usedChars - prefixCost
+                if remaining > 24 {
+                    let boundedHot = Self.truncatePreservingNewlines(memoryHotContext, maxChars: remaining)
+                    parts.append(boundedHot)
+                    usedChars += prefixCost + boundedHot.count
+                }
+            }
+        } else {
+            if !memoryHotContext.isEmpty {
+                let hotLimit = unmatched.isEmpty ? maxChars : min(memoryHotContext.count, (maxChars * 2) / 3)
+                let boundedHot = Self.truncatePreservingNewlines(memoryHotContext, maxChars: hotLimit)
+                parts.append(boundedHot)
+                usedChars += boundedHot.count
+            }
+
+            for entry in unmatched {
+                let prefixCost = parts.isEmpty ? 0 : separatorCost
+                let available = maxChars - usedChars - prefixCost
+                guard available > 80 else { break }
+                let bounded = Self.truncatePreservingNewlines(entry.block, maxChars: available)
+                parts.append(bounded)
+                usedChars += prefixCost + bounded.count
+            }
+        }
+
+        return Self.truncatePreservingNewlines(parts.joined(separator: "\n\n"), maxChars: maxChars)
+    }
+
+    private static func memoryEntityRelevanceScore(
+        key: String,
+        block: String,
+        against querySig: QuerySignature
+    ) -> Int {
+        guard !querySig.tokens.isEmpty else { return 0 }
+
+        var score = 0
+        let cleanedKey = key
+            .replacingOccurrences(of: "/", with: " ")
+            .replacingOccurrences(of: "-", with: " ")
+            .replacingOccurrences(of: "_", with: " ")
+        let keySig = querySignature(for: cleanedKey)
+        if !keySig.tokens.isEmpty && areSignaturesOverlapping(querySig, keySig) {
+            score += 100
+        }
+        score += querySig.tokens.intersection(keySig.tokens).count * 15
+
+        let blockSample = String(block.prefix(500))
+        let blockSig = querySignature(for: blockSample)
+        if !querySig.entities.isEmpty && !blockSig.entities.isEmpty {
+            score += countMatchedEntities(querySig.entities, blockSig.entities) * 25
+        }
+
+        let exactOverlap = querySig.tokens.intersection(blockSig.tokens)
+        score += exactOverlap.count * 6
+
+        let unmatchedQueryTokens = querySig.tokens.subtracting(exactOverlap)
+        let candidateTokens = keySig.tokens.union(blockSig.tokens).subtracting(exactOverlap)
+        for qTok in unmatchedQueryTokens {
+            if candidateTokens.contains(where: { areEntityTokensMatching(qTok, $0) }) {
                 score += 4
             }
         }
