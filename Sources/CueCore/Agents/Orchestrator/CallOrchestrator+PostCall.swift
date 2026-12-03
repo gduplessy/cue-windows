@@ -4,7 +4,12 @@ import Foundation
 
 extension CallOrchestrator {
     /// Generates an executive summary via the configured backend and writes a Markdown report to disk.
-    func generatePostCallSummaryAndExport(startedAt start: Date, endedAt end: Date) async {
+    func generatePostCallSummaryAndExport(
+        startedAt start: Date,
+        endedAt end: Date,
+        autoEndReason: CallEndReason? = nil,
+        existingPath: String? = nil
+    ) async {
         let allSegments = await contextStore.allSegments()
         let currentDossier = await contextStore.currentDossier()
         let digest = await contextStore.renderContextDigest(maxRecentLines: 50)
@@ -62,7 +67,8 @@ extension CallOrchestrator {
                 tips: tips,
                 referencedLinks: allLinks,
                 segments: allSegments,
-                exportDirectory: currentSettings.exportDirectory
+                exportDirectory: currentSettings.exportDirectory,
+                existingPath: existingPath
             )
             lastReport = PostCallReport(
                 title: summaryTitle,
@@ -71,8 +77,11 @@ extension CallOrchestrator {
                 summary: summaryText,
                 keyDecisions: decisions,
                 actionItems: actions,
-                markdownPath: mdPath
+                markdownPath: mdPath,
+                autoEndReasonLabel: autoEndReason?.badgeLabel
             )
+            resumableMarkdownPath = mdPath
+            resumableEndedAt = nowProvider()
         } catch {
             errorMessage = "Export failed: \(error.localizedDescription)"
         }
@@ -115,6 +124,9 @@ extension CallOrchestrator {
             report.syncedWithAgent = true
             report.syncOutput = response.text
             lastReport = report
+            resumableMarkdownPath = nil
+            resumableEndedAt = nil
+            activeExportPath = nil
         } catch {
             errorMessage = "Post-call sync failed: \(error.localizedDescription)"
         }

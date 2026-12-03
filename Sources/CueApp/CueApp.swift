@@ -37,13 +37,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMainMenu()
-        orchestrator.onSessionStateChanged = { [weak self] newState in
+        setupOrchestratorCallbacks()
+        hudController.onPanelHidden = { [weak self] in
             guard let self else { return }
-            self.callDetector.setCueSessionActive(newState != .idle)
-            if newState != .idle {
-                self.detectedCallState.activeCall = nil
-                self.bannerController.dismiss()
-            }
+            self.syncAutoEndBanner(for: self.orchestrator.pendingAutoEnd)
         }
         setupMenuBar()
         releaseUpdater.onStateChanged = { [weak self] state in
@@ -55,10 +52,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         scheduleBackgroundUpdateCheckIfNeeded()
     }
 
+    private func setupOrchestratorCallbacks() {
+        orchestrator.onSessionStateChanged = { [weak self] newState in
+            guard let self else { return }
+            if newState == .idle {
+                self.callDetector.setMode(.idleDiscovery)
+                self.bannerController.dismissAutoEndCountdown()
+            } else {
+                self.detectedCallState.activeCall = nil
+                self.bannerController.dismissCallDetected()
+                if newState == .starting || self.callDetector.mode == .idleDiscovery {
+                    self.callDetector.setMode(.activeMonitoring(trackedFamilyKey: self.orchestrator.trackedFamilyKey))
+                }
+            }
+            self.syncCallDetectorPolling()
+        }
+
+        orchestrator.onTrackedFamilyChanged = { [weak self] familyKey in
+            self?.callDetector.bindTrackedFamily(familyKey)
+        }
+
+        orchestrator.onPendingAutoEndChanged = { [weak self] pending in
+            self?.syncAutoEndBanner(for: pending)
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         CueLogger.shared.info("app", "Terminating Cue — stopping call detector and managed child processes")
         startupUpdateTask?.cancel()
         startupUpdateTask = nil
+        hudController.onPanelHidden = nil
+        orchestrator.onPendingAutoEndChanged = nil
         callDetector.stop()
         detectedCallState.activeCall = nil
         bannerController.dismiss()
@@ -242,25 +266,123 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         callDetector.onCallEnded = { [weak self] in
             self?.detectedCallState.activeCall = nil
-            self?.bannerController.dismiss()
+            self?.bannerController.dismissCallDetected()
         }
 
-        callDetector.start()
+        callDetector.onMonitoringSnapshot = { [weak self] snapshot in
+            self?.orchestrator.handleCallMonitoringSnapshot(snapshot)
+        }
+
+        callDetector.onTrackedAppTerminated = { [weak self] familyKey in
+            self?.orchestrator.handleTrackedAppTerminated(familyKey)
+        }
+
+        callDetector.onSystemWillSleep = { [weak self] date in
+            self?.orchestrator.handleSystemWillSleep(at: date)
+        }
+
+        callDetector.onSystemDidWake = { [weak self] date, sleepDuration in
+            self?.orchestrator.handleSystemDidWake(at: date, sleepDuration: sleepDuration)
+        }
+
+        callDetector.setMode(.idleDiscovery)
+        syncCallDetectorPolling()
+    }
+
+    private func syncCallDetectorPolling() {
+        let settings = settingsStore.settings
+        let shouldPoll = orchestrator.state == .idle
+            ? settings.autoDetectCalls
+            : settings.autoEndCalls
+        if shouldPoll {
+            callDetector.start()
+        } else {
+            callDetector.stop()
+            if orchestrator.state == .idle {
+                detectedCallState.activeCall = nil
+                bannerController.dismissCallDetected()
+            }
+        }
+    }
+
+    private func syncAutoEndBanner(for pending: PendingAutoEnd?) {
+        guard let pending, !hudController.isVisible else {
+            bannerController.dismissAutoEndCountdown()
+            return
+        }
+        bannerController.showAutoEndCountdown(
+            pending,
+            stealth: settingsStore.settings.stealthModeEnabled,
+            onKeepListening: { [weak self] in
+                self?.orchestrator.keepListening()
+            },
+            onEndNow: { [weak self] in
+                guard let self else { return }
+                self.bannerController.dismissAutoEndCountdown()
+                Task {
+                    await self.orchestrator.confirmAutoEndNow()
+                }
+            }
+        )
+    }
+
+    private func handleStealthChanged(_ stealth: Bool) {
+        hudController.updateStealth(stealth)
+        bannerController.updateStealth(stealth)
+    }
+
+    private func handleAutoDetectCallsChanged(_ enabled: Bool) {
+        syncCallDetectorPolling()
+    }
+
+    private func handleAutoEndCallsChanged(_ enabled: Bool) {
+        orchestrator.handleAutoEndSettingChanged(enabled)
+        syncCallDetectorPolling()
     }
 
     private func startSession(for detected: DetectedCall) {
         detectedCallState.activeCall = nil
         bannerController.dismiss()
         showHUD()
-        callDetector.setCueSessionActive(true)
         Task {
-            await orchestrator.startSession(callLabel: detected.appName, enableAudioCapture: true)
+            await orchestrator.startSession(
+                callLabel: detected.appName,
+                origin: .from(detected),
+                enableAudioCapture: true
+            )
+        }
+    }
+
+    private func startManualOrDetectedSession() {
+        if let active = detectedCallState.activeCall {
+            startSession(for: active)
+            return
+        }
+        detectedCallState.activeCall = nil
+        bannerController.dismiss()
+        showHUD()
+        Task {
+            await orchestrator.startSession(
+                callLabel: "Live Call",
+                origin: .manual,
+                enableAudioCapture: true
+            )
+        }
+    }
+
+    private func stopActiveSession() {
+        Task {
+            if orchestrator.pendingAutoEnd != nil {
+                await orchestrator.confirmAutoEndNow()
+            } else {
+                await orchestrator.stopSessionAndExport()
+            }
         }
     }
 
     private func dismissDetectedCall() {
         detectedCallState.activeCall = nil
-        bannerController.dismiss()
+        bannerController.dismissCallDetected()
         callDetector.dismissCurrentDetection()
     }
 
@@ -271,7 +393,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 settingsStore: settingsStore,
                 detectedCallState: detectedCallState,
                 onToggleStealth: { [weak self] stealth in
-                    self?.hudController.updateStealth(stealth)
+                    self?.handleStealthChanged(stealth)
                 },
                 onOpenSettings: { [weak self] in
                     self?.handleOpenSettings()
@@ -284,9 +406,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 onCloseHUD: { [weak self] in
                     self?.hudController.hide()
+                },
+                onStartListening: { [weak self] in
+                    self?.startManualOrDetectedSession()
+                },
+                onStopListening: { [weak self] in
+                    self?.stopActiveSession()
                 }
             )
         }
+        bannerController.dismissAutoEndCountdown()
     }
 
     @objc private func handleShowHUD() {
@@ -294,20 +423,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func handleStartLive() {
-        showHUD()
-        detectedCallState.activeCall = nil
-        bannerController.dismiss()
-        callDetector.setCueSessionActive(true)
-        Task {
-            await orchestrator.startSession(callLabel: "Live Call", enableAudioCapture: true)
-        }
+        startManualOrDetectedSession()
     }
 
     @objc private func handleStopCall() {
-        callDetector.setCueSessionActive(false)
-        Task {
-            await orchestrator.stopSessionAndExport()
-        }
+        stopActiveSession()
     }
 
     @objc private func handleClearHUD() {
@@ -353,7 +473,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             settingsStore: settingsStore,
             releaseUpdater: releaseUpdater,
             onStealthChanged: { [weak self] stealth in
-                self?.hudController.updateStealth(stealth)
+                self?.handleStealthChanged(stealth)
+            },
+            onAutoDetectCallsChanged: { [weak self] enabled in
+                self?.handleAutoDetectCallsChanged(enabled)
+            },
+            onAutoEndCallsChanged: { [weak self] enabled in
+                self?.handleAutoEndCallsChanged(enabled)
             }
         ))
         NSApp.activate(ignoringOtherApps: true)

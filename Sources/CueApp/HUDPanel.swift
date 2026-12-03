@@ -1,5 +1,6 @@
 import AppKit
 import CueCore
+import Observation
 import SwiftUI
 
 final class StealthFloatingPanel: NSPanel {
@@ -12,6 +13,8 @@ final class StealthFloatingPanel: NSPanel {
 final class HUDPanelController {
     private var panel: StealthFloatingPanel?
     nonisolated(unsafe) private var screenChangeObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var closeObserver: NSObjectProtocol?
+    var onPanelHidden: (() -> Void)?
 
     init() {
         screenChangeObserver = NotificationCenter.default.addObserver(
@@ -28,6 +31,9 @@ final class HUDPanelController {
 
     deinit {
         if let observer = screenChangeObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let observer = closeObserver {
             NotificationCenter.default.removeObserver(observer)
         }
     }
@@ -82,10 +88,24 @@ final class HUDPanelController {
 
         panel.orderFrontRegardless()
         self.panel = panel
+
+        if let closeObserver {
+            NotificationCenter.default.removeObserver(closeObserver)
+        }
+        closeObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: panel,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.onPanelHidden?()
+            }
+        }
     }
 
     func hide() {
         panel?.orderOut(nil)
+        onPanelHidden?()
     }
 
     var isVisible: Bool {
@@ -131,10 +151,27 @@ final class HUDPanelController {
     }
 }
 
-/// Manages a compact one-click floating banner when an active video call is detected.
+/// Live observable backing state for the floating hidden-HUD auto-end countdown banner so
+/// `secondsRemaining` updates in place without tearing down or recreating the `NSPanel`.
+@MainActor
+@Observable
+final class AutoEndBannerState {
+    var pending: PendingAutoEnd?
+    var onKeepListening: (() -> Void)?
+    var onEndNow: (() -> Void)?
+}
+
+/// Manages a compact one-click floating banner for call detection and hidden-HUD auto-end countdowns.
 @MainActor
 final class CallBannerController {
+    private enum BannerMode {
+        case callDetected
+        case autoEndCountdown
+    }
+
     private var panel: StealthFloatingPanel?
+    private var activeMode: BannerMode?
+    private let autoEndState = AutoEndBannerState()
 
     func show(
         call: DetectedCall,
@@ -144,6 +181,85 @@ final class CallBannerController {
     ) {
         dismiss()
 
+        let panel = makeBannerPanel(stealth: stealth)
+        let view = CallDetectedBannerView(
+            call: call,
+            onStart: { [weak self] in
+                self?.dismiss()
+                onStart()
+            },
+            onDismiss: { [weak self] in
+                self?.dismiss()
+                onDismiss()
+            }
+        )
+        let hosting = NSHostingView(rootView: view)
+        hosting.wantsLayer = true
+        hosting.layer?.cornerRadius = HUDTheme.panelCornerRadius
+        hosting.layer?.masksToBounds = true
+        panel.contentView = hosting
+        panel.orderFrontRegardless()
+        self.panel = panel
+        self.activeMode = .callDetected
+    }
+
+    func showAutoEndCountdown(
+        _ pending: PendingAutoEnd,
+        stealth: Bool,
+        onKeepListening: @escaping () -> Void,
+        onEndNow: @escaping () -> Void
+    ) {
+        if activeMode == .autoEndCountdown, let panel {
+            autoEndState.pending = pending
+            autoEndState.onKeepListening = onKeepListening
+            autoEndState.onEndNow = onEndNow
+            panel.sharingType = stealth ? .none : .readOnly
+            if !panel.isVisible {
+                panel.orderFrontRegardless()
+            }
+            return
+        }
+
+        dismiss()
+        autoEndState.pending = pending
+        autoEndState.onKeepListening = onKeepListening
+        autoEndState.onEndNow = onEndNow
+
+        let panel = makeBannerPanel(stealth: stealth)
+        let hosting = NSHostingView(rootView: AutoEndCountdownBannerView(state: autoEndState))
+        hosting.wantsLayer = true
+        hosting.layer?.cornerRadius = HUDTheme.panelCornerRadius
+        hosting.layer?.masksToBounds = true
+        panel.contentView = hosting
+        panel.orderFrontRegardless()
+        self.panel = panel
+        self.activeMode = .autoEndCountdown
+    }
+
+    func updateStealth(_ enabled: Bool) {
+        panel?.sharingType = enabled ? .none : .readOnly
+    }
+
+    func dismissCallDetected() {
+        guard activeMode == .callDetected else { return }
+        dismiss()
+    }
+
+    func dismissAutoEndCountdown() {
+        guard activeMode == .autoEndCountdown else { return }
+        dismiss()
+    }
+
+    func dismiss() {
+        panel?.orderOut(nil)
+        panel = nil
+        activeMode = nil
+        autoEndState.pending = nil
+        autoEndState.onKeepListening = nil
+        autoEndState.onEndNow = nil
+    }
+
+    private func makeBannerPanel(stealth: Bool) -> StealthFloatingPanel {
         let visibleFrame = HUDPanelController.bestTargetScreenFrame()
         let width: CGFloat = min(356, max(280, visibleFrame.width - 36))
         let height: CGFloat = 72
@@ -166,30 +282,107 @@ final class CallBannerController {
         panel.hasShadow = true
         panel.hidesOnDeactivate = false
         panel.sharingType = stealth ? .none : .readOnly
-
-        let view = CallDetectedBannerView(
-            call: call,
-            onStart: { [weak self] in
-                self?.dismiss()
-                onStart()
-            },
-            onDismiss: { [weak self] in
-                self?.dismiss()
-                onDismiss()
-            }
-        )
-        let hosting = NSHostingView(rootView: view)
-        hosting.wantsLayer = true
-        hosting.layer?.cornerRadius = HUDTheme.panelCornerRadius
-        hosting.layer?.masksToBounds = true
-        panel.contentView = hosting
-        panel.orderFrontRegardless()
-        self.panel = panel
+        return panel
     }
+}
 
-    func dismiss() {
-        panel?.orderOut(nil)
-        panel = nil
+struct AutoEndCountdownBannerView: View {
+    let state: AutoEndBannerState
+
+    @State private var isHoveringKeep = false
+    @State private var isHoveringEnd = false
+    @State private var pulse = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                Circle()
+                    .stroke(HUDTheme.amber.opacity(pulse ? 0.0 : 0.45), lineWidth: 1.5)
+                    .frame(width: 9, height: 9)
+                    .scaleEffect(pulse ? 2.1 : 1.0)
+                    .onAppear {
+                        pulse = false
+                        withAnimation(.easeOut(duration: 1.6).repeatForever(autoreverses: false)) {
+                            pulse = true
+                        }
+                    }
+
+                Circle()
+                    .fill(HUDTheme.amber)
+                    .frame(width: 9, height: 9)
+                    .shadow(color: HUDTheme.amber.opacity(0.55), radius: 3)
+            }
+            .frame(width: 18, height: 18)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(state.pending?.reason.countdownTitle ?? "Call ending")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Text(state.pending?.countdownActionSubtitle ?? "Saving…")
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(HUDTheme.amber)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 4)
+
+            HStack(spacing: 6) {
+                Button(action: { state.onKeepListening?() }) {
+                    Text("Keep")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5.5)
+                        .background(
+                            Capsule()
+                                .fill(Color.white.opacity(isHoveringKeep ? 0.16 : 0.10))
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
+                        )
+                }
+                .buttonStyle(.plain)
+                .contentShape(Capsule())
+                .onHover { isHoveringKeep = $0 }
+                .animation(.snappy(duration: 0.15), value: isHoveringKeep)
+                .help("Keep listening and cancel auto-end")
+
+                Button(action: { state.onEndNow?() }) {
+                    Text("End Now")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(HUDTheme.amber)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5.5)
+                        .background(
+                            Capsule()
+                                .fill(HUDTheme.amber.opacity(isHoveringEnd ? 0.30 : 0.18))
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(HUDTheme.amber.opacity(0.48), lineWidth: 0.75)
+                        )
+                }
+                .buttonStyle(.plain)
+                .contentShape(Capsule())
+                .onHover { isHoveringEnd = $0 }
+                .animation(.snappy(duration: 0.15), value: isHoveringEnd)
+                .help("Stop listening and save call notes now")
+            }
+            .fixedSize()
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(HUDTheme.amber.opacity(0.08))
+        .hudPanelChrome()
     }
 }
 

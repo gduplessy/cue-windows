@@ -2,11 +2,13 @@ import AppKit
 import CueCore
 import SwiftUI
 
-/// Post-call summary card with Markdown export link and one-click `Sync Recap` action.
+/// Post-call summary card with Markdown export link, one-click `Sync Recap`, and optional `Resume` safety net.
 struct HUDPostCallView: View {
     let report: PostCallReport
     let isSyncing: Bool
+    var canResume: Bool = false
     let onSyncRecap: () -> Void
+    var onResume: (() -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -32,6 +34,28 @@ struct HUDPostCallView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.mini)
                 }
+            }
+
+            if let reasonLabel = report.autoEndReasonLabel, !reasonLabel.isEmpty {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(HUDTheme.amber.opacity(0.9))
+                        .frame(width: 5, height: 5)
+                    Text(reasonLabel)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .tracking(0.3)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2.5)
+                .background(HUDTheme.subtleSurface)
+                .clipShape(Capsule())
+                .overlay(
+                    Capsule()
+                        .strokeBorder(HUDTheme.subtleBorder, lineWidth: 0.5)
+                )
             }
 
             Text(report.title)
@@ -70,7 +94,7 @@ struct HUDPostCallView: View {
                 .clipShape(RoundedRectangle(cornerRadius: HUDTheme.innerCornerRadius, style: .continuous))
             }
 
-            HStack {
+            HStack(spacing: 8) {
                 if report.syncedWithAgent {
                     Label("Recap Synced", systemImage: "checkmark.circle.fill")
                         .font(.system(size: 11, weight: .medium))
@@ -90,6 +114,17 @@ struct HUDPostCallView: View {
                     .controlSize(.small)
                     .disabled(isSyncing)
                 }
+
+                if canResume, let onResume {
+                    Button(action: onResume) {
+                        Label("Resume", systemImage: "play.fill")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(isSyncing || report.syncedWithAgent)
+                    .help("Continue listening in this session without losing transcript or notes")
+                }
+
                 Spacer()
             }
 

@@ -6,6 +6,8 @@ extension CallOrchestrator {
     // MARK: - Transcription Handling
 
     func handleTranscriptionUpdate(_ update: TranscriptionUpdate) {
+        guard state == .active, !isPendingAutoFinalize else { return }
+
         let speaker: String
         switch update.channel {
         case .localMic:
@@ -27,6 +29,12 @@ extension CallOrchestrator {
                 isFinal: true,
                 timestamp: update.timestamp
             )
+
+            if pendingAutoEnd != nil {
+                stageTranscriptionSegmentDuringSoftPause(seg)
+                return
+            }
+
             switch TranscriptCleaner.evaluate(incoming: seg, recentHistory: transcript) {
             case .drop(let reason):
                 CueLogger.shared.info("transcript", "Dropped \(seg.channel.rawValue) (\(reason)): \(seg.text.prefix(60))")
@@ -36,6 +44,7 @@ extension CallOrchestrator {
                 CueLogger.shared.info("transcript", "Replaced mic echo \(echoID) with clean remote: \(seg.text.prefix(60))")
                 transcript.removeAll { $0.id == echoID }
                 appendBoundedLiveTranscript(seg)
+                callEndMonitor.recordAcceptedFinalSegment(seg, removedEchoCount: 1)
                 Task { [weak self] in
                     guard let self else { return }
                     await self.contextStore.removeSegment(id: echoID)
@@ -47,6 +56,7 @@ extension CallOrchestrator {
                 CueLogger.shared.info("transcript", "Replaced \(echoIDs.count) mic echo segment(s) with clean remote: \(seg.text.prefix(60))")
                 transcript.removeAll { echoIDSet.contains($0.id) }
                 appendBoundedLiveTranscript(seg)
+                callEndMonitor.recordAcceptedFinalSegment(seg, removedEchoCount: echoIDs.count)
                 Task { [weak self] in
                     guard let self else { return }
                     for echoID in echoIDs {
@@ -57,6 +67,7 @@ extension CallOrchestrator {
                 }
             case .accept:
                 appendBoundedLiveTranscript(seg)
+                callEndMonitor.recordAcceptedFinalSegment(seg)
                 Task { [weak self] in
                     guard let self else { return }
                     await self.contextStore.appendFinalSegment(seg)
@@ -68,6 +79,95 @@ extension CallOrchestrator {
                 volatileLocalText = update.text
             } else {
                 volatileRemoteText = update.text
+            }
+            callEndMonitor.recordVolatileSpeech(
+                channel: update.channel,
+                text: update.text,
+                at: update.timestamp
+            )
+        }
+    }
+
+    private func stageTranscriptionSegmentDuringSoftPause(_ seg: TranscriptSegment) {
+        let committedHistory: [TranscriptSegment]
+        if pendingGraceEchoRemovals.isEmpty {
+            committedHistory = transcript
+        } else {
+            committedHistory = transcript.filter { !pendingGraceEchoRemovals.contains($0.id) }
+        }
+        let evaluationHistory = committedHistory + pendingGraceSegments
+
+        switch TranscriptCleaner.evaluate(incoming: seg, recentHistory: evaluationHistory) {
+        case .drop(let reason):
+            CueLogger.shared.info("transcript", "Dropped \(seg.channel.rawValue) during soft-pause (\(reason)): \(seg.text.prefix(60))")
+            CueLogger.shared.recordMetric(stage: "transcript.drop", fields: ["reason": reason, "channel": seg.channel.rawValue])
+            return
+
+        case .acceptAndRemoveEcho(let echoID):
+            CueLogger.shared.info("transcript", "Staged clean remote replacing mic echo \(echoID) during soft-pause: \(seg.text.prefix(60))")
+            recordStagedEchoRemoval(echoID)
+            pendingGraceSegments.append(seg)
+            callEndMonitor.recordAcceptedFinalSegment(seg, removedEchoCount: 1)
+
+        case .acceptAndRemoveEchoes(let echoIDs):
+            CueLogger.shared.info("transcript", "Staged clean remote replacing \(echoIDs.count) mic echo(es) during soft-pause: \(seg.text.prefix(60))")
+            for echoID in echoIDs {
+                recordStagedEchoRemoval(echoID)
+            }
+            pendingGraceSegments.append(seg)
+            callEndMonitor.recordAcceptedFinalSegment(seg, removedEchoCount: echoIDs.count)
+
+        case .accept:
+            pendingGraceSegments.append(seg)
+            callEndMonitor.recordAcceptedFinalSegment(seg)
+        }
+    }
+
+    private func recordStagedEchoRemoval(_ echoID: UUID) {
+        if let stagedIdx = pendingGraceSegments.firstIndex(where: { $0.id == echoID }) {
+            pendingGraceSegments.remove(at: stagedIdx)
+        } else {
+            pendingGraceEchoRemovals.insert(echoID)
+        }
+    }
+
+    /// Cancels `pendingAutoEnd`, applies any deferred echo removals, and flushes all staged grace segments
+    /// into `transcript` and `contextStore` with zero lost words before resuming normal coach triggers.
+    internal func cancelPendingAutoEndAndFlushGraceBuffer() {
+        let wasPending = pendingAutoEnd != nil
+        let echoRemovals = pendingGraceEchoRemovals
+        let stagedSegments = pendingGraceSegments
+
+        pendingAutoEnd = nil
+        pendingGraceEchoRemovals.removeAll()
+        pendingGraceSegments.removeAll()
+
+        if wasPending {
+            onPendingAutoEndChanged?(nil)
+        }
+
+        guard state == .active else { return }
+
+        if !echoRemovals.isEmpty {
+            transcript.removeAll { echoRemovals.contains($0.id) }
+        }
+        for seg in stagedSegments {
+            appendBoundedLiveTranscript(seg)
+        }
+
+        if !echoRemovals.isEmpty || !stagedSegments.isEmpty {
+            Task { [weak self] in
+                guard let self else { return }
+                for echoID in echoRemovals {
+                    await self.contextStore.removeSegment(id: echoID)
+                }
+                for seg in stagedSegments {
+                    await self.contextStore.appendFinalSegment(seg)
+                }
+                guard self.state == .active, self.pendingAutoEnd == nil else { return }
+                for seg in stagedSegments {
+                    self.scheduleEventDrivenPipeline(for: seg)
+                }
             }
         }
     }
@@ -86,7 +186,7 @@ extension CallOrchestrator {
     /// - Wider batch window (`max(5.0, coachIntervalSeconds)`) when only the local user is monologuing
     ///   without a `?`, so warm Haiku evaluates complete thoughts instead of 2-second fragments.
     func scheduleEventDrivenPipeline(for segment: TranscriptSegment) {
-        guard state == .active else { return }
+        guard state == .active, pendingAutoEnd == nil else { return }
 
         let isRemote = segment.channel == .remoteSystem
         let hasQuestionMark = segment.text.contains("?")
@@ -156,14 +256,14 @@ extension CallOrchestrator {
 
     func runCoachTurnIfNeeded() async {
         // Single synchronous re-entrancy guard BEFORE any await prevents concurrent debounce + sweep collisions
-        guard state == .active, !isPipelineTurnActive else { return }
+        guard state == .active, pendingAutoEnd == nil, !isPipelineTurnActive else { return }
         isPipelineTurnActive = true
         defer {
             isPipelineTurnActive = false
             isExtractingIntents = false
             isCoachingTurnActive = false
             lastPipelineRunAt = Date()
-            if state == .active && pendingRerunAfterCoach {
+            if state == .active && pendingAutoEnd == nil && pendingRerunAfterCoach {
                 pendingRerunAfterCoach = false
                 Task { @MainActor [weak self] in
                     await self?.runCoachTurnIfNeeded()
@@ -174,6 +274,10 @@ extension CallOrchestrator {
         let previousCursor = await contextStore.currentCoachedSegmentCount()
         let (delta, tail) = await contextStore.consumeTranscriptDeltaForCoach()
         guard state == .active, !Task.isCancelled, !delta.isEmpty else { return }
+        guard pendingAutoEnd == nil else {
+            await contextStore.rollbackTranscriptCursor(to: previousCursor)
+            return
+        }
 
         // Drop pure filler ("yeah", "okay", "uh-huh") before touching any LLM
         guard HeuristicSpeechTrigger.isSubstantive(delta) else {
@@ -201,8 +305,12 @@ extension CallOrchestrator {
             )
             isExtractingIntents = false
 
-            // Re-check session state after async extraction so shutdown never leaks workers or cold turns
+            // Re-check session state after async extraction so shutdown/soft-pause never leaks workers or cold turns
             guard state == .active, !Task.isCancelled else { return }
+            guard pendingAutoEnd == nil else {
+                await contextStore.rollbackTranscriptCursor(to: previousCursor)
+                return
+            }
 
             if let extraction {
                 let researchIntents = extraction.intents.filter(\.needsResearch)
@@ -229,6 +337,10 @@ extension CallOrchestrator {
         }
 
         guard state == .active, !Task.isCancelled else { return }
+        guard pendingAutoEnd == nil else {
+            await contextStore.rollbackTranscriptCursor(to: previousCursor)
+            return
+        }
 
         // TIER 1: Warm Persistent Fast Coach / Answerer (~0.9-1.5s on claude-haiku-4-5)
         isCoachingTurnActive = true
@@ -236,40 +348,35 @@ extension CallOrchestrator {
         do {
             let singleChannelRoomAudio = await contextStore.isSingleChannelMicOnly()
             let activeCardsIndex = await contextStore.renderActiveCardsIndex()
+            guard state == .active, !Task.isCancelled else { return }
+            guard pendingAutoEnd == nil else {
+                await contextStore.rollbackTranscriptCursor(to: previousCursor)
+                return
+            }
+
             let rawText: String
             if let persistent = persistentCoachSession, currentSettings.backendChoice != .codexOnly {
                 let genBefore = await persistent.currentGeneration()
-                let needsFresh = await persistent.needsFreshContext()
-                    || (genBefore != lastCoachProcessGeneration && lastCoachProcessGeneration != 0)
-                if needsFresh {
-                    // Persistent subprocess is freshly recycled or restarted -> re-seed full context cleanly
-                    await contextStore.resetPersistentCoachCursors()
-                    if lastCoachProcessGeneration != 0 {
-                        CueLogger.shared.info("coach", "Seeding fresh context into persistent coach session (genBefore=\(genBefore))")
-                    }
-                }
-                let (deltaContext, cursorSnapshot) = await contextStore.peekDeltaContextForPersistentCoach()
-                var newContextUpdates = deltaContext
-                if needsFresh && !tail.isEmpty {
-                    let tailText = tail.map(\.formattedLine).joined(separator: "\n")
-                    let tailSection = "## Recent Transcript\n\(tailText)"
-                    newContextUpdates = newContextUpdates.isEmpty
-                        ? tailSection
-                        : "\(newContextUpdates)\n\n\(tailSection)"
-                }
+                let needsFreshFromProcess = await persistent.needsFreshContext()
+                let prepared = await preparePersistentCoachContextUpdate(
+                    needsFreshFromProcess: needsFreshFromProcess,
+                    genBefore: genBefore,
+                    tail: tail
+                )
                 let prompt = PromptTemplates.fastCoachDeltaTurnPrompt(
-                    newContextUpdates: newContextUpdates,
+                    newContextUpdates: prepared.newContextUpdates,
                     newDelta: delta,
                     extractedFocus: quickFocusForTier1,
                     singleChannelRoomAudio: singleChannelRoomAudio,
                     activeCardsIndex: activeCardsIndex
                 )
                 rawText = try await persistent.sendTurn(prompt, timeoutSeconds: 25)
+                forceCoachContextReseed = false
                 let genAfter = await persistent.currentGeneration()
                 lastCoachProcessGeneration = genAfter
                 // Commit context delta cursor when this turn delivered context to the active process generation
-                if needsFresh || genAfter == genBefore || genBefore == 0 {
-                    await contextStore.commitPersistentCoachCursor(cursorSnapshot)
+                if prepared.needsFresh || genAfter == genBefore || genBefore == 0 {
+                    await contextStore.commitPersistentCoachCursor(prepared.cursorSnapshot)
                 } else {
                     await contextStore.resetPersistentCoachCursors()
                 }
@@ -301,6 +408,7 @@ extension CallOrchestrator {
                     includeUserSkills: false
                 )
                 rawText = try await backend.run(req, onStatus: nil).text
+                forceCoachContextReseed = false
             }
 
             guard state == .active, !Task.isCancelled else { return }
@@ -360,14 +468,16 @@ extension CallOrchestrator {
                 }
             }
 
-            for req in (parsed.researchRequests ?? []).prefix(2) {
-                dispatchResearchWorker(
-                    query: req.query,
-                    reason: req.reason ?? "Mentioned in conversation",
-                    targetCardID: req.targetCardID,
-                    topicKey: req.topicKey,
-                    triggeredByUtteranceAt: newestUtteranceTime
-                )
+            if pendingAutoEnd == nil {
+                for req in (parsed.researchRequests ?? []).prefix(2) {
+                    dispatchResearchWorker(
+                        query: req.query,
+                        reason: req.reason ?? "Mentioned in conversation",
+                        targetCardID: req.targetCardID,
+                        topicKey: req.topicKey,
+                        triggeredByUtteranceAt: newestUtteranceTime
+                    )
+                }
             }
         } catch {
             // Roll back transcript cursor on transient error so speech isn't silently lost
@@ -376,6 +486,40 @@ extension CallOrchestrator {
             }
             CueLogger.shared.warn("coach", "Turn error: \(error.localizedDescription)")
         }
+    }
+
+    /// Computes whether the persistent Fast Coach subprocess needs a full context re-seed (including after
+    /// `resumeLastSession()` where `prewarm()` may already have started the subprocess before turn 1)
+    /// and prepares the delta context block + cursor snapshot.
+    internal func preparePersistentCoachContextUpdate(
+        needsFreshFromProcess: Bool,
+        genBefore: UInt64,
+        tail: [TranscriptSegment]
+    ) async -> (needsFresh: Bool, newContextUpdates: String, cursorSnapshot: CallContextStore.PersistentCoachCursorSnapshot) {
+        let forcedReseed = forceCoachContextReseed
+        let needsFresh = forcedReseed
+            || needsFreshFromProcess
+            || (genBefore != lastCoachProcessGeneration && lastCoachProcessGeneration != 0)
+        if needsFresh {
+            // Persistent subprocess is freshly recycled, restarted, or resumed -> re-seed full context cleanly
+            await contextStore.resetPersistentCoachCursors()
+            if lastCoachProcessGeneration != 0 || forcedReseed {
+                CueLogger.shared.info(
+                    "coach",
+                    "Seeding fresh context into persistent coach session (genBefore=\(genBefore), forcedReseed=\(forcedReseed))"
+                )
+            }
+        }
+        let (deltaContext, cursorSnapshot) = await contextStore.peekDeltaContextForPersistentCoach()
+        var newContextUpdates = deltaContext
+        if needsFresh && !tail.isEmpty {
+            let tailText = tail.map(\.formattedLine).joined(separator: "\n")
+            let tailSection = "## Recent Transcript\n\(tailText)"
+            newContextUpdates = newContextUpdates.isEmpty
+                ? tailSection
+                : "\(newContextUpdates)\n\n\(tailSection)"
+        }
+        return (needsFresh, newContextUpdates, cursorSnapshot)
     }
 
     // MARK: - Workstream 4: Preemption Strategist
@@ -394,9 +538,9 @@ extension CallOrchestrator {
     }
 
     func runPreemptorTurn() async {
-        guard state == .active, !isPreempting else { return }
+        guard state == .active, pendingAutoEnd == nil, !isPreempting else { return }
         let segCount = await contextStore.substantiveSegmentCount()
-        guard state == .active else { return }
+        guard state == .active, pendingAutoEnd == nil else { return }
         let isFirstRunEligible = preemptedQuestions.isEmpty && segCount >= 1 && segCount > lastPreemptorSegmentCount
         guard isFirstRunEligible || (segCount - lastPreemptorSegmentCount >= 3) else {
             return
@@ -404,6 +548,7 @@ extension CallOrchestrator {
 
         isPreempting = true
         defer { isPreempting = false }
+        let previousSegmentCount = lastPreemptorSegmentCount
         lastPreemptorSegmentCount = segCount
 
         let currentSettings = settingsStore.settings
@@ -411,6 +556,10 @@ extension CallOrchestrator {
         let singleChannelRoomAudio = await contextStore.isSingleChannelMicOnly()
         let activeCardsIndex = await contextStore.renderActiveCardsIndex()
         let currentDossier = await contextStore.currentDossier()
+        guard state == .active, pendingAutoEnd == nil else {
+            lastPreemptorSegmentCount = previousSegmentCount
+            return
+        }
         let activeVocabulary = currentSettings.mergedVocabularyTerms(dossier: currentDossier)
         let backend = makeBackend(for: .preemptor, settings: currentSettings)
 

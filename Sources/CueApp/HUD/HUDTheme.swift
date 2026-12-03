@@ -15,6 +15,8 @@ enum HUDTheme {
     static let horizontalPadding: CGFloat = 12
     static let sectionSpacing: CGFloat = 10
 
+    static let amber = Color(red: 0.98, green: 0.70, blue: 0.16)
+
     static var hairlineColor: Color { Color.white.opacity(0.08) }
     static var subtleSurface: Color { Color.white.opacity(0.055) }
     static var subtleSurfaceHover: Color { Color.white.opacity(0.075) }
@@ -44,12 +46,25 @@ enum HUDTheme {
         }
     }
 
-    static func statusColor(for state: CallSessionState) -> Color {
+    static func statusColor(for state: CallSessionState, isPendingAutoEnd: Bool = false) -> Color {
+        if state == .active && isPendingAutoEnd {
+            return amber
+        }
         switch state {
         case .idle: return .secondary.opacity(0.6)
         case .starting, .finishing: return .orange
         case .active: return .green
         }
+    }
+}
+
+extension PendingAutoEnd {
+    var countdownActionSubtitle: String {
+        let clampedSeconds = max(0, secondsRemaining)
+        if case .switchedToNewCall = reason {
+            return "Switching in \(clampedSeconds)s"
+        }
+        return "Saving in \(clampedSeconds)s"
     }
 }
 

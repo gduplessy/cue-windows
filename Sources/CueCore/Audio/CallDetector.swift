@@ -267,6 +267,7 @@ public final class CallDetector {
     @ObservationIgnored private let nowProvider: @Sendable () -> Date
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var lifecycleGeneration: UInt64 = 0
+    @ObservationIgnored private var pollSnapshotGeneration: UInt64 = 0
     @ObservationIgnored private var isPollInFlight = false
     @ObservationIgnored private var activeCallKey: String?
     @ObservationIgnored private var pendingCallKey: String?
@@ -397,8 +398,10 @@ public final class CallDetector {
         }
 
         let expectedGeneration = lifecycleGeneration
+        let expectedSnapshotGeneration = pollSnapshotGeneration
         let rawSnapshot = await inspector.captureSnapshot()
-        guard lifecycleGeneration == expectedGeneration else { return }
+        guard lifecycleGeneration == expectedGeneration,
+              pollSnapshotGeneration == expectedSnapshotGeneration else { return }
 
         if let cameraHot = rawSnapshot.cameraHot {
             lastKnownCameraHot = cameraHot
@@ -579,6 +582,9 @@ public final class CallDetector {
         }
 
         guard matchesTracked else { return }
+        // Invalidate any in-flight CoreAudio poll started prior to app quit without
+        // stopping `pollTask`, so it cannot deliver a stale `trackedAnyInput == true` snapshot.
+        pollSnapshotGeneration &+= 1
         CueLogger.shared.info("call-detector", "Tracked conferencing app terminated: \(bundleIdentifier) (family=\(trackedFamilyKey))")
         onTrackedAppTerminated?(trackedFamilyKey)
     }

@@ -6,6 +6,8 @@ struct SettingsView: View {
     @Bindable var settingsStore: SettingsStore
     let releaseUpdater: ReleaseUpdater
     let onStealthChanged: (Bool) -> Void
+    var onAutoDetectCallsChanged: (Bool) -> Void = { _ in }
+    var onAutoEndCallsChanged: (Bool) -> Void = { _ in }
 
     @State private var showAdvanced = false
     @State private var isRequestingCalendarAccess = false
@@ -177,10 +179,17 @@ struct SettingsView: View {
 
     private var duringCallsSection: some View {
         Section("During Calls") {
-            Toggle(isOn: binding(\.autoDetectCalls)) {
+            Toggle(isOn: autoDetectCallsBinding) {
                 toggleLabel(
                     title: "Auto-detect video calls",
                     subtitle: "Prompts when a call app uses your mic & audio; ignores dictation apps."
+                )
+            }
+
+            Toggle(isOn: autoEndCallsBinding) {
+                toggleLabel(
+                    title: "Auto-end when call finishes",
+                    subtitle: "Stops listening and saves notes automatically after your call app closes or goes quiet."
                 )
             }
 
@@ -703,6 +712,30 @@ struct SettingsView: View {
         case .needsAttention:
             return "Apple Calendar access denied — enable Cue in System Settings → Privacy & Security → Calendars"
         }
+    }
+
+    private var autoDetectCallsBinding: Binding<Bool> {
+        Binding(
+            get: { settingsStore.settings.autoDetectCalls },
+            set: { newValue in
+                var updated = settingsStore.settings
+                updated.autoDetectCalls = newValue
+                settingsStore.settings = updated
+                onAutoDetectCallsChanged(newValue)
+            }
+        )
+    }
+
+    private var autoEndCallsBinding: Binding<Bool> {
+        Binding(
+            get: { settingsStore.settings.autoEndCalls },
+            set: { newValue in
+                var updated = settingsStore.settings
+                updated.autoEndCalls = newValue
+                settingsStore.settings = updated
+                onAutoEndCallsChanged(newValue)
+            }
+        )
     }
 
     private var stealthBinding: Binding<Bool> {
