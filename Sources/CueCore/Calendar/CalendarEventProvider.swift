@@ -421,6 +421,22 @@ public struct CalendarMeetingContext: Sendable, Equatable {
     }
 }
 
+public struct CalendarFetchResult: Sendable, Equatable {
+    public let status: CalendarAccessStatus
+    public let meeting: CalendarMeetingContext?
+    public let candidateCount: Int
+
+    public init(
+        status: CalendarAccessStatus,
+        meeting: CalendarMeetingContext?,
+        candidateCount: Int
+    ) {
+        self.status = status
+        self.meeting = meeting
+        self.candidateCount = candidateCount
+    }
+}
+
 public final class CalendarEventProvider: @unchecked Sendable {
     public init() {}
 
@@ -506,21 +522,29 @@ public final class CalendarEventProvider: @unchecked Sendable {
         )
     }
 
+    public static func fetchCurrentMeetingWithDiagnostics(
+        now: Date = Date(),
+        requestPermissionIfNeeded: Bool = false
+    ) async -> CalendarFetchResult {
+        var finalStatus = authorizationStatus()
+        if finalStatus == .notDetermined && requestPermissionIfNeeded {
+            let granted = await requestAccess()
+            finalStatus = granted ? .authorized : authorizationStatus()
+        }
+        guard finalStatus == .authorized else {
+            return CalendarFetchResult(status: finalStatus, meeting: nil, candidateCount: 0)
+        }
+
+        let mapped = loadMappedEvents(around: now)
+        let selected = selectBestMeeting(from: mapped, now: now)
+        return CalendarFetchResult(status: .authorized, meeting: selected, candidateCount: mapped.count)
+    }
+
     public static func fetchCurrentMeeting(
         now: Date = Date(),
         requestPermissionIfNeeded: Bool = false
     ) async -> CalendarMeetingContext? {
-        var status = authorizationStatus()
-        if status == .notDetermined && requestPermissionIfNeeded {
-            let granted = await requestAccess()
-            status = granted ? .authorized : authorizationStatus()
-        }
-        guard status == .authorized else {
-            return nil
-        }
-
-        let mapped = loadMappedEvents(around: now)
-        return selectBestMeeting(from: mapped, now: now)
+        await fetchCurrentMeetingWithDiagnostics(now: now, requestPermissionIfNeeded: requestPermissionIfNeeded).meeting
     }
 
     // MARK: - Scoring & EventKit Mapping
