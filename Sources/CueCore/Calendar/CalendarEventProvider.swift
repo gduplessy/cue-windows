@@ -40,6 +40,7 @@ public struct CalendarMeetingContext: Sendable, Equatable {
     public let attendees: [CalendarAttendee]
     public let otherNearbyTitles: [String]
     public let isAllDay: Bool
+    public let hasVideoConferenceLink: Bool
 
     public init(
         title: String,
@@ -51,7 +52,8 @@ public struct CalendarMeetingContext: Sendable, Equatable {
         notes: String? = nil,
         attendees: [CalendarAttendee] = [],
         otherNearbyTitles: [String] = [],
-        isAllDay: Bool = false
+        isAllDay: Bool = false,
+        hasVideoConferenceLink: Bool? = nil
     ) {
         self.title = title
         self.calendarName = calendarName
@@ -63,6 +65,51 @@ public struct CalendarMeetingContext: Sendable, Equatable {
         self.attendees = attendees
         self.otherNearbyTitles = otherNearbyTitles
         self.isAllDay = isAllDay
+        self.hasVideoConferenceLink = hasVideoConferenceLink
+            ?? Self.detectVideoConferenceLink(url: url, location: location, notes: notes)
+    }
+
+    private static let videoConferenceHosts: [String] = [
+        "zoom.us",
+        "meet.google.com",
+        "teams.microsoft",
+        "teams.live.com",
+        "whereby.com",
+        "webex",
+        "cal.com",
+        "facetime"
+    ]
+
+    private static let notesVideoConferenceHosts: [String] = [
+        "zoom.us",
+        "meet.google.com",
+        "teams.microsoft",
+        "teams.live.com",
+        "whereby.com",
+        "webex.com",
+        "cal.com",
+        "facetime.apple.com"
+    ]
+
+    public static func detectVideoConferenceLink(url: URL?, location: String?, notes: String?) -> Bool {
+        let primaryCandidates = [
+            url?.absoluteString.lowercased(),
+            location?.lowercased()
+        ].compactMap { $0 }
+
+        for text in primaryCandidates {
+            if videoConferenceHosts.contains(where: { text.contains($0) }) {
+                return true
+            }
+        }
+
+        if let normalizedNotes = notes?.lowercased(), !normalizedNotes.isEmpty {
+            if notesVideoConferenceHosts.contains(where: { normalizedNotes.contains($0) }) {
+                return true
+            }
+        }
+
+        return false
     }
 
     public var externalAttendees: [CalendarAttendee] {
@@ -518,7 +565,8 @@ public final class CalendarEventProvider: @unchecked Sendable {
             notes: winner.notes,
             attendees: winner.attendees,
             otherNearbyTitles: otherTitles,
-            isAllDay: winner.isAllDay
+            isAllDay: winner.isAllDay,
+            hasVideoConferenceLink: winner.hasVideoConferenceLink
         )
     }
 
@@ -549,16 +597,6 @@ public final class CalendarEventProvider: @unchecked Sendable {
 
     // MARK: - Scoring & EventKit Mapping
 
-    private static let videoConferenceHosts: [String] = [
-        "zoom.us",
-        "meet.google.com",
-        "teams.microsoft",
-        "whereby.com",
-        "webex",
-        "cal.com",
-        "facetime"
-    ]
-
     private static func scoreMeeting(_ candidate: CalendarMeetingContext, now: Date) -> Int {
         var score = 0
 
@@ -583,17 +621,7 @@ public final class CalendarEventProvider: @unchecked Sendable {
     }
 
     private static func hasVideoConferenceLink(_ candidate: CalendarMeetingContext) -> Bool {
-        let candidates = [
-            candidate.url?.absoluteString.lowercased(),
-            candidate.location?.lowercased()
-        ].compactMap { $0 }
-
-        for text in candidates {
-            if videoConferenceHosts.contains(where: { text.contains($0) }) {
-                return true
-            }
-        }
-        return false
+        candidate.hasVideoConferenceLink
     }
 
     private static func loadMappedEvents(around now: Date) -> [CalendarMeetingContext] {

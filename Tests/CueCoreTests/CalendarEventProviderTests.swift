@@ -527,4 +527,65 @@ struct CalendarEventProviderTests {
         #expect(authorizedUnmatched != denied)
         #expect(notDetermined != denied)
     }
+
+    @Test("CalendarMeetingContext.hasVideoConferenceLink detects links across url, location, and notes without false-positiving plain prose")
+    func calendarMeetingHasVideoConferenceLinkDetection() {
+        let tz = TimeZone(identifier: "UTC")!
+        let start = Self.makeDate(hour: 10, minute: 0, timeZone: tz)
+        let end = Self.makeDate(hour: 10, minute: 30, timeZone: tz)
+
+        let plainHold = CalendarMeetingContext(
+            title: "Focus Block",
+            calendarName: "Work",
+            startDate: start,
+            endDate: end,
+            location: "Home Office",
+            notes: "Remember not to mention facetime or webex casually in prose."
+        )
+        #expect(plainHold.hasVideoConferenceLink == false)
+
+        let urlZoom = CalendarMeetingContext(
+            title: "Product Sync",
+            calendarName: "Work",
+            startDate: start,
+            endDate: end,
+            url: URL(string: "https://us02web.zoom.us/j/123456789")
+        )
+        #expect(urlZoom.hasVideoConferenceLink == true)
+
+        let locationMeet = CalendarMeetingContext(
+            title: "Design Review",
+            calendarName: "Work",
+            startDate: start,
+            endDate: end,
+            location: "https://meet.google.com/abc-defg-hij"
+        )
+        #expect(locationMeet.hasVideoConferenceLink == true)
+
+        let notesTeams = CalendarMeetingContext(
+            title: "Partner Intro",
+            calendarName: "Work",
+            startDate: start,
+            endDate: end,
+            notes: "Join here: https://teams.microsoft.com/l/meetup-join/19%3ameeting"
+        )
+        #expect(notesTeams.hasVideoConferenceLink == true)
+
+        // Explicit override is respected and preserved by selectBestMeeting
+        let explicitOverride = CalendarMeetingContext(
+            title: "Custom Video Tool",
+            calendarName: "Work",
+            startDate: start,
+            endDate: end,
+            hasVideoConferenceLink: true
+        )
+        #expect(explicitOverride.hasVideoConferenceLink == true)
+
+        let selected = CalendarEventProvider.selectBestMeeting(
+            from: [plainHold, explicitOverride],
+            now: start.addingTimeInterval(5 * 60)
+        )
+        #expect(selected?.title == "Custom Video Tool")
+        #expect(selected?.hasVideoConferenceLink == true)
+    }
 }

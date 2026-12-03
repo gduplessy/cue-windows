@@ -19,11 +19,57 @@ public struct AudioProcessSnapshot: Sendable, Equatable {
     }
 }
 
+/// Combined Core Audio process list and CoreMediaIO camera snapshot.
+/// Optional fields distinguish transient OS IPC errors (`nil`) from true absence (`[]` / `false`).
+public struct AudioInspectionSnapshot: Sendable, Equatable {
+    public let processes: [AudioProcessSnapshot]?
+    public let cameraHot: Bool?
+
+    public init(processes: [AudioProcessSnapshot]?, cameraHot: Bool?) {
+        self.processes = processes
+        self.cameraHot = cameraHot
+    }
+}
+
+/// Abstraction over Core Audio / CoreMediaIO inspection so `CallDetector` can be tested deterministically.
+public protocol AudioProcessInspecting: Sendable {
+    func captureSnapshot() async -> AudioInspectionSnapshot
+}
+
+/// Production inspector backed by `AudioProcessInspector.captureSnapshotOffMain()`.
+public struct LiveAudioProcessInspector: AudioProcessInspecting, Sendable {
+    public init() {}
+
+    public func captureSnapshot() async -> AudioInspectionSnapshot {
+        await AudioProcessInspector.captureSnapshotOffMain()
+    }
+}
+
 /// Low-level Core Audio and CoreMediaIO hardware/process inspector.
 /// Enumerates active per-process audio objects, filters stale/terminated PIDs,
 /// and handles transient Core Audio property size/object races safely.
 public enum AudioProcessInspector: Sendable {
     private static let maxPropertySizeRetries = 2
+    private static let inspectionQueue = DispatchQueue(label: "com.cueapp.Cue.audioInspection", qos: .utility)
+
+    /// Captures per-process Core Audio activity and CoreMediaIO camera state synchronously.
+    public static func captureSnapshot() -> AudioInspectionSnapshot {
+        AudioInspectionSnapshot(
+            processes: fetchAudioProcessSnapshots(),
+            cameraHot: isAnyCameraRunning()
+        )
+    }
+
+    /// Captures Core Audio process activity and CoreMediaIO camera state off the main actor
+    /// on a dedicated serial utility queue so HAL / CMIO IPC never blocks `@MainActor`.
+    public static func captureSnapshotOffMain() async -> AudioInspectionSnapshot {
+        await withCheckedContinuation { continuation in
+            inspectionQueue.async {
+                let snapshot = captureSnapshot()
+                continuation.resume(returning: snapshot)
+            }
+        }
+    }
 
     /// Returns `true` if the process with `pid` currently exists in the OS process table.
     /// Uses `kill(pid, 0)` so system daemons owned by another user (`EPERM`) still count as alive
@@ -140,11 +186,17 @@ public enum AudioProcessInspector: Sendable {
     }
 
     /// Checks whether any CoreMediaIO camera device is currently streaming.
-    public static func isAnyCameraRunning() -> Bool {
+    /// Returns `nil` when CoreMediaIO reports a transient error so callers can preserve prior state.
+    public static func isAnyCameraRunning() -> Bool? {
         guard let devices = fetchCameraDeviceIDs() else {
+            return nil
+        }
+
+        guard !devices.isEmpty else {
             return false
         }
 
+        var queriedAnyDevice = false
         for device in devices where device != CMIOObjectID(kCMIOObjectUnknown) {
             var runAddress = CMIOObjectPropertyAddress(
                 mSelector: CMIOObjectPropertySelector(kCMIODevicePropertyDeviceIsRunningSomewhere),
@@ -153,7 +205,7 @@ public enum AudioProcessInspector: Sendable {
             )
             var isRunning: UInt32 = 0
             var outUsed: UInt32 = 0
-            if CMIOObjectGetPropertyData(
+            let status = CMIOObjectGetPropertyData(
                 device,
                 &runAddress,
                 0,
@@ -161,11 +213,15 @@ public enum AudioProcessInspector: Sendable {
                 UInt32(MemoryLayout<UInt32>.size),
                 &outUsed,
                 &isRunning
-            ) == noErr, isRunning != 0 {
-                return true
+            )
+            if status == noErr {
+                queriedAnyDevice = true
+                if isRunning != 0 {
+                    return true
+                }
             }
         }
-        return false
+        return queriedAnyDevice ? false : nil
     }
 
     // MARK: - Private Core Audio / CoreMediaIO Helpers

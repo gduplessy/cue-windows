@@ -14,20 +14,46 @@ public enum CallExporter {
         tips: [TipCard],
         referencedLinks: [CardLink] = [],
         segments: [TranscriptSegment],
-        exportDirectory: String
+        exportDirectory: String,
+        existingPath: String? = nil
     ) throws -> String {
-        let expandedDir = (exportDirectory as NSString).expandingTildeInPath
-        try FileManager.default.createDirectory(atPath: expandedDir, withIntermediateDirectories: true)
-
         let displayTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedTitle = displayTitle.isEmpty ? "Call Notes" : displayTitle
 
-        let dateFmt = DateFormatter()
-        dateFmt.locale = Locale(identifier: "en_US_POSIX")
-        dateFmt.dateFormat = "yyyy-MM-dd HH-mm"
-        let safeTitle = sanitizeFilename(resolvedTitle)
-        let baseName = "\(dateFmt.string(from: startedAt)) - \(safeTitle)"
-        let fullPath = uniqueFilePath(in: expandedDir, baseName: baseName, fileExtension: "md")
+        let fullPath: String
+        if let rawExisting = existingPath?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawExisting.isEmpty
+        {
+            let expandedExisting = (rawExisting as NSString).expandingTildeInPath
+            var isDir: ObjCBool = false
+            let existsAsDirectory = FileManager.default.fileExists(atPath: expandedExisting, isDirectory: &isDir) && isDir.boolValue
+            if !existsAsDirectory && !expandedExisting.hasSuffix("/") {
+                let parentDir = (expandedExisting as NSString).deletingLastPathComponent
+                if !parentDir.isEmpty {
+                    try FileManager.default.createDirectory(atPath: parentDir, withIntermediateDirectories: true)
+                }
+                fullPath = expandedExisting
+            } else {
+                let expandedDir = (exportDirectory as NSString).expandingTildeInPath
+                try FileManager.default.createDirectory(atPath: expandedDir, withIntermediateDirectories: true)
+                let dateFmt = DateFormatter()
+                dateFmt.locale = Locale(identifier: "en_US_POSIX")
+                dateFmt.dateFormat = "yyyy-MM-dd HH-mm"
+                let safeTitle = sanitizeFilename(resolvedTitle)
+                let baseName = "\(dateFmt.string(from: startedAt)) - \(safeTitle)"
+                fullPath = uniqueFilePath(in: expandedDir, baseName: baseName, fileExtension: "md")
+            }
+        } else {
+            let expandedDir = (exportDirectory as NSString).expandingTildeInPath
+            try FileManager.default.createDirectory(atPath: expandedDir, withIntermediateDirectories: true)
+
+            let dateFmt = DateFormatter()
+            dateFmt.locale = Locale(identifier: "en_US_POSIX")
+            dateFmt.dateFormat = "yyyy-MM-dd HH-mm"
+            let safeTitle = sanitizeFilename(resolvedTitle)
+            let baseName = "\(dateFmt.string(from: startedAt)) - \(safeTitle)"
+            fullPath = uniqueFilePath(in: expandedDir, baseName: baseName, fileExtension: "md")
+        }
 
         let iso = ISO8601DateFormatter()
         var md: [String] = [

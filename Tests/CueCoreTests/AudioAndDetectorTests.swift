@@ -321,6 +321,208 @@ struct AudioAndDetectorTests {
         #expect(CallDetector.evaluateActiveCall(processes: obsRecording, cameraHot: true) == nil)
     }
 
+    private final class StubAudioProcessInspector: AudioProcessInspecting, @unchecked Sendable {
+        private let lock = NSLock()
+        private var currentSnapshot: AudioInspectionSnapshot
+
+        init(snapshot: AudioInspectionSnapshot = AudioInspectionSnapshot(processes: [], cameraHot: false)) {
+            self.currentSnapshot = snapshot
+        }
+
+        func setSnapshot(_ snapshot: AudioInspectionSnapshot) {
+            lock.withLock {
+                self.currentSnapshot = snapshot
+            }
+        }
+
+        func captureSnapshot() async -> AudioInspectionSnapshot {
+            lock.withLock { currentSnapshot }
+        }
+    }
+
+    private final class MutableClock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var current: Date
+
+        init(_ start: Date) {
+            self.current = start
+        }
+
+        func now() -> Date {
+            lock.withLock { current }
+        }
+
+        func advance(by seconds: TimeInterval) {
+            lock.withLock {
+                current = current.addingTimeInterval(seconds)
+            }
+        }
+    }
+
+    @Test("CallDetector activeMonitoring emits snapshots, clears stale activeCallKey across mode transitions, and supports late-binding")
+    @MainActor
+    func callDetectorActiveMonitoringModesAndLateBinding() async {
+        let clock = MutableClock(Date(timeIntervalSince1970: 1_700_000_000))
+        let stub = StubAudioProcessInspector()
+        let detector = CallDetector(inspector: stub, pollIntervalSeconds: 2.0, nowProvider: { clock.now() })
+
+        var detectedCalls: [DetectedCall] = []
+        var monitoringSnapshots: [ActiveCallMonitoringSnapshot] = []
+        detector.onCallDetected = { detectedCalls.append($0) }
+        detector.onMonitoringSnapshot = { monitoringSnapshots.append($0) }
+
+        let zoomActive = [
+            AudioProcessSnapshot(pid: 901, bundleID: "us.zoom.xos", isRunningInput: true, isRunningOutput: true),
+            AudioProcessSnapshot(pid: 999, bundleID: "com.cueapp.Cue", isRunningInput: true, isRunningOutput: true)
+        ]
+        stub.setSnapshot(AudioInspectionSnapshot(processes: zoomActive, cameraHot: true))
+
+        // Idle discovery requires 2 consecutive polls to trigger
+        await detector.pollOnce()
+        #expect(detectedCalls.isEmpty)
+        await detector.pollOnce()
+        #expect(detectedCalls.count == 1)
+        #expect(detectedCalls.first?.bundleID == "us.zoom.xos")
+        #expect(detector.detectedCall?.bundleID == "us.zoom.xos")
+
+        // Entering activeMonitoring keeps polling alive, clears detectedCall & stale activeCallKey, and emits monitoring snapshots
+        detector.setMode(.activeMonitoring(trackedFamilyKey: "us.zoom.xos"))
+        #expect(detector.detectedCall == nil)
+        #expect(detector.mode == .activeMonitoring(trackedFamilyKey: "us.zoom.xos"))
+
+        await detector.pollOnce()
+        #expect(detectedCalls.count == 1) // Must not fire call-start discovery while activeMonitoring
+        #expect(monitoringSnapshots.count == 1)
+        #expect(monitoringSnapshots[0].trackedFamilyKey == "us.zoom.xos")
+        #expect(monitoringSnapshots[0].trackedFamilyName == "Zoom")
+        #expect(monitoringSnapshots[0].trackedFamilyIsDedicated == true)
+        #expect(monitoringSnapshots[0].trackedAnyInput == true)
+        #expect(monitoringSnapshots[0].trackedAnyOutput == true)
+        #expect(monitoringSnapshots[0].cameraHot == true)
+        #expect(monitoringSnapshots[0].otherActiveCall == nil)
+        #expect(monitoringSnapshots[0].isCoreAudioError == false)
+
+        // Transient CoreAudio error + CMIO error surface cleanly in monitoring snapshot
+        stub.setSnapshot(AudioInspectionSnapshot(processes: nil, cameraHot: nil))
+        await detector.pollOnce()
+        #expect(monitoringSnapshots.count == 2)
+        #expect(monitoringSnapshots[1].isCoreAudioError == true)
+        #expect(monitoringSnapshots[1].cameraHot == nil)
+
+        // Manual session (trackedFamilyKey == nil) sees Chrome in otherActiveCall, then late-binds it
+        detector.setMode(.activeMonitoring(trackedFamilyKey: nil))
+        let chromeActive = [
+            AudioProcessSnapshot(pid: 701, bundleID: "com.google.Chrome.helper", isRunningInput: true, isRunningOutput: false),
+            AudioProcessSnapshot(pid: 702, bundleID: "com.google.Chrome", isRunningInput: false, isRunningOutput: true)
+        ]
+        stub.setSnapshot(AudioInspectionSnapshot(processes: chromeActive, cameraHot: false))
+        await detector.pollOnce()
+        #expect(monitoringSnapshots.last?.trackedFamilyKey == nil)
+        #expect(monitoringSnapshots.last?.otherActiveCall?.bundleID == "com.google.Chrome")
+
+        detector.bindTrackedFamily("com.google.Chrome.helper")
+        #expect(detector.mode == .activeMonitoring(trackedFamilyKey: "com.google.Chrome"))
+        await detector.pollOnce()
+        #expect(monitoringSnapshots.last?.trackedFamilyKey == "com.google.Chrome")
+        #expect(monitoringSnapshots.last?.trackedFamilyIsDedicated == false)
+        #expect(monitoringSnapshots.last?.trackedAnyInput == true)
+        #expect(monitoringSnapshots.last?.trackedAnyOutput == true)
+        #expect(monitoringSnapshots.last?.otherActiveCall == nil)
+
+        // Switching back to idleDiscovery clears stale activeCallKey so Zoom can be re-detected immediately
+        detector.setMode(.idleDiscovery)
+        stub.setSnapshot(AudioInspectionSnapshot(processes: zoomActive, cameraHot: true))
+        await detector.pollOnce()
+        await detector.pollOnce()
+        #expect(detectedCalls.count == 2)
+        #expect(detectedCalls.last?.bundleID == "us.zoom.xos")
+    }
+
+    @Test("CallDetector emits tracked app termination (ignoring helpers) and sleep/wake duration callbacks")
+    @MainActor
+    func callDetectorTerminationAndSleepWakeCallbacks() {
+        let clock = MutableClock(Date(timeIntervalSince1970: 1_700_000_000))
+        let detector = CallDetector(
+            inspector: StubAudioProcessInspector(),
+            pollIntervalSeconds: 2.0,
+            nowProvider: { clock.now() }
+        )
+
+        var terminatedFamilies: [String] = []
+        var sleepDates: [Date] = []
+        var wakeEvents: [(Date, TimeInterval)] = []
+        detector.onTrackedAppTerminated = { terminatedFamilies.append($0) }
+        detector.onSystemWillSleep = { sleepDates.append($0) }
+        detector.onSystemDidWake = { wakeEvents.append(($0, $1)) }
+
+        detector.setMode(.activeMonitoring(trackedFamilyKey: "us.zoom.xos"))
+
+        // Helper termination and unrelated app termination must be ignored
+        detector.handleApplicationTerminated(bundleIdentifier: "us.zoom.CptHost")
+        detector.handleApplicationTerminated(bundleIdentifier: "com.spotify.client")
+        #expect(terminatedFamilies.isEmpty)
+
+        // Main tracked app termination triggers callback with canonical family key
+        detector.handleApplicationTerminated(bundleIdentifier: "us.zoom.xos")
+        #expect(terminatedFamilies == ["us.zoom.xos"])
+
+        // Teams v2 bundle ID matches canonical Teams family key
+        detector.setMode(.activeMonitoring(trackedFamilyKey: "com.microsoft.teams"))
+        detector.handleApplicationTerminated(bundleIdentifier: "com.microsoft.teams2.helper")
+        #expect(terminatedFamilies == ["us.zoom.xos"])
+        detector.handleApplicationTerminated(bundleIdentifier: "com.microsoft.teams2")
+        #expect(terminatedFamilies == ["us.zoom.xos", "com.microsoft.teams"])
+
+        // Sleep and wake pass exact timestamps and elapsed sleep duration
+        let sleepTime = clock.now()
+        detector.handleSystemSleep()
+        #expect(sleepDates == [sleepTime])
+
+        clock.advance(by: 42.5)
+        let wakeTime = clock.now()
+        detector.handleSystemWake()
+        #expect(wakeEvents.count == 1)
+        #expect(wakeEvents[0].0 == wakeTime)
+        #expect(abs(wakeEvents[0].1 - 42.5) < 0.001)
+    }
+
+    @Test("CallDetector preserves prior camera state on transient CMIO nil error in idleDiscovery and toggles start/stop cleanly")
+    @MainActor
+    func callDetectorCameraNilPreservationAndStartStopToggle() async {
+        let stub = StubAudioProcessInspector()
+        let detector = CallDetector(inspector: stub, pollIntervalSeconds: 60.0)
+
+        var detected: [DetectedCall] = []
+        detector.onCallDetected = { detected.append($0) }
+
+        // Poll 1: Slack input-only + cameraHot == true -> pending poll #1
+        let slackVideo = [
+            AudioProcessSnapshot(pid: 601, bundleID: "com.tinyspeck.slackmacgap", isRunningInput: true, isRunningOutput: false)
+        ]
+        stub.setSnapshot(AudioInspectionSnapshot(processes: slackVideo, cameraHot: true))
+        await detector.pollOnce()
+        #expect(detected.isEmpty)
+
+        // Poll 2: Transient CMIO error (cameraHot == nil) preserves lastKnownCameraHot == true -> triggers detection
+        stub.setSnapshot(AudioInspectionSnapshot(processes: slackVideo, cameraHot: nil))
+        await detector.pollOnce()
+        #expect(detected.count == 1)
+        #expect(detected.first?.appName == "Slack")
+
+        // Verify start/stop/start toggling and isRunning state
+        #expect(detector.isRunning == false)
+        detector.start()
+        #expect(detector.isRunning == true)
+        #expect(detector.isMonitoring == true)
+        detector.stop()
+        #expect(detector.isRunning == false)
+        #expect(detector.isMonitoring == false)
+        detector.start()
+        #expect(detector.isRunning == true)
+        detector.stop()
+        #expect(detector.isRunning == false)
+    }
+
     // MARK: - Cue v1.2.0 Output Route Monitor & Acoustic Echo Canceller
 
     @Test("AudioOutputRouteMonitor.isLikelyHeadphones classifies headphones, headsets, and loudspeakers accurately")

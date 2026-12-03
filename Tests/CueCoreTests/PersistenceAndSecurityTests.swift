@@ -383,4 +383,71 @@ struct PersistenceAndSecurityTests {
         #expect(person.facts.first == "Fact 1")
         #expect(person.facts.last == "Fact 8")
     }
+
+    @Test("CallExporter.exportMarkdown overwrites existingPath in place and creates parent directories when needed")
+    func exporterOverwritesExistingPathWithoutDuplicate() throws {
+        let tmpDir = NSTemporaryDirectory() + "cue-overwrite-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: tmpDir) }
+
+        let started = Date()
+        let firstEnded = started.addingTimeInterval(300)
+        let initialPath = try CallExporter.exportMarkdown(
+            title: "Quarterly Sync",
+            startedAt: started,
+            endedAt: firstEnded,
+            dossier: nil,
+            summary: "Initial premature summary.",
+            keyDecisions: [],
+            actionItems: [],
+            tips: [],
+            segments: [TranscriptSegment(channel: .localMic, text: "First half.", timestamp: started)],
+            exportDirectory: tmpDir
+        )
+
+        // Overwriting with existingPath writes directly to the same file (no "(2).md" created)
+        let secondEnded = started.addingTimeInterval(900)
+        let resumedPath = try CallExporter.exportMarkdown(
+            title: "Quarterly Sync",
+            startedAt: started,
+            endedAt: secondEnded,
+            dossier: nil,
+            summary: "Final complete summary after resume.",
+            keyDecisions: ["Ship Phase 1"],
+            actionItems: [],
+            tips: [],
+            segments: [
+                TranscriptSegment(channel: .localMic, text: "First half.", timestamp: started),
+                TranscriptSegment(channel: .remoteSystem, text: "Second half.", timestamp: started.addingTimeInterval(600))
+            ],
+            exportDirectory: tmpDir,
+            existingPath: initialPath
+        )
+
+        #expect(resumedPath == initialPath)
+        let files = try FileManager.default.contentsOfDirectory(atPath: tmpDir)
+        #expect(files.count == 1)
+
+        let updatedContent = try String(contentsOfFile: resumedPath, encoding: .utf8)
+        #expect(updatedContent.contains("Final complete summary after resume."))
+        #expect(!updatedContent.contains("Initial premature summary."))
+        #expect(updatedContent.contains("Second half."))
+
+        // Nested non-existent parent directory is created automatically for existingPath
+        let nestedTarget = (tmpDir as NSString).appendingPathComponent("nested/sub/resumed-call.md")
+        let nestedWritten = try CallExporter.exportMarkdown(
+            title: "Nested Resume",
+            startedAt: started,
+            endedAt: secondEnded,
+            dossier: nil,
+            summary: "Nested export.",
+            keyDecisions: [],
+            actionItems: [],
+            tips: [],
+            segments: [],
+            exportDirectory: tmpDir,
+            existingPath: nestedTarget
+        )
+        #expect(nestedWritten == nestedTarget)
+        #expect(FileManager.default.fileExists(atPath: nestedTarget))
+    }
 }
