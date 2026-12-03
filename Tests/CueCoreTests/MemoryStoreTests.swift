@@ -836,4 +836,129 @@ struct MemoryStoreTests {
         #expect(patch.objectionsAndAnswers?.count == 1)
         #expect(patch.newVocabulary == ["FHIR", "Northwind Health"])
     }
+
+    // MARK: - 12. Verifier Hardening Regressions
+
+    @Test("## Your Notes preserves user-written managed-looking headings like ## Links and ## Snapshot verbatim to EOF")
+    func yourNotesPreservesManagedHeadingsToEOF() async throws {
+        let dir = makeTempVaultDir()
+        defer { cleanup(dir) }
+
+        let store = MarkdownMemoryStore(directoryPath: dir)
+        let seedPatch = MemoryPatch(
+            entities: [
+                MemoryEntityUpdate(
+                    kind: .person,
+                    name: "Priya Nair",
+                    org: "Acme Corp",
+                    snapshot: ["VP Product at Acme Corp"],
+                    facts: [MemoryFactUpdate(fact: "Initial fact", sourceSpeaker: "remote")]
+                )
+            ]
+        )
+        try await store.applyPatch(seedPatch, callTitle: "Seed")
+
+        let priyaPath = dir + "/people/priya-nair.md"
+        let userNotesWithManagedHeadings = """
+        Private intro note.
+
+        ## Links
+        - My personal scratchpad link note (not a Cue-managed link)
+
+        ## Snapshot
+        - My private snapshot bullet that must stay under Your Notes
+        """
+        var raw = try String(contentsOfFile: priyaPath, encoding: .utf8)
+        raw += userNotesWithManagedHeadings + "\n"
+        try raw.write(toFile: priyaPath, atomically: true, encoding: .utf8)
+
+        // Apply another update and compact; headings inside ## Your Notes must NOT leak into managed sections
+        let updatePatch = MemoryPatch(
+            entities: [
+                MemoryEntityUpdate(
+                    kind: .person,
+                    name: "Priya Nair",
+                    facts: [MemoryFactUpdate(fact: "Second call fact", sourceSpeaker: "remote")]
+                )
+            ]
+        )
+        try await store.applyPatch(updatePatch, callTitle: "Follow-up")
+        _ = try await store.compactDeterministic()
+
+        let finalContent = try String(contentsOfFile: priyaPath, encoding: .utf8)
+        guard let notesRange = finalContent.range(of: "## Your Notes\n") else {
+            Issue.record("Missing ## Your Notes heading")
+            return
+        }
+        let managedPart = String(finalContent[..<notesRange.lowerBound])
+        let userPart = String(finalContent[notesRange.upperBound...])
+
+        #expect(!managedPart.contains("My personal scratchpad link note"))
+        #expect(!managedPart.contains("My private snapshot bullet"))
+        #expect(managedPart.contains("VP Product at Acme Corp"))
+        #expect(managedPart.contains("Second call fact"))
+        #expect(userPart.contains(userNotesWithManagedHeadings))
+    }
+
+    @Test("Coaching Preferences uses incremented totalCallsRecorded and accurate singular/plural grammar")
+    func coachingPreferencesCallCountAndGrammar() async throws {
+        let dir = makeTempVaultDir()
+        defer { cleanup(dir) }
+
+        let store = MarkdownMemoryStore(directoryPath: dir)
+        let call1Feedback = MemoryFeedbackSignals(
+            pinnedKinds: ["answer", "answer", "research"],
+            totalTipsShown: 4
+        )
+        try await store.applyPatch(MemoryPatch(), callTitle: "Call 1", feedback: call1Feedback)
+
+        let hotAfterCall1 = try String(contentsOfFile: dir + "/MEMORY.md", encoding: .utf8)
+        #expect(hotAfterCall1.contains("3 pinned across 1 call)"))
+        #expect(!hotAfterCall1.contains("1 calls"))
+
+        let call2Feedback = MemoryFeedbackSignals(
+            pinnedKinds: ["answer"],
+            totalTipsShown: 2
+        )
+        try await store.applyPatch(MemoryPatch(), callTitle: "Call 2", feedback: call2Feedback)
+
+        let hotAfterCall2 = try String(contentsOfFile: dir + "/MEMORY.md", encoding: .utf8)
+        #expect(hotAfterCall2.contains("4 pinned across 2 calls)"))
+    }
+
+    @Test("slugify produces distinct deterministic hash slugs for non-Latin names instead of colliding on unnamed")
+    func nonLatinEntitySlugification() async throws {
+        let dir = makeTempVaultDir()
+        defer { cleanup(dir) }
+
+        let tanaka = MarkdownMemoryStore.slugify("田中太郎")
+        let suzuki = MarkdownMemoryStore.slugify("鈴木花子")
+        let ivan = MarkdownMemoryStore.slugify("Иван Петров")
+        let mohammed = MarkdownMemoryStore.slugify("محمد")
+
+        #expect(tanaka.hasPrefix("entity-"))
+        #expect(tanaka.count == "entity-".count + 8)
+        #expect(tanaka == MarkdownMemoryStore.slugify("田中太郎"))
+        #expect(suzuki.hasPrefix("entity-"))
+        #expect(ivan.hasPrefix("entity-"))
+        #expect(mohammed.hasPrefix("entity-"))
+        #expect(Set([tanaka, suzuki, ivan, mohammed]).count == 4)
+
+        // Pure punctuation still resolves to "unnamed"
+        #expect(MarkdownMemoryStore.slugify("....") == "unnamed")
+        #expect(MarkdownMemoryStore.slugify("   ") == "unnamed")
+
+        // Distinct CJK entities persist to separate files without overwriting each other
+        let store = MarkdownMemoryStore(directoryPath: dir)
+        let patch = MemoryPatch(
+            entities: [
+                MemoryEntityUpdate(kind: .person, name: "田中太郎", facts: [MemoryFactUpdate(fact: "Tokyo enterprise lead")]),
+                MemoryEntityUpdate(kind: .person, name: "鈴木花子", facts: [MemoryFactUpdate(fact: "Osaka security architect")])
+            ]
+        )
+        let res = try await store.applyPatch(patch, callTitle: "Japan Sync")
+        #expect(res.changedFiles.contains("people/\(tanaka).md"))
+        #expect(res.changedFiles.contains("people/\(suzuki).md"))
+        #expect(await store.vaultStats().peopleCount == 2)
+    }
 }
