@@ -2270,4 +2270,39 @@ struct OrchestratorAndPromptsTests {
         #expect(coachSysEmptyProfile.contains("Alice's stated role, company, or business model"))
         #expect(!coachSysEmptyProfile.contains("<USER_PROFILE>"))
     }
+
+    @Test("ContextStore disambiguates queries introducing a new entity and tracks overlapping in-flight queries for retry")
+    func contextStoreNewEntityAndInFlightDedupe() async {
+        // 1. Follow-up query adding a brand-new entity ("Northwind") must NOT be dropped as an overlap of a vague query
+        #expect(
+            !CallContextStore.areQueriesOverlapping(
+                "Northwind company Jordan Miller founder what does",
+                "Jordan Miller background role company"
+            )
+        )
+        // Same single entity with generic lookup terms still overlaps
+        #expect(
+            CallContextStore.areQueriesOverlapping(
+                "Jordan Miller bio and company",
+                "Jordan Miller background role company"
+            )
+        )
+
+        // 2. Overlapping in-flight query tracking enables waiting and retrying if the first worker returns found=false
+        let store = CallContextStore()
+        let firstID = UUID()
+        let firstQuery = "Jordan Miller background role company"
+        #expect(await store.registerResearchQueryIfNew(firstQuery) == true)
+        await store.markQueryInFlight(id: firstID, query: firstQuery)
+
+        let secondQuery = "Jordan Miller bio and role"
+        #expect(await store.overlappingInFlightQueryID(for: secondQuery) == firstID)
+
+        // Simulate first worker finishing with found=false -> unregisters + marks finished
+        await store.unregisterResearchQuery(firstQuery)
+        await store.markQueryFinished(id: firstID)
+
+        #expect(await store.overlappingInFlightQueryID(for: secondQuery) == nil)
+        #expect(await store.registerResearchQueryIfNew(secondQuery) == true)
+    }
 }

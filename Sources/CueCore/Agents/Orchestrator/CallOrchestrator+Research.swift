@@ -107,6 +107,22 @@ extension CallOrchestrator {
                     }
                     _ = await self.contextStore.registerResearchQueryIfNew(query)
                 } else {
+                    // If an overlapping query is still in flight, wait for it to settle before deduping
+                    // so a failing (`found: false`) worker never drops a better follow-up query.
+                    if let inFlightID = await self.contextStore.overlappingInFlightQueryID(for: query),
+                       inFlightID != workerID,
+                       let inFlightTask = self.activeResearchTasks[inFlightID],
+                       inFlightTask != myTaskRef {
+                        CueLogger.shared.info("research", "Deferring overlapping query until in-flight worker settles: \(query)")
+                        await inFlightTask.value
+                        guard self.state == .active, !Task.isCancelled else { return }
+                        existingCard = await self.contextStore.activeCard(
+                            matchingShortID: targetCardID,
+                            topicKey: topicKey ?? (serializedTopicKey.isEmpty ? nil : serializedTopicKey),
+                            query: query
+                        )
+                        guard self.state == .active, !Task.isCancelled else { return }
+                    }
                     let isNew = await self.contextStore.registerResearchQueryIfNew(query)
                     guard isNew else {
                         CueLogger.shared.info("research", "Skipped overlapping research query: \(query)")
@@ -224,13 +240,12 @@ extension CallOrchestrator {
                 guard self.state == .active, !Task.isCancelled else { return }
 
                 if let parsed = PromptTemplates.decodeJSON(ResearchWorkerOutput.self, from: rawResponseText) {
-                    self.finishWorker(
-                        workerID: workerID,
-                        state: .completed,
-                        summary: parsed.found ? parsed.title : "No relevant match found"
-                    )
-
                     if parsed.found {
+                        self.finishWorker(
+                            workerID: workerID,
+                            state: .completed,
+                            summary: parsed.title
+                        )
                         var resolvedExistingCard = existingCard
                         if resolvedExistingCard == nil,
                            let rawUpdateID = parsed.updateCardID?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -296,14 +311,19 @@ extension CallOrchestrator {
                         )
                         await self.contextStore.registerOrUpdateActiveCard(savedTip)
                         self.mergeReferencedLinks(savedTip.links)
+                        await self.contextStore.markQueryFinished(id: workerID)
                     } else {
                         CueLogger.shared.warn("research", "Worker returned found=false (allowing retry): \(query)")
+                        // Remove pill silently so a green checkmark only ever represents a card shown on the HUD
+                        self.workers.removeAll { $0.id == workerID }
                         await self.contextStore.unregisterResearchQuery(query)
+                        await self.contextStore.markQueryFinished(id: workerID)
                     }
                 } else {
                     let preview = rawResponseText.replacingOccurrences(of: "\n", with: " ").prefix(180)
                     CueLogger.shared.warn("research", "Worker JSON decode failed (allowing retry): \(query) | preview=\(preview)")
                     await self.contextStore.unregisterResearchQuery(query)
+                    await self.contextStore.markQueryFinished(id: workerID)
                     self.finishWorker(
                         workerID: workerID,
                         state: .failed,
@@ -313,6 +333,7 @@ extension CallOrchestrator {
             } catch {
                 CueLogger.shared.warn("research", "Worker failed (allowing retry): \(query) | \(error.localizedDescription)")
                 await self.contextStore.unregisterResearchQuery(query)
+                await self.contextStore.markQueryFinished(id: workerID)
                 self.finishWorker(
                     workerID: workerID,
                     state: .failed,

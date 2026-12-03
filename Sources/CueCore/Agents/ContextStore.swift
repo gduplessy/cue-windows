@@ -318,6 +318,21 @@ public actor CallContextStore {
         return (delta, tail)
     }
 
+    /// Returns the worker ID of any currently in-flight research query overlapping `query`,
+    /// so callers can wait for the in-flight worker to settle before deciding whether to dedupe
+    /// (preventing a failing `found: false` worker from killing a better follow-up query).
+    public func overlappingInFlightQueryID(for query: String) -> UUID? {
+        let candidate = Self.querySignature(for: query)
+        guard !candidate.tokens.isEmpty else { return nil }
+        for (id, activeRaw) in inFlightQueries {
+            let activeSig = Self.querySignature(for: activeRaw)
+            if !activeSig.tokens.isEmpty, Self.areSignaturesOverlapping(candidate, activeSig) {
+                return id
+            }
+        }
+        return nil
+    }
+
     /// Returns `true` when `query` semantically or entity-wise overlaps any already-dispatched
     /// or currently in-flight research query in this call.
     public func hasOverlappingResearchQuery(_ query: String) -> Bool {
@@ -1076,6 +1091,17 @@ public actor CallContextStore {
     }
 
     private static func areSignaturesOverlapping(_ a: QuerySignature, _ b: QuerySignature) -> Bool {
+        // When both queries contain proper-noun entities and one introduces a brand-new unmatched
+        // entity (e.g. "Northwind founder Jordan Smith" vs "Jordan Smith background"), treat it as
+        // disambiguating new context rather than a duplicate — even if generic tokens overlap.
+        if !a.entities.isEmpty && !b.entities.isEmpty {
+            let matchedCount = countMatchedEntities(a.entities, b.entities)
+            let maxEntityCount = max(a.entities.count, b.entities.count)
+            if matchedCount < maxEntityCount && matchedCount < 2 {
+                return false
+            }
+        }
+
         if areQueriesOverlapping(a.tokens, b.tokens) {
             return true
         }
