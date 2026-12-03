@@ -13,11 +13,15 @@ extension CallOrchestrator {
             defer { self.isBriefingLoading = false }
 
             var initialCalendarContext = ""
-            var seededVocabulary = initialVocabulary
+            var seededVocabulary = VocabularyHelper.normalize(
+                initialVocabulary + self.sessionLearnedVocabulary,
+                limit: VocabularyHelper.defaultLimit
+            )
             var calendarVocabulary: [String] = []
+            var calendarMeeting: CalendarMeetingContext?
 
             if currentSettings.useAppleCalendar {
-                let calendarMeeting = await CalendarEventProvider.fetchCurrentMeeting(
+                calendarMeeting = await CalendarEventProvider.fetchCurrentMeeting(
                     now: Date(),
                     requestPermissionIfNeeded: true
                 )
@@ -33,11 +37,59 @@ extension CallOrchestrator {
                         self.activeCallName = meeting.title
                     }
                     calendarVocabulary = meeting.vocabularyTerms
-                    seededVocabulary = VocabularyHelper.normalize(initialVocabulary + calendarVocabulary)
-                    await self.speechEngine.updateVocabulary(seededVocabulary)
-                    guard self.state == .active, !Task.isCancelled else { return }
                     initialCalendarContext = meeting.formattedPromptBlock()
                 }
+            }
+
+            var memoryDigest = ""
+            var memoryVocabulary = self.sessionLearnedVocabulary
+            if currentSettings.memoryEnabled {
+                let store = self.makeMemoryStore(settings: currentSettings)
+                let hydration = await store.hydrateForCallStart(
+                    calendarMeeting: calendarMeeting,
+                    callLabel: appName
+                )
+                guard self.state == .active, !Task.isCancelled else { return }
+
+                let existingKeys = await self.contextStore.loadedMemoryEntityKeys()
+                let hydratedKeys = Set(hydration.matchedEntities.map(\.key))
+                if existingKeys.isSubset(of: hydratedKeys) {
+                    let entityBlocks = hydration.matchedEntities.map { (key: $0.key, block: $0.content) }
+                    await self.contextStore.setMemoryContext(
+                        hotMemory: hydration.hotMemory,
+                        matchedEntities: entityBlocks
+                    )
+                } else {
+                    for entity in hydration.matchedEntities {
+                        await self.contextStore.appendMemoryEntityIfNew(key: entity.key, block: entity.content)
+                    }
+                }
+                guard self.state == .active, !Task.isCancelled else { return }
+
+                let matchedEntityVocab = hydration.matchedEntities.flatMap(\.vocabularyTerms)
+                memoryVocabulary = VocabularyHelper.normalize(
+                    hydration.learnedVocabulary + matchedEntityVocab,
+                    limit: VocabularyHelper.defaultLimit
+                )
+                self.sessionLearnedVocabulary = memoryVocabulary
+                memoryDigest = hydration.renderedDigest
+
+                if !hydration.matchedEntities.isEmpty {
+                    CueLogger.shared.info(
+                        "memory",
+                        "Hydrated \(hydration.matchedEntities.count) memory entity file(s) at briefing: \(hydration.matchedEntities.map(\.key).joined(separator: ", "))"
+                    )
+                }
+            }
+
+            let mergedSeededVocabulary = VocabularyHelper.normalize(
+                initialVocabulary + calendarVocabulary + memoryVocabulary,
+                limit: VocabularyHelper.defaultLimit
+            )
+            if !calendarVocabulary.isEmpty || mergedSeededVocabulary != seededVocabulary {
+                seededVocabulary = mergedSeededVocabulary
+                await self.speechEngine.updateVocabulary(seededVocabulary)
+                guard self.state == .active, !Task.isCancelled else { return }
             }
 
             let backend = self.makeBackend(for: .preCallBrief, settings: currentSettings)
@@ -46,7 +98,8 @@ extension CallOrchestrator {
                 prompt: PromptTemplates.preCallBriefPrompt(
                     appName: appName,
                     initialContext: initialCalendarContext,
-                    vocabularyTerms: seededVocabulary
+                    vocabularyTerms: seededVocabulary,
+                    memoryContext: memoryDigest
                 ),
                 systemPrompt: PromptTemplates.preCallBriefSystem(settings: currentSettings),
                 allowTools: true,
@@ -93,10 +146,39 @@ extension CallOrchestrator {
                 }
 
                 await self.contextStore.setDossier(built)
+
+                var extraDossierMemoryVocab: [String] = []
+                if currentSettings.memoryEnabled {
+                    let dossierQueryText = ([built.meetingTitle] + built.attendees + built.likelyTopics)
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                        .joined(separator: " ")
+                    if !dossierQueryText.isEmpty {
+                        let store = self.makeMemoryStore(settings: currentSettings)
+                        let loadedKeys = await self.contextStore.loadedMemoryEntityKeys()
+                        let matchedEntities = await store.matchEntitiesInText(
+                            dossierQueryText,
+                            excludingKeys: loadedKeys
+                        )
+                        guard self.state == .active, !Task.isCancelled else { return }
+                        for entity in matchedEntities {
+                            await self.contextStore.appendMemoryEntityIfNew(key: entity.key, block: entity.content)
+                            extraDossierMemoryVocab.append(contentsOf: entity.vocabularyTerms)
+                        }
+                        if !extraDossierMemoryVocab.isEmpty {
+                            self.sessionLearnedVocabulary = VocabularyHelper.normalize(
+                                self.sessionLearnedVocabulary + extraDossierMemoryVocab,
+                                limit: VocabularyHelper.defaultLimit
+                            )
+                        }
+                    }
+                }
+
                 let dossierVocabulary = self.settingsStore.settings.mergedVocabularyTerms(dossier: built)
-                let mergedVocabulary = calendarVocabulary.isEmpty
-                    ? dossierVocabulary
-                    : VocabularyHelper.normalize(dossierVocabulary + calendarVocabulary)
+                let mergedVocabulary = VocabularyHelper.normalize(
+                    dossierVocabulary + calendarVocabulary + self.sessionLearnedVocabulary + extraDossierMemoryVocab,
+                    limit: VocabularyHelper.defaultLimit
+                )
                 await self.speechEngine.updateVocabulary(mergedVocabulary)
                 guard self.state == .active, !Task.isCancelled else { return }
 

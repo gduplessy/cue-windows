@@ -7,8 +7,12 @@ extension CallOrchestrator {
     func generatePostCallSummaryAndExport(startedAt start: Date, endedAt end: Date) async {
         let allSegments = await contextStore.allSegments()
         let currentDossier = await contextStore.currentDossier()
+        let allFindings = await contextStore.allFindings()
+        let allLinks = await contextStore.allReferencedLinks()
+        let loadedMemoryKeys = Array(await contextStore.loadedMemoryEntityKeys()).sorted()
         let digest = await contextStore.renderContextDigest(maxRecentLines: 50)
         let singleChannelRoomAudio = await contextStore.isSingleChannelMicOnly()
+        let feedbackSignals = currentFeedbackSignals()
         let currentSettings = settingsStore.settings
 
         var summaryTitle = currentDossier?.meetingTitle ?? activeCallName
@@ -49,8 +53,8 @@ extension CallOrchestrator {
             }
         }
 
+        var exportedMarkdownPath: String?
         do {
-            let allLinks = await contextStore.allReferencedLinks()
             let mdPath = try CallExporter.exportMarkdown(
                 title: summaryTitle,
                 startedAt: start,
@@ -64,6 +68,7 @@ extension CallOrchestrator {
                 segments: allSegments,
                 exportDirectory: currentSettings.exportDirectory
             )
+            exportedMarkdownPath = mdPath
             lastReport = PostCallReport(
                 title: summaryTitle,
                 startedAt: start,
@@ -75,6 +80,29 @@ extension CallOrchestrator {
             )
         } catch {
             errorMessage = "Export failed: \(error.localizedDescription)"
+        }
+
+        let payload = makeLastCallMemoryPayload(
+            callTitle: summaryTitle,
+            callDate: end,
+            dossier: currentDossier,
+            summary: summaryText,
+            decisions: decisions,
+            actionItems: actions,
+            findings: allFindings,
+            links: allLinks,
+            segments: allSegments,
+            singleChannelRoomAudio: singleChannelRoomAudio,
+            feedbackSignals: feedbackSignals,
+            markdownPath: exportedMarkdownPath,
+            loadedMemoryEntityKeys: loadedMemoryKeys
+        )
+        lastCallMemoryPayload = payload
+
+        if currentSettings.memoryEnabled
+            && currentSettings.autoUpdateMemory
+            && allSegments.count >= Self.minimumSubstantiveSegmentsForAutoMemory {
+            await consolidateMemory(from: payload, settings: currentSettings)
         }
     }
 

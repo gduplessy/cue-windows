@@ -36,6 +36,7 @@ extension CallOrchestrator {
                 CueLogger.shared.info("transcript", "Replaced mic echo \(echoID) with clean remote: \(seg.text.prefix(60))")
                 transcript.removeAll { $0.id == echoID }
                 appendBoundedLiveTranscript(seg)
+                maybeHydrateMemoryEntitiesMidCall(for: seg)
                 Task { [weak self] in
                     guard let self else { return }
                     await self.contextStore.removeSegment(id: echoID)
@@ -47,6 +48,7 @@ extension CallOrchestrator {
                 CueLogger.shared.info("transcript", "Replaced \(echoIDs.count) mic echo segment(s) with clean remote: \(seg.text.prefix(60))")
                 transcript.removeAll { echoIDSet.contains($0.id) }
                 appendBoundedLiveTranscript(seg)
+                maybeHydrateMemoryEntitiesMidCall(for: seg)
                 Task { [weak self] in
                     guard let self else { return }
                     for echoID in echoIDs {
@@ -57,6 +59,7 @@ extension CallOrchestrator {
                 }
             case .accept:
                 appendBoundedLiveTranscript(seg)
+                maybeHydrateMemoryEntitiesMidCall(for: seg)
                 Task { [weak self] in
                     guard let self else { return }
                     await self.contextStore.appendFinalSegment(seg)
@@ -190,7 +193,10 @@ extension CallOrchestrator {
             isExtractingIntents = true
             let compactHeader = await contextStore.renderCompactCallHeader()
             let currentDossier = await contextStore.currentDossier()
-            let activeVocabulary = currentSettings.mergedVocabularyTerms(dossier: currentDossier)
+            let activeVocabulary = VocabularyHelper.normalize(
+                currentSettings.mergedVocabularyTerms(dossier: currentDossier) + sessionLearnedVocabulary,
+                limit: VocabularyHelper.defaultLimit
+            )
             let extraction = await questionExtractor.extract(
                 recentTail: tail,
                 newDelta: delta,
@@ -411,7 +417,10 @@ extension CallOrchestrator {
         let singleChannelRoomAudio = await contextStore.isSingleChannelMicOnly()
         let activeCardsIndex = await contextStore.renderActiveCardsIndex()
         let currentDossier = await contextStore.currentDossier()
-        let activeVocabulary = currentSettings.mergedVocabularyTerms(dossier: currentDossier)
+        let activeVocabulary = VocabularyHelper.normalize(
+            currentSettings.mergedVocabularyTerms(dossier: currentDossier) + sessionLearnedVocabulary,
+            limit: VocabularyHelper.defaultLimit
+        )
         let backend = makeBackend(for: .preemptor, settings: currentSettings)
 
         let req = AgentRunRequest(

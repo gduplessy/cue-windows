@@ -18,6 +18,8 @@ public final class CallOrchestrator {
     public static let maxRetainedTips = 80
     public static let maxLiveTranscriptSegments = 500
     public static let maxRetainedWorkers = 40
+    /// Minimum substantive transcript segments required before automatic post-call memory consolidation runs.
+    public static let minimumSubstantiveSegmentsForAutoMemory = 6
 
     public var state: CallSessionState = .idle {
         didSet {
@@ -54,11 +56,15 @@ public final class CallOrchestrator {
     public var lastExtractorSummary: String?
     public var lastReport: PostCallReport?
     public var isSyncingPostCall: Bool = false
+    public var isUpdatingMemory: Bool = false
+    public var isCompactingMemory: Bool = false
+    public var lastMemoryStatusMessage: String?
 
     // Internal collaborators & task handles shared across extension files
     @ObservationIgnored let settingsStore: SettingsStore
     @ObservationIgnored let audioManager = DualAudioCaptureManager()
     @ObservationIgnored let speechEngine: any TranscriptionEngine
+    @ObservationIgnored let backendFactory: (@Sendable (AgentRole, AppSettings) -> any AgentBackend)?
     @ObservationIgnored let contextStore = CallContextStore()
     @ObservationIgnored let questionExtractor = AppleFoundationQuestionExtractor()
 
@@ -69,6 +75,7 @@ public final class CallOrchestrator {
     @ObservationIgnored var coachLoopTask: Task<Void, Never>?
     @ObservationIgnored var preemptLoopTask: Task<Void, Never>?
     @ObservationIgnored var briefingTask: Task<Void, Never>?
+    @ObservationIgnored var midCallMemoryHydrationTask: Task<Void, Never>?
     @ObservationIgnored var activeResearchTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored internal var inFlightTopicTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored var lastPipelineRunAt: Date?
@@ -80,12 +87,27 @@ public final class CallOrchestrator {
     @ObservationIgnored internal var lastCoachNudgeAt: Date?
     @ObservationIgnored internal var preemptorCardUpdateState: [UUID: (lastUpdatedAt: Date, updateCount: Int)] = [:]
 
+    // Session memory hydration & behavioral HUD feedback state
+    @ObservationIgnored var sessionLearnedVocabulary: [String] = []
+    @ObservationIgnored var scannedMidCallMemoryTexts: Set<String> = []
+    @ObservationIgnored var pinnedTipKinds: [String] = []
+    @ObservationIgnored var pinnedTipTitles: [String] = []
+    @ObservationIgnored var dismissedTipKinds: [String] = []
+    @ObservationIgnored var dismissedTipTitles: [String] = []
+    @ObservationIgnored var manualAskQueries: [String] = []
+    @ObservationIgnored var recordedPinnedTipIDs: Set<UUID> = []
+    @ObservationIgnored var recordedDismissedTipIDs: Set<UUID> = []
+    @ObservationIgnored var totalTipsShown: Int = 0
+    @ObservationIgnored var lastCallMemoryPayload: LastCallMemoryPayload?
+
     public init(
         settingsStore: SettingsStore,
-        speechEngine: any TranscriptionEngine = AppleSpeechEngine()
+        speechEngine: any TranscriptionEngine = AppleSpeechEngine(),
+        backendFactory: (@Sendable (AgentRole, AppSettings) -> any AgentBackend)? = nil
     ) {
         self.settingsStore = settingsStore
         self.speechEngine = speechEngine
+        self.backendFactory = backendFactory
     }
 
     public var visibleTips: [TipCard] {
@@ -114,6 +136,9 @@ public final class CallOrchestrator {
         errorMessage = nil
         remoteSilentWarning = false
         lastReport = nil
+        lastMemoryStatusMessage = nil
+        lastCallMemoryPayload = nil
+        resetSessionMemoryState()
         activeCallName = callLabel
         startedAt = Date()
         transcript = []
@@ -127,7 +152,14 @@ public final class CallOrchestrator {
         await contextStore.reset()
 
         let currentSettings = settingsStore.settings
-        let initialVocabulary = currentSettings.parsedVocabularyTerms()
+        var initialVocabulary = currentSettings.parsedVocabularyTerms()
+        if currentSettings.memoryEnabled {
+            let hydration = await hydrateInitialMemoryOnCallStart(callLabel: callLabel, settings: currentSettings)
+            initialVocabulary = VocabularyHelper.normalize(
+                initialVocabulary + hydration.learnedVocabulary,
+                limit: VocabularyHelper.defaultLimit
+            )
+        }
         await speechEngine.updateVocabulary(initialVocabulary)
 
         if enableAudioCapture {
@@ -177,7 +209,7 @@ public final class CallOrchestrator {
 
         // Prepare & pre-warm Tier 0 (Apple Foundation Models), Tier 1 (Persistent Fast Coach),
         // and Tier 2 (Primary Warm Research Worker) in parallel so live suggestions arrive fast.
-        if currentSettings.backendChoice != .codexOnly {
+        if backendFactory == nil && currentSettings.backendChoice != .codexOnly {
             persistentCoachSession = ClaudePersistentSession(
                 cliPathOverride: currentSettings.claudeCLIPath,
                 systemPrompt: PromptTemplates.fastCoachSystem(settings: currentSettings),
@@ -198,7 +230,7 @@ public final class CallOrchestrator {
             persistentCoachSession = nil
         }
 
-        if currentSettings.backendChoice == .claudeOnly {
+        if backendFactory == nil && currentSettings.backendChoice == .claudeOnly {
             warmResearchSession = ClaudePersistentSession(
                 cliPathOverride: currentSettings.claudeCLIPath,
                 systemPrompt: PromptTemplates.researchWorkerSystem(
@@ -281,6 +313,8 @@ public final class CallOrchestrator {
         preemptLoopTask = nil
         briefingTask?.cancel()
         briefingTask = nil
+        midCallMemoryHydrationTask?.cancel()
+        midCallMemoryHydrationTask = nil
         for task in activeResearchTasks.values {
             task.cancel()
         }
@@ -370,6 +404,9 @@ public final class CallOrchestrator {
         workers = []
         lastExtractorSummary = nil
         lastReport = nil
+        lastMemoryStatusMessage = nil
+        lastCallMemoryPayload = nil
+        resetSessionMemoryState()
         lastPreemptorSegmentCount = 0
         lastCoachNudgeAt = nil
         preemptorCardUpdateState.removeAll()
@@ -391,18 +428,26 @@ public final class CallOrchestrator {
     public func askManualQuestion(_ query: String) {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        recordManualAskQuery(trimmed)
         dispatchResearchWorker(query: trimmed, reason: "Directly asked by user during call", bypassDedupe: true)
     }
 
     public func togglePin(_ tipID: UUID) {
         if let idx = tips.firstIndex(where: { $0.id == tipID }) {
             tips[idx].isPinned.toggle()
+            if tips[idx].isPinned {
+                recordPinnedTip(tips[idx])
+            }
         }
     }
 
     public func dismissTip(_ tipID: UUID) {
         if let idx = tips.firstIndex(where: { $0.id == tipID }) {
+            let wasAlreadyDismissed = tips[idx].isDismissed
             tips[idx].isDismissed = true
+            if !wasAlreadyDismissed {
+                recordDismissedTip(tips[idx])
+            }
         }
         Task { [contextStore] in
             await contextStore.removeActiveCard(id: tipID)
@@ -671,6 +716,7 @@ public final class CallOrchestrator {
             let insertIndex = tips.firstIndex(where: { !$0.isPinned }) ?? tips.count
             tips.insert(inserted, at: insertIndex)
         }
+        totalTipsShown += 1
         pruneTipsIfNeeded()
         return inserted
     }
@@ -684,6 +730,7 @@ public final class CallOrchestrator {
     /// oldest dismissed tips first, then oldest unpinned tips, preserving pinned & latest cards.
     func insertTip(_ card: TipCard) {
         tips.insert(card, at: 0)
+        totalTipsShown += 1
         pruneTipsIfNeeded()
     }
 
@@ -733,6 +780,9 @@ public final class CallOrchestrator {
     }
 
     func makeBackend(for role: AgentRole, settings: AppSettings) -> any AgentBackend {
+        if let backendFactory {
+            return backendFactory(role, settings)
+        }
         switch settings.backendChoice {
         case .claudeOnly:
             return ClaudeCLIBackend(cliPathOverride: settings.claudeCLIPath)
