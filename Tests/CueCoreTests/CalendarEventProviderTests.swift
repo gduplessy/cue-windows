@@ -611,4 +611,28 @@ struct CalendarEventProviderTests {
         #expect(selected?.title == "Custom Video Tool")
         #expect(selected?.hasVideoConferenceLink == true)
     }
+
+    @Test("App bundle entitlements and Info.plist declare required Calendar access keys for Hardened Runtime")
+    func appBundleDeclaresCalendarEntitlementAndUsageDescription() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // CueCoreTests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // repo root
+
+        let entitlementsURL = repoRoot.appendingPathComponent("Resources/Cue.entitlements")
+        let entitlementsData = try Data(contentsOf: entitlementsURL)
+        let entitlements = try #require(
+            try PropertyListSerialization.propertyList(from: entitlementsData, format: nil) as? [String: Any]
+        )
+        #expect(entitlements["com.apple.security.personal-information.calendars"] as? Bool == true)
+        #expect(entitlements["com.apple.security.device.audio-input"] as? Bool == true)
+
+        let infoPlistURL = repoRoot.appendingPathComponent("Resources/Info.plist")
+        let infoPlistData = try Data(contentsOf: infoPlistURL)
+        let infoPlist = try #require(
+            try PropertyListSerialization.propertyList(from: infoPlistData, format: nil) as? [String: Any]
+        )
+        let usageDescription = try #require(infoPlist["NSCalendarsFullAccessUsageDescription"] as? String)
+        #expect(!usageDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
 }
