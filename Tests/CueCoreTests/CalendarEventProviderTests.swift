@@ -540,9 +540,32 @@ struct CalendarEventProviderTests {
             startDate: start,
             endDate: end,
             location: "Home Office",
-            notes: "Remember not to mention facetime or webex casually in prose."
+            notes: "Remember not to mention facetime or webex casually; check medical.com and local.com."
         )
         #expect(plainHold.hasVideoConferenceLink == false)
+
+        let notesCalLink = CalendarMeetingContext(
+            title: "Intro with Notes Link",
+            calendarName: "Work",
+            startDate: start,
+            endDate: end,
+            notes: "Reschedule at https://cal.com/alex/30min"
+        )
+        #expect(notesCalLink.hasVideoConferenceLink == true)
+
+        // Notes-only link must NOT alter selectBestMeeting scoring vs a plain meeting of equal priority
+        let scoredWithUrl = CalendarMeetingContext(
+            title: "Primary URL Meeting",
+            calendarName: "Work",
+            startDate: start,
+            endDate: end,
+            url: URL(string: "https://meet.google.com/abc-defg-hij")
+        )
+        let selectedPrimary = CalendarEventProvider.selectBestMeeting(
+            from: [notesCalLink, scoredWithUrl],
+            now: start.addingTimeInterval(5 * 60)
+        )
+        #expect(selectedPrimary?.title == "Primary URL Meeting")
 
         let urlZoom = CalendarMeetingContext(
             title: "Product Sync",

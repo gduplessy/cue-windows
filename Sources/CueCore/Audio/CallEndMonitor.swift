@@ -399,6 +399,13 @@ public final class CallEndMonitor {
             trackedOSAbsentOnWake = true
         }
 
+        if trackedOSAbsentOnWake {
+            // Clear stale pre-sleep OS presence so immediate ticks before the first post-wake
+            // CoreAudio poll do not falsely auto-cancel the reversible post-sleep countdown.
+            trackedAnyInput = false
+            trackedAnyOutput = false
+        }
+
         let transition = sm.handleEvent(
             .systemDidWake(sleepDuration: sleepDuration, trackedOSAbsentOnWake: trackedOSAbsentOnWake),
             at: now

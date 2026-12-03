@@ -558,7 +558,44 @@ struct CallEndDetectionTests {
         )
         #expect(sm.evaluate(at: Self.at(49), snapshot: inCall) == .none)
 
-        // Meet ends at t=50; YouTube starts immediately (!anyInput, anyOutput=true, continuous remote speech)
+        // 1. Muted browser/duplex call that releases mic (!anyInput && anyOutput) while remote keeps talking
+        //    with NO output drop and NO farewell MUST stay alive indefinitely (zero false positives!).
+        func mutedBrowserCallSnap(at sec: TimeInterval) -> CallEndSignalSnapshot {
+            CallEndSignalSnapshot(
+                trackedFamilyKey: "com.google.Chrome",
+                trackedFamilyName: "Chrome (Web Call)",
+                trackedFamilyIsDedicated: false,
+                trackedAnyInput: false,
+                trackedAnyOutput: true,
+                cameraHot: false,
+                lastRemoteSpeechAt: Self.at(sec - 1.0),
+                lastLocalSpeechAt: Self.at(49),
+                lastSubstantiveSpeechAt: Self.at(sec - 1.0),
+                remoteSegmentCount: 10,
+                totalSegmentCount: 12
+            )
+        }
+        for sec in stride(from: 50.0, through: 110.0, by: 5.0) {
+            #expect(sm.evaluate(at: Self.at(sec), snapshot: mutedBrowserCallSnap(at: sec)) == .none)
+        }
+
+        // 2. Now user actually leaves Meet at t=120 (both input & output drop briefly), then starts YouTube at t=122!
+        let meetEndedGap = CallEndSignalSnapshot(
+            trackedFamilyKey: "com.google.Chrome",
+            trackedFamilyName: "Chrome (Web Call)",
+            trackedFamilyIsDedicated: false,
+            trackedAnyInput: false,
+            trackedAnyOutput: false,
+            cameraHot: false,
+            lastRemoteSpeechAt: Self.at(119),
+            lastLocalSpeechAt: Self.at(49),
+            lastSubstantiveSpeechAt: Self.at(119),
+            remoteSegmentCount: 10,
+            totalSegmentCount: 12
+        )
+        #expect(sm.evaluate(at: Self.at(120), snapshot: meetEndedGap) == .none)
+
+        // YouTube starts playing at t=122 (!anyInput, anyOutput=true, continuous remote speech)
         func youtubeSnap(at sec: TimeInterval) -> CallEndSignalSnapshot {
             CallEndSignalSnapshot(
                 trackedFamilyKey: "com.google.Chrome",
@@ -575,36 +612,36 @@ struct CallEndDetectionTests {
             )
         }
 
-        // At t=50..67 (up to 17s), extended 18s debounce holds
-        #expect(sm.evaluate(at: Self.at(50), snapshot: youtubeSnap(at: 50)) == .none)
-        #expect(sm.evaluate(at: Self.at(60), snapshot: youtubeSnap(at: 60)) == .none) // would have been 10s
-        #expect(sm.evaluate(at: Self.at(67), snapshot: youtubeSnap(at: 67)) == .none)
+        // At t=122..137 (up to 17s from t=120), extended 18s debounce holds
+        #expect(sm.evaluate(at: Self.at(122), snapshot: youtubeSnap(at: 122)) == .none)
+        #expect(sm.evaluate(at: Self.at(130), snapshot: youtubeSnap(at: 130)) == .none)
+        #expect(sm.evaluate(at: Self.at(137), snapshot: youtubeSnap(at: 137)) == .none)
 
-        // At t=68 (18s debounce reached) -> enters 15s countdown, effectiveEndedAt clamped <= suspectEnteredAt (t=50)!
-        let entered = sm.evaluate(at: Self.at(68), snapshot: youtubeSnap(at: 68))
+        // At t=138 (18s debounce reached) -> enters 15s countdown, effectiveEndedAt clamped <= suspectEnteredAt (t=120)!
+        let entered = sm.evaluate(at: Self.at(138), snapshot: youtubeSnap(at: 138))
         if case .enterPendingAutoEnd(let pending) = entered {
             #expect(pending.reason == .osCallEnded(appName: "Chrome (Web Call)"))
             #expect(pending.totalSeconds == 15)
-            #expect(pending.effectiveEndedAt <= Self.at(50))
+            #expect(pending.effectiveEndedAt <= Self.at(120))
         } else {
-            Issue.record("Expected enterPendingAutoEnd at t=68, got \(entered)")
+            Issue.record("Expected enterPendingAutoEnd at t=138, got \(entered)")
         }
 
         // Continued YouTube narration during countdown does NOT cancel Path 1B!
-        let tick = sm.evaluate(at: Self.at(73), snapshot: youtubeSnap(at: 73))
+        let tick = sm.evaluate(at: Self.at(143), snapshot: youtubeSnap(at: 143))
         if case .updatePendingAutoEnd(let pending) = tick {
             #expect(pending.secondsRemaining == 10)
         } else {
             Issue.record("Expected updatePendingAutoEnd despite YouTube speech, got \(tick)")
         }
 
-        // Finalizes at t=83
-        let finalized = sm.evaluate(at: Self.at(83), snapshot: youtubeSnap(at: 83))
+        // Finalizes at t=153
+        let finalized = sm.evaluate(at: Self.at(153), snapshot: youtubeSnap(at: 153))
         if case .finalizeCall(let reason, let endedAt) = finalized {
             #expect(reason == .osCallEnded(appName: "Chrome (Web Call)"))
-            #expect(endedAt <= Self.at(50))
+            #expect(endedAt <= Self.at(120))
         } else {
-            Issue.record("Expected finalizeCall at t=83, got \(finalized)")
+            Issue.record("Expected finalizeCall at t=153, got \(finalized)")
         }
     }
 
@@ -776,7 +813,7 @@ struct CallEndDetectionTests {
 
         let confirm = silenceSM.evaluate(at: Self.at(280), snapshot: engagedManual)
         let reason = CallEndReason.deepSilence(appName: nil)
-        #expect(reason.badgeLabel == "AUTO-SAVED · 3m silence")
+        #expect(reason.badgeLabel == "AUTO-SAVED · Call went quiet")
         #expect(
             confirm == .enterPendingAutoEnd(
                 PendingAutoEnd(
@@ -893,9 +930,9 @@ struct CallEndDetectionTests {
         #expect(sm.evaluate(at: Self.at(67), snapshot: dropped) == .none)
     }
 
-    @Test("System sleep >15s finalizes immediately with clamped timestamp regardless of route-change ordering")
+    @Test("System sleep >15s enters reversible 10s countdown with clamped timestamp, survives wake route churn, and auto-cancels if call reconnects")
     func systemSleepWakeOrderingAndClamping() {
-        // Case 1: didWake followed immediately by routeOrAudioConfigChanged
+        // Case 1: didWake followed immediately by routeOrAudioConfigChanged -> stays in 10s countdown and finalizes cleanly
         var sm1 = CallEndStateMachine(
             origin: .autoDetected(familyKey: "us.zoom.xos", appName: "Zoom", isDedicated: true),
             startedAt: Self.at(0)
@@ -910,16 +947,45 @@ struct CallEndDetectionTests {
             remoteSegmentCount: 2,
             totalSegmentCount: 3
         )
+        let absent = CallEndSignalSnapshot(
+            trackedFamilyKey: "us.zoom.xos",
+            trackedFamilyName: "Zoom",
+            trackedFamilyIsDedicated: true,
+            trackedAnyInput: false,
+            trackedAnyOutput: false,
+            lastRemoteSpeechAt: Self.at(100),
+            remoteSegmentCount: 2,
+            totalSegmentCount: 3
+        )
         #expect(sm1.evaluate(at: Self.at(100), snapshot: active) == .none)
         #expect(sm1.handleEvent(.systemWillSleep, at: Self.at(120)) == .none)
 
         let wake1 = sm1.handleEvent(.systemDidWake(sleepDuration: 90, trackedOSAbsentOnWake: true), at: Self.at(210))
         // min(sleepStartedAt=120, lastActivityAt=100) = 100
-        #expect(wake1 == .finalizeCall(reason: .systemSleep, effectiveEndedAt: Self.at(100)))
-        // Follow-up route change after finalize is ignored
+        #expect(
+            wake1 == .enterPendingAutoEnd(
+                PendingAutoEnd(
+                    reason: .systemSleep,
+                    secondsRemaining: 10,
+                    totalSeconds: 10,
+                    effectiveEndedAt: Self.at(100),
+                    sourceAppName: "Zoom",
+                    nextCallAppName: nil
+                )
+            )
+        )
+        // Wake-induced route change MUST NOT cancel the post-sleep countdown
         #expect(sm1.handleEvent(.routeOrAudioConfigChanged, at: Self.at(210.1)) == .none)
+        // Countdown ticks cleanly and finalizes at t=220 with clamped endedAt=100
+        if case .updatePendingAutoEnd(let p) = sm1.evaluate(at: Self.at(215), snapshot: absent) {
+            #expect(p.secondsRemaining == 5)
+        } else {
+            Issue.record("Expected post-sleep countdown tick at t=215")
+        }
+        #expect(sm1.evaluate(at: Self.at(220), snapshot: absent) == .finalizeCall(reason: .systemSleep, effectiveEndedAt: Self.at(100)))
 
-        // Case 2: routeOrAudioConfigChanged arrives right BEFORE didWake on wake -> didWake STILL finalizes!
+        // Case 2: routeOrAudioConfigChanged arrives right BEFORE didWake on wake -> didWake STILL enters 10s countdown
+        //         AND auto-cancels if Zoom reconnects audio IO at t=213!
         var sm2 = CallEndStateMachine(
             origin: .autoDetected(familyKey: "us.zoom.xos", appName: "Zoom", isDedicated: true),
             startedAt: Self.at(0)
@@ -931,15 +997,81 @@ struct CallEndDetectionTests {
         #expect(sm2.handleEvent(.routeOrAudioConfigChanged, at: Self.at(210.0)) == .none)
 
         let wake2 = sm2.handleEvent(.systemDidWake(sleepDuration: 90, trackedOSAbsentOnWake: true), at: Self.at(210.05))
-        #expect(wake2 == .finalizeCall(reason: .systemSleep, effectiveEndedAt: Self.at(120)))
+        if case .enterPendingAutoEnd(let pending2) = wake2 {
+            #expect(pending2.reason == .systemSleep)
+            #expect(pending2.effectiveEndedAt == Self.at(120))
+        } else {
+            Issue.record("Expected enterPendingAutoEnd on wake2, got \(wake2)")
+        }
+        // Zoom audio IO reconnects 3s after wake -> auto-cancels countdown with zero lost call!
+        #expect(sm2.evaluate(at: Self.at(213), snapshot: active) == .cancelPendingAutoEnd)
 
-        // Case 3: Short sleep (<= 15s) does NOT finalize
+        // Case 3: Short sleep (<= 15s) does NOT enter countdown
         var sm3 = CallEndStateMachine(
             origin: .autoDetected(familyKey: "us.zoom.xos", appName: "Zoom", isDedicated: true),
             startedAt: Self.at(0)
         )
         #expect(sm3.handleEvent(.systemWillSleep, at: Self.at(50)) == .none)
         #expect(sm3.handleEvent(.systemDidWake(sleepDuration: 10, trackedOSAbsentOnWake: true), at: Self.at(60)) == .none)
+    }
+
+    @Test("Countdown started during grace hold or experiencing transient CoreAudio error still ticks smoothly without freezing")
+    func countdownNeverFreezesDuringGraceHoldOrCoreAudioError() {
+        var sm = CallEndStateMachine(
+            origin: .autoDetected(familyKey: "us.zoom.xos", appName: "Zoom", isDedicated: true),
+            startedAt: Self.at(0)
+        )
+        let active = CallEndSignalSnapshot(
+            trackedFamilyKey: "us.zoom.xos",
+            trackedFamilyName: "Zoom",
+            trackedFamilyIsDedicated: true,
+            trackedAnyInput: true,
+            trackedAnyOutput: true,
+            lastRemoteSpeechAt: Self.at(30),
+            remoteSegmentCount: 2,
+            totalSegmentCount: 3
+        )
+        let absent = CallEndSignalSnapshot(
+            trackedFamilyKey: "us.zoom.xos",
+            trackedFamilyName: "Zoom",
+            trackedFamilyIsDedicated: true,
+            trackedAnyInput: false,
+            trackedAnyOutput: false,
+            lastRemoteSpeechAt: Self.at(30),
+            remoteSegmentCount: 2,
+            totalSegmentCount: 3
+        )
+        #expect(sm.evaluate(at: Self.at(30), snapshot: active) == .none)
+
+        // AirPods disconnect enters 10s route-change grace hold (t=40..50)
+        #expect(sm.handleEvent(.routeOrAudioConfigChanged, at: Self.at(40)) == .none)
+
+        // User quits Zoom 1s later at t=41 while inside the grace hold!
+        let started = sm.handleEvent(.trackedAppTerminated(appName: "Zoom"), at: Self.at(41))
+        if case .enterPendingAutoEnd(let p) = started {
+            #expect(p.secondsRemaining == 10)
+        } else {
+            Issue.record("Expected enterPendingAutoEnd on quit during grace hold")
+        }
+
+        // Must tick down smoothly at t=42, 43 (NOT freeze until t=50!)
+        if case .updatePendingAutoEnd(let p42) = sm.evaluate(at: Self.at(42), snapshot: absent) {
+            #expect(p42.secondsRemaining == 9)
+        } else {
+            Issue.record("Countdown froze during route grace hold at t=42")
+        }
+
+        // Transient CoreAudio error at t=45 MUST ALSO keep ticking instead of freezing!
+        var errorSnap = absent
+        errorSnap.isCoreAudioError = true
+        if case .updatePendingAutoEnd(let p45) = sm.evaluate(at: Self.at(45), snapshot: errorSnap) {
+            #expect(p45.secondsRemaining == 6)
+        } else {
+            Issue.record("Countdown froze during CoreAudio error at t=45")
+        }
+
+        // Finalizes cleanly at t=51
+        #expect(sm.evaluate(at: Self.at(51), snapshot: absent) == .finalizeCall(reason: .appTerminated(appName: "Zoom"), effectiveEndedAt: Self.at(30)))
     }
 
     @Test("Bounded camera veto caps always-on OBS virtual cam at 30s and preserves state on transient nil CMIO")
@@ -1077,24 +1209,24 @@ struct CallEndDetectionTests {
                 == .finalizeCall(reason: .deepSilence(appName: nil), effectiveEndedAt: Self.at(70))
         )
 
-        // 2. OS-drop path snooze (listen-only Chrome call where anyInput stays false)
+        // 2. OS-drop path snooze (Chrome call where output drops so OS path triggers, then user clicks Keep Listening)
         var osSM = CallEndStateMachine(
             origin: .autoDetected(familyKey: "com.google.Chrome", appName: "Chrome (Web Call)", isDedicated: false),
             startedAt: Self.at(0)
         )
-        let listenOnly = CallEndSignalSnapshot(
+        let droppedChrome = CallEndSignalSnapshot(
             trackedFamilyKey: "com.google.Chrome",
             trackedFamilyName: "Chrome (Web Call)",
             trackedFamilyIsDedicated: false,
             trackedAnyInput: false,
-            trackedAnyOutput: true,
+            trackedAnyOutput: false,
             cameraHot: false,
             lastRemoteSpeechAt: Self.at(30),
             remoteSegmentCount: 4,
             totalSegmentCount: 5
         )
-        #expect(osSM.evaluate(at: Self.at(40), snapshot: listenOnly) == .none)
-        if case .enterPendingAutoEnd = osSM.evaluate(at: Self.at(50), snapshot: listenOnly) {
+        #expect(osSM.evaluate(at: Self.at(40), snapshot: droppedChrome) == .none)
+        if case .enterPendingAutoEnd = osSM.evaluate(at: Self.at(50), snapshot: droppedChrome) {
             // expected Path 1B
         } else {
             Issue.record("Expected OS-drop Path 1B at t=50")
@@ -1103,19 +1235,21 @@ struct CallEndDetectionTests {
         // User clicks [Keep Listening] -> OS path snoozed while anyInput remains false (even 10 minutes later!)
         #expect(osSM.handleEvent(.userKeepListening, at: Self.at(52)) == .cancelPendingAutoEnd)
         for sec in stride(from: 60.0, through: 600.0, by: 30.0) {
-            var ongoingWebinar = listenOnly
+            var ongoingWebinar = droppedChrome
+            ongoingWebinar.trackedAnyOutput = true
             ongoingWebinar.lastRemoteSpeechAt = Self.at(sec - 2)
             #expect(osSM.evaluate(at: Self.at(sec), snapshot: ongoingWebinar) == .none)
         }
 
         // Once trackedAnyInput genuinely returns (false -> true), OS path re-arms!
-        var inputReturned = listenOnly
+        var inputReturned = droppedChrome
         inputReturned.trackedAnyInput = true
+        inputReturned.trackedAnyOutput = true
         inputReturned.lastRemoteSpeechAt = Self.at(610)
         #expect(osSM.evaluate(at: Self.at(610), snapshot: inputReturned) == .none)
 
         // Subsequent drop triggers Path 1B cleanly again
-        var droppedAgain = listenOnly
+        var droppedAgain = droppedChrome
         droppedAgain.lastRemoteSpeechAt = Self.at(610)
         #expect(osSM.evaluate(at: Self.at(620), snapshot: droppedAgain) == .none)
         if case .enterPendingAutoEnd(let pending) = osSM.evaluate(at: Self.at(630), snapshot: droppedAgain) {

@@ -35,6 +35,8 @@ public final class CallOrchestrator {
     public private(set) var sessionOrigin: SessionOrigin = .manual
     public internal(set) var activeCalendarMeeting: CalendarMeetingContext?
     public internal(set) var pendingAutoEnd: PendingAutoEnd?
+    public private(set) var lastCallEndReason: CallEndReason?
+    public private(set) var lastEndedTrackedFamilyKey: String?
     public var startedAt: Date?
     public var errorMessage: String?
     public var remoteSilentWarning: Bool = false
@@ -173,6 +175,8 @@ public final class CallOrchestrator {
         forceCoachContextReseed = false
         isPendingAutoFinalize = false
         queuedAutoFinalize = nil
+        lastCallEndReason = nil
+        lastEndedTrackedFamilyKey = nil
 
         state = .starting
         errorMessage = nil
@@ -239,6 +243,7 @@ public final class CallOrchestrator {
         guard state == .active || state == .starting else { return }
         let resolvedEffectiveEndedAt = effectiveEndedAt ?? queuedAutoFinalize?.effectiveEndedAt
         let resolvedAutoEndReason = autoEndReason ?? queuedAutoFinalize?.reason
+        let endingTrackedFamilyKey = trackedFamilyKey
         isPendingAutoFinalize = false
         queuedAutoFinalize = nil
         callEndMonitor.stop()
@@ -291,6 +296,17 @@ public final class CallOrchestrator {
         let targetExportPath = activeExportPath
         activeExportPath = nil
 
+        // When auto-end clamps `effectiveEndedAt` back to hangup / sleep start, prune any segments
+        // committed during the pre-countdown debounce window (e.g. post-hangup YouTube audio) so
+        // they never appear in the exported transcript or post-call summary.
+        if resolvedEffectiveEndedAt != nil {
+            transcript.removeAll { $0.timestamp > clampedEnd }
+            let pruned = await contextStore.pruneSegments(after: clampedEnd)
+            if pruned > 0 {
+                CueLogger.shared.info("session", "Pruned \(pruned) post-hangup transcript segment(s) timestamped after clamped end \(clampedEnd)")
+            }
+        }
+
         await generatePostCallSummaryAndExport(
             startedAt: start,
             endedAt: clampedEnd,
@@ -298,6 +314,8 @@ public final class CallOrchestrator {
             existingPath: targetExportPath
         )
 
+        lastCallEndReason = resolvedAutoEndReason
+        lastEndedTrackedFamilyKey = endingTrackedFamilyKey
         CueLogger.shared.endSessionTrace()
         state = .idle
     }
@@ -334,6 +352,9 @@ public final class CallOrchestrator {
         pendingGraceSegments.removeAll()
         pendingGraceEchoRemovals.removeAll()
         isPendingAutoFinalize = false
+        queuedAutoFinalize = nil
+        lastCallEndReason = nil
+        lastEndedTrackedFamilyKey = nil
         lastReport = nil
         activeExportPath = resumePath
         resumableMarkdownPath = nil
@@ -702,6 +723,8 @@ public final class CallOrchestrator {
         forceCoachContextReseed = false
         isPendingAutoFinalize = false
         queuedAutoFinalize = nil
+        lastCallEndReason = nil
+        lastEndedTrackedFamilyKey = nil
         startedAt = nil
         errorMessage = nil
         remoteSilentWarning = false

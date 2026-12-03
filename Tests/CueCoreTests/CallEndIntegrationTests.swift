@@ -167,10 +167,10 @@ struct CallEndMonitorAndOrchestratorTests {
         monitor.stop()
     }
 
-    @Test("CallEndMonitor evaluates wake-before-route ordering and cancels countdown when disabled mid-call")
+    @Test("CallEndMonitor evaluates wake-before-route ordering with reversible 10s countdown and cancels countdown when disabled mid-call")
     @MainActor
     func monitorWakeBeforeRouteAndDynamicDisable() {
-        // 1. didWake arrives BEFORE wake-induced route change -> finalizes immediately & ignores route change
+        // 1. didWake arrives BEFORE wake-induced route change -> enters 10s countdown, ignores route churn, finalizes at +10s
         let clock1 = MutableClock(Self.at(0))
         let monitor1 = CallEndMonitor(
             tickIntervalSeconds: 60.0,
@@ -197,14 +197,19 @@ struct CallEndMonitorAndOrchestratorTests {
 
         clock1.set(Self.at(190))
         monitor1.recordSystemDidWake(at: Self.at(190), sleepDuration: 90)
-        // Follow-up route change from audio hardware re-enumeration is ignored after finalize
+        #expect(monitor1.pendingAutoEnd?.reason == CallEndReason.systemSleep)
+        #expect(monitor1.pendingAutoEnd?.effectiveEndedAt == Self.at(95))
+        // Follow-up route change from audio hardware re-enumeration does NOT cancel post-sleep countdown
         monitor1.recordRouteOrConfigChange(at: Self.at(190.1))
+        #expect(monitor1.pendingAutoEnd?.reason == CallEndReason.systemSleep)
 
+        clock1.set(Self.at(200))
+        monitor1.tick()
         #expect(finalized1.count == 1)
         #expect(finalized1.first?.0 == .systemSleep)
         #expect(finalized1.first?.1 == Self.at(95))
 
-        // 2. Route change arrives right BEFORE didWake -> didWake STILL finalizes immediately!
+        // 2. Route change arrives right BEFORE didWake -> didWake STILL enters 10s countdown and finalizes at +10s!
         let clock2 = MutableClock(Self.at(0))
         let monitor2 = CallEndMonitor(
             tickIntervalSeconds: 60.0,
@@ -225,7 +230,11 @@ struct CallEndMonitorAndOrchestratorTests {
         monitor2.recordSystemWillSleep(at: Self.at(120))
         monitor2.recordRouteOrConfigChange(at: Self.at(200.0))
         monitor2.recordSystemDidWake(at: Self.at(200.05), sleepDuration: 80)
+        #expect(monitor2.pendingAutoEnd?.reason == CallEndReason.systemSleep)
+        #expect(monitor2.pendingAutoEnd?.effectiveEndedAt == Self.at(110))
 
+        clock2.set(Self.at(210.1))
+        monitor2.tick()
         #expect(finalized2.count == 1)
         #expect(finalized2.first?.0 == .systemSleep)
         #expect(finalized2.first?.1 == Self.at(110))
@@ -756,5 +765,86 @@ struct CallEndMonitorAndOrchestratorTests {
         let report = try #require(orchestrator.lastReport)
         #expect(report.endedAt == Self.at(20))
         #expect(report.autoEndReasonLabel == "AUTO-SAVED · Zoom closed")
+    }
+
+    @Test("CallOrchestrator auto-finalize prunes post-hangup segments committed during pre-countdown debounce from transcript and contextStore")
+    @MainActor
+    func orchestratorPrunesPostHangupDebounceSegmentsBeforeExport() async throws {
+        let tmpDir = NSTemporaryDirectory() + "cue-prune-debounce-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: tmpDir) }
+        let clock = MutableClock(Self.at(0))
+        let setup = makeOrchestrator(clock: clock, exportDir: tmpDir)
+        defer { setup.defaults.removePersistentDomain(forName: setup.suiteName) }
+        let orchestrator = setup.orchestrator
+        let monitor = setup.monitor
+
+        await orchestrator.startSession(
+            callLabel: "Chrome (Web Call)",
+            origin: .autoDetected(familyKey: "com.google.Chrome", appName: "Chrome (Web Call)", isDedicated: false),
+            enableAudioCapture: false
+        )
+
+        // Real call speech at t=25
+        clock.set(Self.at(25))
+        orchestrator.handleTranscriptionUpdate(
+            TranscriptionUpdate(channel: .remoteSystem, text: "Sounds great, talk next week!", isFinal: true, timestamp: Self.at(25))
+        )
+        try? await Task.sleep(nanoseconds: 50_000_000)
+
+        // Meet ends at t=30 (both input & output drop), starting debounce with effectiveEndedAt = t=25
+        let meetDropped = ActiveCallMonitoringSnapshot(
+            trackedFamilyKey: "com.google.Chrome",
+            trackedFamilyName: "Chrome (Web Call)",
+            trackedFamilyIsDedicated: false,
+            trackedAnyInput: false,
+            trackedAnyOutput: false,
+            cameraHot: false,
+            otherActiveCall: nil,
+            isCoreAudioError: false
+        )
+        clock.set(Self.at(30))
+        orchestrator.handleCallMonitoringSnapshot(meetDropped)
+
+        // YouTube starts playing at t=33 DURING the 10-18s pre-countdown debounce window!
+        // Because `pendingAutoEnd` is still nil, this segment is committed to `transcript` & `contextStore`.
+        let youtubePlaying = ActiveCallMonitoringSnapshot(
+            trackedFamilyKey: "com.google.Chrome",
+            trackedFamilyName: "Chrome (Web Call)",
+            trackedFamilyIsDedicated: false,
+            trackedAnyInput: false,
+            trackedAnyOutput: true,
+            cameraHot: false,
+            otherActiveCall: nil,
+            isCoreAudioError: false
+        )
+        clock.set(Self.at(33))
+        orchestrator.handleCallMonitoringSnapshot(youtubePlaying)
+        orchestrator.handleTranscriptionUpdate(
+            TranscriptionUpdate(channel: .remoteSystem, text: "Sponsor segment from a YouTube video during debounce!", isFinal: true, timestamp: Self.at(33))
+        )
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        #expect(orchestrator.transcript.count == 2)
+
+        // Debounce finishes at t=48 -> enters countdown clamped to t=25
+        clock.set(Self.at(48))
+        monitor.tick()
+        #expect(orchestrator.pendingAutoEnd?.effectiveEndedAt == Self.at(25))
+
+        // Finalize -> MUST prune the t=33 YouTube segment from BOTH transcript and contextStore/Markdown!
+        clock.set(Self.at(49))
+        await orchestrator.confirmAutoEndNow()
+        #expect(orchestrator.state == .idle)
+        #expect(orchestrator.transcript.count == 1)
+        #expect(!orchestrator.transcript.contains { $0.text.contains("YouTube") })
+
+        let stored = await orchestrator.contextStore.allSegments()
+        #expect(stored.count == 1)
+        #expect(!stored.contains { $0.text.contains("YouTube") })
+
+        let report = try #require(orchestrator.lastReport)
+        #expect(report.endedAt == Self.at(25))
+        let markdown = try String(contentsOfFile: report.markdownPath, encoding: .utf8)
+        #expect(markdown.contains("Sounds great, talk next week!"))
+        #expect(!markdown.contains("YouTube"))
     }
 }

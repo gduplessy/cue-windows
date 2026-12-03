@@ -27,6 +27,7 @@ public struct CallEndStateMachine: Sendable, Equatable {
     public static let path1BCountdownSeconds: Int = 15
     public static let crossAppSwitchCountdownSeconds: Int = 5
     public static let appTerminatedCountdownSeconds: Int = 10
+    public static let systemSleepCountdownSeconds: Int = 10
 
     public static let path2ABaseSilenceSeconds: TimeInterval = 15.0
     public static let path2AClampRange: ClosedRange<TimeInterval> = 12.0...20.0
@@ -84,6 +85,7 @@ public struct CallEndStateMachine: Sendable, Equatable {
     // Debounce timers
     private var inputAbsentSince: Date?
     private var osAbsentSince: Date?
+    private var duplexOutputDroppedWhileInputAbsent: Bool = false
     private var otherFamilyKey: String?
     private var otherFamilySince: Date?
 
@@ -133,13 +135,21 @@ public struct CallEndStateMachine: Sendable, Equatable {
             let recordedSleepStart = sleepStartedAt ?? now.addingTimeInterval(-max(0, sleepDuration))
             sleepStartedAt = nil
 
-            // Evaluate sleep finalization BEFORE any route-change immunity can swallow it.
+            // Evaluate sleep before any wake-induced route change can swallow it, and route through
+            // a reversible 10s soft-pause countdown (clamped to sleep start) so a live call whose audio
+            // IO reconnects a couple seconds after wake auto-cancels instead of being torn down instantly.
             if sleepDuration > Self.sleepFinalizeThresholdSeconds &&
                 (trackedOSAbsentOnWake || trackedFamilyKey == nil) {
                 let effectiveEndedAt = sleepEffectiveEndedAt(sleepStartedAt: recordedSleepStart)
-                confirmContext = nil
-                phase = .ended
-                return .finalizeCall(reason: .systemSleep, effectiveEndedAt: effectiveEndedAt)
+                return beginConfirmation(
+                    path: .systemSleep,
+                    reason: .systemSleep,
+                    totalSeconds: Self.systemSleepCountdownSeconds,
+                    effectiveEndedAt: effectiveEndedAt,
+                    sourceAppName: trackedFamilyName,
+                    nextCallAppName: nil,
+                    at: now
+                )
             }
 
             // Brief sleep or call still alive on wake: reset transient OS counters and hold 10s.
@@ -218,8 +228,17 @@ public struct CallEndStateMachine: Sendable, Equatable {
         // Update engagement and speech/RMS activity clocks even during errors or grace holds.
         updateEngagementAndActivity(at: now, snapshot: snapshot)
 
-        // CoreAudio transient inspection error: hold state and never advance OS-drop counters.
+        // CoreAudio transient inspection error: never advance OS-drop counters,
+        // but keep an already-running soft-pause countdown ticking instead of freezing it.
         if snapshot.isCoreAudioError {
+            if confirmContext != nil {
+                return evaluateConfirmingEnd(
+                    at: now,
+                    snapshot: snapshot,
+                    osAbsent: true,
+                    allowOSAutoCancel: false
+                )
+            }
             return .none
         }
 
@@ -233,31 +252,24 @@ public struct CallEndStateMachine: Sendable, Equatable {
             silenceSnoozedUntil = nil
         }
 
-        // Keep adaptive-audio and speech activity fresh while waiting out a startup or route grace hold.
-        if let holdUntil = graceHoldUntil {
-            if now < holdUntil {
-                lastActivityBeforeSuspect = latestCommittedSpeechAt()
-                phase = .graceHold(until: holdUntil)
-                return .none
-            }
-            graceHoldUntil = nil
-            if case .graceHold = phase {
-                phase = isAnySnoozeActive(at: now) ? .snoozed : .monitoring
-            }
-        }
-
         // Track cross-app switch persistence independently of current phase.
         updateOtherFamilyTracking(at: now, snapshot: snapshot)
 
         // Track tracked-family input drop & OS-absence start timestamps.
-        let osAbsent = computeIsTrackedOSAbsent(at: now, snapshot: snapshot)
         if trackedFamilyKey != nil {
             if snapshot.trackedAnyInput {
                 inputAbsentSince = nil
+                duplexOutputDroppedWhileInputAbsent = false
             } else if inputAbsentSince == nil {
                 inputAbsentSince = now
             }
+        } else {
+            inputAbsentSince = nil
+            duplexOutputDroppedWhileInputAbsent = false
+        }
 
+        let osAbsent = computeIsTrackedOSAbsent(at: now, snapshot: snapshot)
+        if trackedFamilyKey != nil {
             if osAbsent {
                 if osAbsentSince == nil {
                     osAbsentSince = now
@@ -267,13 +279,33 @@ public struct CallEndStateMachine: Sendable, Equatable {
                 osAbsentSince = nil
             }
         } else {
-            inputAbsentSince = nil
             osAbsentSince = nil
         }
 
-        // Handle active soft-pause countdown (`.confirmingEnd`).
+        // Handle active soft-pause countdown BEFORE grace holds so explicit countdowns
+        // (e.g. `.trackedAppTerminated` or `.systemSleep` triggered during a grace window)
+        // never freeze and then silently expire.
         if confirmContext != nil {
-            return evaluateConfirmingEnd(at: now, snapshot: snapshot, osAbsent: osAbsent)
+            return evaluateConfirmingEnd(
+                at: now,
+                snapshot: snapshot,
+                osAbsent: osAbsent,
+                allowOSAutoCancel: true
+            )
+        }
+
+        // Keep adaptive-audio and speech activity fresh while waiting out a startup or route grace hold.
+        if let holdUntil = graceHoldUntil {
+            if now < holdUntil {
+                lastActivityBeforeSuspect = latestCommittedSpeechAt()
+                clearOSTimers()
+                phase = .graceHold(until: holdUntil)
+                return .none
+            }
+            graceHoldUntil = nil
+            if case .graceHold = phase {
+                phase = isAnySnoozeActive(at: now) ? .snoozed : .monitoring
+            }
         }
 
         // Refresh pre-suspect activity watermark while not suspecting OS absence.
@@ -515,6 +547,12 @@ public struct CallEndStateMachine: Sendable, Equatable {
     }
 
     private mutating func enterRouteChangeImmunity(at now: Date) -> CallEndTransition {
+        // Wake always triggers audio device re-enumeration; never let wake route churn
+        // cancel an active post-sleep countdown (only a genuinely reconnected call app cancels it).
+        if confirmContext?.path == .systemSleep {
+            return .none
+        }
+
         let until = now.addingTimeInterval(Self.routeChangeImmunitySeconds)
         if let existing = graceHoldUntil {
             graceHoldUntil = max(existing, until)
@@ -532,6 +570,7 @@ public struct CallEndStateMachine: Sendable, Equatable {
     private mutating func clearOSTimers() {
         inputAbsentSince = nil
         osAbsentSince = nil
+        duplexOutputDroppedWhileInputAbsent = false
         otherFamilyKey = nil
         otherFamilySince = nil
     }
@@ -545,6 +584,7 @@ public struct CallEndStateMachine: Sendable, Equatable {
         nextCallAppName: String?,
         at now: Date
     ) -> CallEndTransition {
+        graceHoldUntil = nil
         let clampedTotal = max(1, totalSeconds)
         let pending = PendingAutoEnd(
             reason: reason,
@@ -574,7 +614,8 @@ public struct CallEndStateMachine: Sendable, Equatable {
     private mutating func evaluateConfirmingEnd(
         at now: Date,
         snapshot: CallEndSignalSnapshot,
-        osAbsent: Bool
+        osAbsent: Bool,
+        allowOSAutoCancel: Bool
     ) -> CallEndTransition {
         guard var context = confirmContext else {
             return .none
@@ -588,7 +629,13 @@ public struct CallEndStateMachine: Sendable, Equatable {
             context.remoteSpeechCountSinceStart += 1
         }
 
-        if shouldAutoCancelConfirmation(context: context, at: now, snapshot: snapshot, osAbsent: osAbsent) {
+        if shouldAutoCancelConfirmation(
+            context: context,
+            at: now,
+            snapshot: snapshot,
+            osAbsent: osAbsent,
+            allowOSAutoCancel: allowOSAutoCancel
+        ) {
             confirmContext = nil
             clearOSTimers()
             phase = .monitoring
@@ -625,7 +672,8 @@ public struct CallEndStateMachine: Sendable, Equatable {
         context: ConfirmContext,
         at now: Date,
         snapshot: CallEndSignalSnapshot,
-        osAbsent: Bool
+        osAbsent: Bool,
+        allowOSAutoCancel: Bool
     ) -> Bool {
         let cameraTurnedOn = lastKnownCameraHot && !context.cameraWasHotAtStart
         let remoteAdaptiveDuration = remoteAdaptiveActiveSince.map { max(0, now.timeIntervalSince($0)) } ?? 0
@@ -634,9 +682,21 @@ public struct CallEndStateMachine: Sendable, Equatable {
         switch context.path {
         case .appTerminated:
             // Only cancel app-terminated countdown if the app relaunched and resumed input.
-            return snapshot.trackedAnyInput
+            return allowOSAutoCancel && snapshot.trackedAnyInput
+
+        case .systemSleep:
+            // Cancel post-sleep countdown if the tracked call app reconnects audio IO after wake,
+            // or (for manual/untracked sessions) if substantive speech resumes post-wake.
+            if trackedFamilyKey != nil {
+                return allowOSAutoCancel && snapshot.trackedAnyInput
+            }
+            if let substantiveAt = lastObservedSubstantiveSpeechAt, substantiveAt > context.startedAt {
+                return true
+            }
+            return false
 
         case .osFarewell, .osStandard, .crossAppSwitch:
+            guard allowOSAutoCancel else { return false }
             // Tracked OS family returning (or camera turning back on from off) cancels Path 1;
             // post-call YouTube audio/speech does NOT cancel Path 1.
             if !osAbsent || snapshot.trackedAnyInput {
@@ -756,33 +816,64 @@ public struct CallEndStateMachine: Sendable, Equatable {
         }
     }
 
-    private func computeIsTrackedOSAbsent(at now: Date, snapshot: CallEndSignalSnapshot) -> Bool {
+    private mutating func computeIsTrackedOSAbsent(at now: Date, snapshot: CallEndSignalSnapshot) -> Bool {
         guard trackedFamilyKey != nil else { return false }
 
-        if trackedFamilyIsDedicated {
-            if !snapshot.trackedAnyInput && !snapshot.trackedAnyOutput {
-                return true
-            }
-            if !snapshot.trackedAnyInput {
-                if snapshot.remoteAdaptiveAudioActive {
-                    return false
-                }
-                let remoteSilentSeconds: TimeInterval
-                if let lastRemote = lastObservedRemoteSpeechAt {
-                    remoteSilentSeconds = max(0, now.timeIntervalSince(lastRemote))
-                } else if let droppedAt = inputAbsentSince {
-                    remoteSilentSeconds = max(0, now.timeIntervalSince(droppedAt))
-                } else {
-                    remoteSilentSeconds = 0
-                }
-                return remoteSilentSeconds + 1e-6 >= Self.dedicatedRemoteSilenceForInputOnlyDropSeconds
-            }
+        if snapshot.trackedAnyInput {
+            duplexOutputDroppedWhileInputAbsent = false
             return false
-        } else {
-            // Duplex family (browsers, Slack, Discord, Signal, WhatsApp):
-            // ignore `trackedAnyOutput` so post-call YouTube/Spotify does not block auto-end.
-            return !snapshot.trackedAnyInput
         }
+
+        if !snapshot.trackedAnyOutput {
+            if !trackedFamilyIsDedicated {
+                duplexOutputDroppedWhileInputAbsent = true
+            }
+            return true
+        }
+
+        // Tracked app dropped input while output is still active (`!anyInput && anyOutput`).
+        let remoteSilentSeconds: TimeInterval
+        if snapshot.remoteAdaptiveAudioActive {
+            remoteSilentSeconds = 0
+        } else if let lastRemote = lastObservedRemoteSpeechAt {
+            remoteSilentSeconds = max(0, now.timeIntervalSince(lastRemote))
+        } else if let droppedAt = inputAbsentSince {
+            remoteSilentSeconds = max(0, now.timeIntervalSince(droppedAt))
+        } else {
+            remoteSilentSeconds = 0
+        }
+
+        if trackedFamilyIsDedicated {
+            return remoteSilentSeconds + 1e-6 >= Self.dedicatedRemoteSilenceForInputOnlyDropSeconds
+        }
+
+        // Duplex family (browsers, Slack, Discord, Signal, WhatsApp):
+        // - Protect muted/listen-only WebRTC calls that stop the capture track while the other side
+        //   is actively talking: require output to have dropped at least once while input was absent,
+        //   OR a recent farewell, OR >= 12s of remote speech silence before treating input-only drop
+        //   as OS-absent.
+        // - Once output has dropped (e.g. user left Meet and then opened YouTube in Chrome), latch
+        //   `duplexOutputDroppedWhileInputAbsent` until input returns so post-call media does not
+        //   cancel call-end detection.
+        if duplexOutputDroppedWhileInputAbsent {
+            return true
+        }
+
+        let effectiveFarewell = sanitizedFarewellState(from: snapshot)
+        let hasRecentFarewell: Bool
+        if let farewellAt = effectiveFarewell.detectedAt,
+           now.timeIntervalSince(farewellAt) <= Self.farewellRecencyForPath1Seconds {
+            hasRecentFarewell = true
+        } else {
+            hasRecentFarewell = false
+        }
+
+        if hasRecentFarewell || remoteSilentSeconds + 1e-6 >= Self.dedicatedRemoteSilenceForInputOnlyDropSeconds {
+            duplexOutputDroppedWhileInputAbsent = true
+            return true
+        }
+
+        return false
     }
 
     private func evaluateCameraVetoForOSPath(
@@ -876,7 +967,8 @@ public struct CallEndStateMachine: Sendable, Equatable {
     }
 
     private func clampedEffectiveEndedAt(suspectEnteredAt: Date) -> Date {
-        let lastActivity = latestCommittedSpeechAt() ?? lastActivityBeforeSuspect ?? lastAdaptiveAudioAt
+        let preSuspectActivity = (osAbsentSince != nil ? lastActivityBeforeSuspect : nil)
+        let lastActivity = preSuspectActivity ?? latestCommittedSpeechAt() ?? lastActivityBeforeSuspect ?? lastAdaptiveAudioAt
         let baseline = max(lastActivity ?? sessionStartedAt, sessionStartedAt)
         return min(baseline, max(suspectEnteredAt, sessionStartedAt))
     }

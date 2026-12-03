@@ -56,7 +56,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         orchestrator.onSessionStateChanged = { [weak self] newState in
             guard let self else { return }
             if newState == .idle {
-                self.callDetector.setMode(.idleDiscovery)
+                // Keep `activeCallKey` when the user manually ended mid-call or auto-ended on
+                // silence while the call app may still be active, so the detection banner does
+                // not immediately reappear ~4s later and jeopardize the Resume safety net.
+                let preserveActiveKey: String?
+                switch self.orchestrator.lastCallEndReason {
+                case .osCallEnded, .appTerminated, .switchedToNewCall, .systemSleep:
+                    preserveActiveKey = nil
+                case .none, .deepSilence, .farewellSilence:
+                    preserveActiveKey = self.orchestrator.lastEndedTrackedFamilyKey
+                }
+                self.callDetector.setMode(.idleDiscovery, preserveActiveCallKey: preserveActiveKey)
                 self.bannerController.dismissAutoEndCountdown()
             } else {
                 self.detectedCallState.activeCall = nil

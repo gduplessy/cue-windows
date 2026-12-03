@@ -473,6 +473,13 @@ struct AudioAndDetectorTests {
         detector.handleApplicationTerminated(bundleIdentifier: "com.microsoft.teams2")
         #expect(terminatedFamilies == ["us.zoom.xos", "com.microsoft.teams"])
 
+        // Chrome PWA wrapper (`com.google.Chrome.app.<id>`) must NOT fire main Chrome termination
+        detector.setMode(.activeMonitoring(trackedFamilyKey: "com.google.Chrome"))
+        detector.handleApplicationTerminated(bundleIdentifier: "com.google.Chrome.app.abcdef123456")
+        #expect(terminatedFamilies == ["us.zoom.xos", "com.microsoft.teams"])
+        detector.handleApplicationTerminated(bundleIdentifier: "com.google.Chrome")
+        #expect(terminatedFamilies == ["us.zoom.xos", "com.microsoft.teams", "com.google.Chrome"])
+
         // Sleep and wake pass exact timestamps and elapsed sleep duration
         let sleepTime = clock.now()
         detector.handleSystemSleep()
@@ -484,6 +491,58 @@ struct AudioAndDetectorTests {
         #expect(wakeEvents.count == 1)
         #expect(wakeEvents[0].0 == wakeTime)
         #expect(abs(wakeEvents[0].1 - 42.5) < 0.001)
+    }
+
+    @Test("CallDetector.setMode(.idleDiscovery, preserveActiveCallKey:) suppresses re-banner while same call stays active, clears after exit, and still detects another app")
+    @MainActor
+    func callDetectorPreserveActiveCallKeySuppressesRepeatBanner() async {
+        let stub = StubAudioProcessInspector()
+        let detector = CallDetector(inspector: stub, pollIntervalSeconds: 60.0)
+
+        var detected: [DetectedCall] = []
+        detector.onCallDetected = { detected.append($0) }
+
+        let activeZoom = AudioInspectionSnapshot(
+            processes: [
+                AudioProcessSnapshot(pid: 101, bundleID: "us.zoom.xos", isRunningInput: true, isRunningOutput: true)
+            ],
+            cameraHot: true
+        )
+        stub.setSnapshot(activeZoom)
+
+        // User ends session manually while Zoom is still active -> preserve activeCallKey
+        detector.setMode(.activeMonitoring(trackedFamilyKey: "us.zoom.xos"))
+        detector.setMode(.idleDiscovery, preserveActiveCallKey: "us.zoom.xos")
+
+        // Multiple polls while Zoom stays open MUST NOT re-fire onCallDetected!
+        await detector.pollOnce()
+        await detector.pollOnce()
+        await detector.pollOnce()
+        #expect(detected.isEmpty)
+
+        // Switching to a different app (Chrome Meet) while Zoom stops detects immediately after 2 polls
+        let activeChrome = AudioInspectionSnapshot(
+            processes: [
+                AudioProcessSnapshot(pid: 202, bundleID: "com.google.Chrome", isRunningInput: true, isRunningOutput: true)
+            ],
+            cameraHot: false
+        )
+        stub.setSnapshot(activeChrome)
+        await detector.pollOnce()
+        await detector.pollOnce()
+        #expect(detected.count == 1)
+        #expect(detected.first?.bundleID == "com.google.Chrome")
+
+        // After Chrome ends (2 idle polls), a brand-new Chrome call IS detected cleanly
+        detector.setMode(.idleDiscovery, preserveActiveCallKey: "com.google.Chrome")
+        stub.setSnapshot(AudioInspectionSnapshot(processes: [], cameraHot: false))
+        await detector.pollOnce()
+        await detector.pollOnce()
+
+        stub.setSnapshot(activeChrome)
+        await detector.pollOnce()
+        await detector.pollOnce()
+        #expect(detected.count == 2)
     }
 
     @Test("CallDetector preserves prior camera state on transient CMIO nil error in idleDiscovery and toggles start/stop cleanly")

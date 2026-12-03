@@ -242,6 +242,40 @@ public actor CallContextStore {
         }
     }
 
+    /// Removes any finalized segments timestamped strictly after `cutoff` (used when auto-end
+    /// clamps `effectiveEndedAt` so post-hangup audio committed during debounce is never exported
+    /// or summarized).
+    @discardableResult
+    public func pruneSegments(after cutoff: Date) -> Int {
+        var kept: [TranscriptSegment] = []
+        kept.reserveCapacity(finalizedSegments.count)
+        var removedCount = 0
+        var removedBeforeCoachCursor = 0
+
+        for (index, segment) in finalizedSegments.enumerated() {
+            if segment.timestamp > cutoff {
+                removedCount += 1
+                if index < lastCoachedSegmentCount {
+                    removedBeforeCoachCursor += 1
+                }
+                switch segment.channel {
+                case .localMic:
+                    localMicSegmentCount = max(0, localMicSegmentCount - 1)
+                case .remoteSystem:
+                    remoteSystemSegmentCount = max(0, remoteSystemSegmentCount - 1)
+                }
+            } else {
+                kept.append(segment)
+            }
+        }
+
+        if removedCount > 0 {
+            finalizedSegments = kept
+            lastCoachedSegmentCount = max(0, min(finalizedSegments.count, lastCoachedSegmentCount - removedBeforeCoachCursor))
+        }
+        return removedCount
+    }
+
     public func allSegments() -> [TranscriptSegment] {
         finalizedSegments
     }

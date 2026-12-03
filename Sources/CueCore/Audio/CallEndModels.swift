@@ -33,7 +33,7 @@ public enum CallEndReason: Sendable, Equatable {
             if let appName, !appName.isEmpty {
                 return "AUTO-SAVED · \(appName) quiet"
             }
-            return "AUTO-SAVED · 3m silence"
+            return "AUTO-SAVED · Call went quiet"
         case .systemSleep:
             return "AUTO-SAVED · Mac slept"
         case .switchedToNewCall(let previousApp, _):
@@ -320,6 +320,7 @@ public enum CallEndTransition: Sendable, Equatable {
 public enum CallEndPath: Sendable, Equatable {
     case crossAppSwitch
     case appTerminated
+    case systemSleep
     case osFarewell
     case osStandard
     case farewellBilateral
@@ -330,7 +331,7 @@ public enum CallEndPath: Sendable, Equatable {
 
     var isOSDriven: Bool {
         switch self {
-        case .crossAppSwitch, .appTerminated, .osFarewell, .osStandard:
+        case .crossAppSwitch, .appTerminated, .systemSleep, .osFarewell, .osStandard:
             return true
         case .farewellBilateral, .farewellUnilateral, .deepSilenceManual, .deepSilenceTracked, .deepSilenceUnengaged:
             return false

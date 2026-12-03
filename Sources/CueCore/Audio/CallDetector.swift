@@ -299,18 +299,22 @@ public final class CallDetector {
     }
 
     /// Transitions between idle call-start discovery and active-session OS monitoring.
-    /// Clears stale discovery state (`activeCallKey`, `detectedCall`, debounce counters) on transition.
-    public func setMode(_ newMode: CallDetectorMode) {
+    /// Clears stale discovery state (`detectedCall`, debounce counters) on transition.
+    /// Pass `preserveActiveCallKey` when returning to `.idleDiscovery` while the call app
+    /// may still be active (e.g. manual End or silence auto-end) so the start banner does not
+    /// immediately reappear for the same session.
+    public func setMode(_ newMode: CallDetectorMode, preserveActiveCallKey: String? = nil) {
         let normalizedMode: CallDetectorMode
         switch newMode {
         case .idleDiscovery:
             normalizedMode = .idleDiscovery
+            activeCallKey = Self.normalizeTrackedFamilyKey(preserveActiveCallKey)
         case .activeMonitoring(let trackedFamilyKey):
             normalizedMode = .activeMonitoring(trackedFamilyKey: Self.normalizeTrackedFamilyKey(trackedFamilyKey))
+            activeCallKey = nil
         }
 
         mode = normalizedMode
-        activeCallKey = nil
         detectedCall = nil
         resetDebounceState()
     }
@@ -567,19 +571,15 @@ public final class CallDetector {
         guard !normalized.isEmpty else { return }
 
         // Ignore sub-process/helper exits (e.g. Chrome renderer helpers, Zoom CptHost)
-        // so only main application termination fires instant quit detection.
+        // and browser PWA wrappers (e.g. `com.google.Chrome.app.<id>`) so only main
+        // application termination fires instant quit detection.
         if Self.helperBundleSubstrings.contains(where: { normalized.contains($0) }) {
             return
         }
 
-        let matchesTracked: Bool
-        if normalized == trackedFamilyKey.lowercased() {
-            matchesTracked = true
-        } else if let family = Self.matchFamily(forLowercasedBundleID: normalized) {
-            matchesTracked = family.id == trackedFamilyKey
-        } else {
-            matchesTracked = false
-        }
+        let trackedLower = trackedFamilyKey.lowercased()
+        let matchesTracked = normalized == trackedLower
+            || (trackedLower == "com.microsoft.teams" && normalized == "com.microsoft.teams2")
 
         guard matchesTracked else { return }
         // Invalidate any in-flight CoreAudio poll started prior to app quit without
