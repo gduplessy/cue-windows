@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public enum MemoryStoreError: LocalizedError, Sendable, Equatable {
@@ -240,6 +241,13 @@ public actor MarkdownMemoryStore {
         }
 
         if slug.isEmpty || slug == "." || slug == ".." {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.unicodeScalars.contains(where: { CharacterSet.alphanumerics.contains($0) }) {
+                let canonical = trimmed.precomposedStringWithCanonicalMapping.lowercased()
+                let digest = SHA256.hash(data: Data(canonical.utf8))
+                let hex = digest.prefix(4).map { String(format: "%02x", $0) }.joined()
+                return "entity-\(hex)"
+            }
             return "unnamed"
         }
         return slug
@@ -886,7 +894,9 @@ public actor MarkdownMemoryStore {
 
         // 2b. Coaching Preferences (deterministically computed ONLY from aggregate feedback counters)
         if feedbackUpdated {
-            let newPrefs = Self.computeCoachingPreferences(from: meta)
+            var projectedMeta = meta
+            projectedMeta.totalCallsRecorded += 1
+            let newPrefs = Self.computeCoachingPreferences(from: projectedMeta)
             if newPrefs != hotDoc.coachingPreferences {
                 hotDoc.coachingPreferences = newPrefs
                 hotChanged = true
@@ -1702,6 +1712,11 @@ public actor MarkdownMemoryStore {
         var userNotesLines: [String] = []
 
         for line in lines {
+            if inUserNotes {
+                userNotesLines.append(line)
+                continue
+            }
+
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             let lowered = trimmed.lowercased()
 
@@ -1713,16 +1728,10 @@ public actor MarkdownMemoryStore {
             }
 
             if let canonicalManaged = managedLookup[lowered] {
-                inUserNotes = false
                 activeHeading = canonicalManaged
                 if sections[canonicalManaged] == nil {
                     sections[canonicalManaged] = []
                 }
-                continue
-            }
-
-            if inUserNotes {
-                userNotesLines.append(line)
                 continue
             }
 
@@ -2015,7 +2024,9 @@ public actor MarkdownMemoryStore {
         if totalDismissals >= 3 && totalDismissals >= totalPins * 2 {
             lines.append("Prefers a quiet, high signal-to-noise HUD (\(totalDismissals) dismissed vs \(totalPins) pinned) — stay silent unless impact is high.")
         } else if totalPins >= 3 && totalPins >= totalDismissals {
-            lines.append("Actively engages with surfaced cards (\(totalPins) pinned across \(max(1, meta.totalCallsRecorded)) calls) — continue surfacing verified facts and links.")
+            let recordedCalls = max(1, meta.totalCallsRecorded)
+            let callWord = recordedCalls == 1 ? "call" : "calls"
+            lines.append("Actively engages with surfaced cards (\(totalPins) pinned across \(recordedCalls) \(callWord)) — continue surfacing verified facts and links.")
         }
 
         if meta.manualQuestionCount >= 2 {
