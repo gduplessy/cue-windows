@@ -1,3 +1,5 @@
+> **Cue for Windows (unofficial fork).** This repository is a Windows-focused fork of [maccman/cue](https://github.com/maccman/cue), not affiliated with or endorsed by upstream. The macOS sources are kept unchanged to track upstream; Windows work lives in `windows/`. See [`docs/WINDOWS_PORT_PLAN.md`](docs/WINDOWS_PORT_PLAN.md). Licensed under the same MIT License ([`LICENSE`](LICENSE)); upstream copyright notice retained.
+
 <div align="center">
 
 <img src="assets/cue-icon.png" alt="Cue App Icon" width="96" height="96" />
