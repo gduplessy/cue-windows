@@ -21,6 +21,15 @@
 - **Category**: migration
 - **Planned at**: commit `ed90b84`, 2026-12-06
 
+## Carry-over from plan 007 (binding)
+
+- Plan 007 ported the Swift test at `Tests/CueCoreTests/PersistenceAndSecurityTests.swift:66` as a **skipped** test, with a skip reason that names plan 011. It needs `PromptTemplates.decodeJSON` and `ResearchWorkerOutput`, which this plan ports.
+- Plan 007 also added an interim test that decodes the same visual JSON through `LenientCardVisual`.
+- In this plan:
+  - Un-skip that test and make it pass against your `PromptTemplates.DecodeJson` / `ResearchWorkerOutput`.
+  - Delete the interim test only if the un-skipped test covers the same assertions.
+  - Update the matching `windows/UPSTREAM_SYNC.md` note.
+- Done criterion: `git grep -n "plan 011" windows/tests` returns no `Skip =` line.
 ## Why this matters
 
 Prompt wording is Cue's product: it decides when the coach stays silent, how research is scoped, and how

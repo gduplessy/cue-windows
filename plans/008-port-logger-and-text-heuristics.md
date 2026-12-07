@@ -21,6 +21,15 @@
 - **Category**: migration
 - **Planned at**: commit `ed90b84`, 2026-12-06
 
+## Carry-over from plan 007 (binding)
+
+- Plan 007 ported `SettingsStore` without `CueLogger`. Instead, `SettingsStore` takes an optional `ISettingsStoreLog` (`LogWarning`, `LogError`, `SetLLMTraceEnabled`). Each call site is marked `// Windows:`.
+- In this plan:
+  - Implement `ISettingsStoreLog` on top of the ported `CueLogger`, as an adapter or by having the logger implement the interface directly.
+  - Make the composition root and tests pass the real logger.
+  - Add a test that a settings decode failure reaches the logger.
+- Keep the interface. It is the injection seam later plans rely on, so do not inline `CueLogger` back into `SettingsStore`.
+- Done criterion: `git grep -n "ISettingsStoreLog" windows/src` shows an implementation backed by `CueLogger`.
 ## Why this matters
 
 The logger is used by almost every later component. The text heuristics decide what counts as real speech:
