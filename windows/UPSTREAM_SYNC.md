@@ -74,7 +74,7 @@ Status values: `TODO`, `IN PROGRESS`, `DONE`, `SKIPPED` (with reason). Each port
 | `Sources/CueCore/Models/SettingsStore.swift` | `windows/src/Cue.Core/Models/SettingsStore.cs` | 007 | DONE (note: CueLogger calls go through the `ISettingsStoreLog` seam, implemented by `CueLogger` since plan 008) |
 | `Sources/CueCore/Models/VisualModels.swift` | `windows/src/Cue.Core/Models/VisualModels.cs` | 007 | DONE (note: test `PersistenceAndSecurityTests.swift:66` CardVisual decoding un-skipped by plan 011; interim `LenientCardVisual` test removed) |
 | `Sources/CueCore/Persistence/CallExporter.swift` | — | — | TODO |
-| `Sources/CueCore/Transcription/AppleSpeechEngine.swift` | — | — | TODO |
+| `Sources/CueCore/Transcription/AppleSpeechEngine.swift` | `windows/src/Cue.Speech/SherpaTranscriptionEngine.cs` | 020 | REPLACED (sherpa-onnx; same channel, partial/final, live-vocabulary and stop semantics) |
 | `Sources/CueCore/Transcription/TranscriptCleaner.swift` | `windows/src/Cue.Core/Transcription/TranscriptCleaner.cs` | 008 | DONE (note: NFC + `ToLowerInvariant`, as Swift; Swift full case mapping vs .NET simple case mapping differs only for rare characters) |
 | `Sources/CueCore/Transcription/TranscriptionEngine.swift` | `windows/src/Cue.Core/Transcription/TranscriptionEngine.cs` | 015 | REPLACED (Windows impl; note: `ITranscriptionEngine` contract over `ChannelReader<AudioFrame>`) |
 | `Sources/CueCore/Updates/ReleaseUpdater.swift` | — | — | TODO |

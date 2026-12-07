@@ -115,3 +115,9 @@ Signer verification tests, 2 ported updater tests, manual install → update `wi
 
 - New signing certificates reset SmartScreen reputation; announce cert rotations and update `SignerPin.cs` in a release signed by the old cert first.
 - Open decision: MSIX/sparse packaging would unlock package identity features; revisit after v1.
+
+## Carry-over from plan 020 (binding)
+
+- `org.k2fsa.sherpa.onnx` pulls native runtimes for nine platforms. Publish with a Windows `RuntimeIdentifier` so
+  only that one ships. A `win-arm64` native package exists (2.0.3) but is untested.
+- Ship `windows/THIRD_PARTY_NOTICES.md` with the installer.

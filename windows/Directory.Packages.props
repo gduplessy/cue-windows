@@ -12,4 +12,7 @@
     <PackageVersion Include="NAudio" Version="3.3.0" />
     <PackageVersion Include="Microsoft.Windows.CsWin32" Version="0.3.371" />
   </ItemGroup>
+  <ItemGroup Label="Speech">
+    <PackageVersion Include="org.k2fsa.sherpa.onnx" Version="2.0.3" />
+  </ItemGroup>
 </Project>

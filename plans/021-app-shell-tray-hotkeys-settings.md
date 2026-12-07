@@ -141,3 +141,18 @@ Unit: hotkey parsing, readiness checks with fakes, owner-only DACL test (create 
 - Auth failure: catch `AgentBackendError.TurnFailed` and, when `CliEnvironment.IsAuthFailure(error.ResultText)`, show "run `claude` and /login".
 - Seam: `AppSettings` has no Git bash path. If the app offers one, store it and set `CliHost.GitBashPath` (re-added after the env scrub). Leave it `null` otherwise.
 - Quit handler: `ManagedProcessRegistry.Shared.TerminateAll()`.
+
+## Carry-over from plan 020 (binding)
+
+- Add `<activeCodePage>UTF-8</activeCodePage>` (namespace `http://schemas.microsoft.com/SMI/2019/WindowsSettings`)
+  to the `Cue.App` application manifest. Without it, models under a non-ASCII path (any user profile such as
+  `José`) fail to load; with it, Latin and Cyrillic paths were verified to load.
+- Composition root: create one `SherpaTranscriptionEngine(SpeechOptions, ModelManager, CueLogger)` and call
+  `LoadAsync()` at start-up. Call it again after the high-accuracy download finishes (no restart needed).
+- No settings fields exist yet for the models root or the transcription mode. Add them to Settings and map them to
+  `SpeechOptions.ModelsRoot` and `SpeechOptions.Mode` (shipped default: `SpeechOptions.DefaultMode`). Build the
+  `ModelManager` from the same root.
+- Download UI and System Readiness: `ModelManager.GetStatus(id)` / `DownloadAsync(id, progress, ct)`. Default =
+  `ModelManifest.ZipformerId`; high accuracy = `ParakeetId` plus `SileroVadId`. A failed verification throws
+  `ModelIntegrityException`; an interrupted download resumes on the next call. Show the attributions from
+  `THIRD_PARTY_NOTICES.md` (Parakeet is CC-BY-4.0).

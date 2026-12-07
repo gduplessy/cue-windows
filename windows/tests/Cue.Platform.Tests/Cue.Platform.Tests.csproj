@@ -22,4 +22,8 @@
     <ProjectReference Include="..\Cue.TestChildTree\Cue.TestChildTree.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="Speech\assets\*.wav" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>
