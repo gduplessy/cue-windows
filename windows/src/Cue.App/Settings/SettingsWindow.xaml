@@ -1,0 +1,254 @@
+<Window x:Class="Cue.App.Settings.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Cue Settings" Width="640" Height="720" MinWidth="520" MinHeight="460"
+        WindowStartupLocation="CenterScreen">
+  <Window.Resources>
+    <BooleanToVisibilityConverter x:Key="Visible" />
+    <Style x:Key="Header" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="16" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Margin" Value="0,18,0,8" />
+    </Style>
+    <Style x:Key="Caption" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Opacity" Value="0.7" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="Margin" Value="0,2,0,8" />
+    </Style>
+    <Style x:Key="Label" TargetType="TextBlock">
+      <Setter Property="Margin" Value="0,6,0,2" />
+    </Style>
+    <Style x:Key="Editor" TargetType="TextBox">
+      <Setter Property="AcceptsReturn" Value="True" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
+    </Style>
+  </Window.Resources>
+  <TabControl x:Name="Tabs" Margin="8">
+
+    <TabItem Header="General">
+      <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="12,0,16,16">
+          <TextBlock Style="{StaticResource Header}" Text="Updates" />
+          <TextBlock Text="{Binding VersionText, Mode=OneWay}" />
+          <TextBlock Style="{StaticResource Caption}" Text="Automatic update checks arrive with the Windows installer." />
+          <Button Content="Open Releases Page" Click="OnOpenReleases" HorizontalAlignment="Left" />
+          <CheckBox Content="Automatically check for updates" IsChecked="{Binding AutoCheckForUpdates}" Margin="0,8,0,0" />
+
+          <TextBlock Style="{StaticResource Header}" Text="Assistant" />
+          <TextBlock Style="{StaticResource Label}" Text="Backend" />
+          <ComboBox SelectedIndex="{Binding BackendIndex}">
+            <ComboBoxItem Content="Claude Code" />
+            <ComboBoxItem Content="Codex CLI" />
+            <ComboBoxItem Content="Hybrid" />
+          </ComboBox>
+          <TextBlock Style="{StaticResource Caption}"
+                     Text="During briefing and research your CLI agent can run shell commands, read files under your user profile, use your local MCP servers and skills, and (if enabled) search the web. File editing tools are blocked; shell and MCP actions are limited only by the prompt and your own CLI permission rules." />
+          <Button Content="View System Readiness" Click="OnShowReadiness" HorizontalAlignment="Left" />
+
+          <TextBlock Style="{StaticResource Header}" Text="During Calls" />
+          <CheckBox Content="Auto-detect video calls" IsChecked="{Binding AutoDetectCalls}" />
+          <TextBlock Style="{StaticResource Caption}" Text="Prompts when a call app uses your mic &amp; audio; ignores dictation apps." />
+          <CheckBox Content="Auto-end when call finishes" IsChecked="{Binding AutoEndCalls}" />
+          <TextBlock Style="{StaticResource Caption}" Text="Stops listening and saves notes automatically after your call app closes or goes quiet." />
+          <CheckBox Content="Stealth mode" IsChecked="{Binding StealthModeEnabled}" />
+          <TextBlock Style="{StaticResource Caption}" Text="Hide HUD from screen shares and screenshots. Takes effect with the HUD release; the current status window and notifications are visible to others." />
+          <CheckBox Content="Live web search" IsChecked="{Binding AllowWebSearch}" />
+          <TextBlock Style="{StaticResource Caption}" Text="Allow read-only web lookups during calls." />
+          <CheckBox Content="Calendar context" IsChecked="{Binding UseCalendar}" />
+          <TextBlock Style="{StaticResource Caption}" Text="Use meetings &amp; attendees from your signed-in calendar for pre-call briefs. Calendar sign-in is not available yet." />
+
+          <TextBlock Style="{StaticResource Header}" Text="Notes &amp; Identity" />
+          <TextBlock Style="{StaticResource Label}" Text="Your Name" />
+          <TextBox Text="{Binding UserDisplayName, UpdateSourceTrigger=PropertyChanged}" ToolTip="How Cue refers to you" />
+          <TextBlock Style="{StaticResource Label}" Text="About You &amp; Your Company" />
+          <TextBox Style="{StaticResource Editor}" Height="76" Text="{Binding UserContext, UpdateSourceTrigger=PropertyChanged}" />
+          <TextBlock Style="{StaticResource Caption}" Text="Brief bio &amp; company context, e.g. Founder of Acme, B2B analytics platform. Grounds live cards, anticipated questions, and research from the start of every call." />
+          <TextBlock Style="{StaticResource Label}" Text="Saved Calls" />
+          <DockPanel>
+            <Button DockPanel.Dock="Right" Content="Open" Tag="ExportDirectory" Click="OnOpenFolder" Margin="6,0,0,0" />
+            <Button DockPanel.Dock="Right" Content="Choose…" Tag="ExportDirectory" Click="OnChooseFolder" Margin="6,0,0,0" />
+            <TextBox IsReadOnly="True" Text="{Binding ExportDirectory, Mode=OneWay}" />
+          </DockPanel>
+
+          <TextBlock Style="{StaticResource Header}" Text="Memory" />
+          <CheckBox Content="Remember across calls" IsChecked="{Binding MemoryEnabled}" />
+          <TextBlock Style="{StaticResource Caption}" Text="Maintains a local Markdown vault (MEMORY.md, people, orgs, topics, vocabulary) so Cue improves over time." />
+          <StackPanel Visibility="{Binding MemoryEnabled, Converter={StaticResource Visible}}">
+            <CheckBox Content="Auto-update after calls" IsChecked="{Binding AutoUpdateMemory}" />
+            <TextBlock Style="{StaticResource Caption}" Text="Extracts durable facts, open commitments, and vocabulary after substantive calls with 1-click Undo." />
+            <TextBlock Style="{StaticResource Label}" Text="Memory Vault" />
+            <DockPanel>
+              <Button DockPanel.Dock="Right" Content="Open" Tag="MemoryDirectory" Click="OnOpenFolder" Margin="6,0,0,0" />
+              <Button DockPanel.Dock="Right" Content="Choose…" Tag="MemoryDirectory" Click="OnChooseFolder" Margin="6,0,0,0" />
+              <TextBox IsReadOnly="True" Text="{Binding MemoryDirectory, Mode=OneWay}" />
+            </DockPanel>
+            <TextBlock Style="{StaticResource Caption}" Text="{Binding MemorySummary}" />
+            <StackPanel Orientation="Horizontal">
+              <Button Content="Open MEMORY.md" Command="{Binding OpenMemoryFileCommand}" />
+              <Button Content="Compact Now" Command="{Binding CompactMemoryCommand}" Margin="8,0,0,0" />
+            </StackPanel>
+            <TextBlock Style="{StaticResource Caption}" Text="{Binding MemoryMessage}" />
+          </StackPanel>
+
+          <TextBlock Style="{StaticResource Header}" Text="Vocabulary" />
+          <TextBox Style="{StaticResource Editor}" Height="76" Text="{Binding CustomVocabulary, UpdateSourceTrigger=PropertyChanged}" />
+          <TextBlock Style="{StaticResource Caption}" Text="Names, companies, and acronyms (comma or line separated) to improve live transcription accuracy, e.g. Acme Corp, Priya Nair, ARR, SOC 2." />
+          <TextBlock Style="{StaticResource Caption}" Text="{Binding VocabularyCount, Mode=OneWay}" HorizontalAlignment="Right" />
+
+          <TextBlock Style="{StaticResource Header}" Text="Windows" />
+          <CheckBox Content="Start Cue when I sign in to Windows" IsChecked="{Binding StartWithWindows}" />
+          <TextBlock Style="{StaticResource Header}" Text="Global shortcuts" />
+          <TextBlock Style="{StaticResource Caption}" Text="Type a shortcut such as Ctrl+Shift+H, then press Tab. Leave empty to turn one off." />
+          <TextBlock Style="{StaticResource Label}" Text="Show / focus HUD" />
+          <TextBox Text="{Binding ShowHudHotkey}" />
+          <TextBlock Style="{StaticResource Caption}" Text="{Binding ShowHudHotkeyStatus, Mode=OneWay}" />
+          <TextBlock Style="{StaticResource Label}" Text="Start live call assist" />
+          <TextBox Text="{Binding StartSessionHotkey}" />
+          <TextBlock Style="{StaticResource Caption}" Text="{Binding StartSessionHotkeyStatus, Mode=OneWay}" />
+          <TextBlock Style="{StaticResource Label}" Text="Clear HUD" />
+          <TextBox Text="{Binding ClearHudHotkey}" />
+          <TextBlock Style="{StaticResource Caption}" Text="{Binding ClearHudHotkeyStatus, Mode=OneWay}" />
+          <TextBlock Style="{StaticResource Label}" Text="End call &amp; export" />
+          <TextBox Text="{Binding EndAndExportHotkey}" />
+          <TextBlock Style="{StaticResource Caption}" Text="{Binding EndAndExportHotkeyStatus, Mode=OneWay}" />
+
+          <TextBlock Style="{StaticResource Header}" Text="Transcription" />
+          <CheckBox Content="High-accuracy transcription (optional download)" IsChecked="{Binding HighAccuracy}" />
+          <TextBlock Style="{StaticResource Label}" Text="Models folder (empty = default)" />
+          <TextBox Text="{Binding ModelsRoot}" />
+          <TextBlock Style="{StaticResource Caption}" Text="{Binding ModelsRootInUse, Mode=OneWay, StringFormat=In use: {0}}" />
+          <TextBlock Style="{StaticResource Caption}" Text="Restart Cue to apply the transcription changes."
+                     Visibility="{Binding RestartNeeded, Mode=OneWay, Converter={StaticResource Visible}}" />
+
+          <Expander Header="Advanced" Margin="0,18,0,0">
+            <StackPanel Margin="0,8,0,0">
+              <TextBlock Style="{StaticResource Label}" Text="Working Directory" />
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Open" Tag="WorkingDirectory" Click="OnOpenFolder" Margin="6,0,0,0" />
+                <Button DockPanel.Dock="Right" Content="Choose…" Tag="WorkingDirectory" Click="OnChooseFolder" Margin="6,0,0,0" />
+                <TextBox IsReadOnly="True" Text="{Binding WorkingDirectory, Mode=OneWay}" />
+              </DockPanel>
+              <CheckBox Content="On-device question &amp; topic extractor" IsEnabled="False" IsChecked="False" Margin="0,8,0,0" />
+              <TextBlock Style="{StaticResource Caption}" Text="Not available on Windows (macOS Apple Foundation Models only)." />
+              <CheckBox Content="Log full LLM prompts &amp; responses" IsChecked="{Binding LogLLMPrompts}" />
+              <TextBlock Style="{StaticResource Caption}" Text="Saves prompts, contexts, tool outputs, and raw replies to %LOCALAPPDATA%\Cue\Logs\sessions for debugging (readable only by you, last 15 sessions)." />
+              <TextBlock Style="{StaticResource Label}" Text="Fast Model (default claude-haiku-4-5)" />
+              <TextBox Text="{Binding ClaudeFastModel, UpdateSourceTrigger=PropertyChanged}" />
+              <TextBlock Style="{StaticResource Label}" Text="Deep Model (default sonnet)" />
+              <TextBox Text="{Binding ClaudeDeepModel, UpdateSourceTrigger=PropertyChanged}" />
+              <TextBlock Style="{StaticResource Label}" Text="Codex Model (empty = CLI default)" />
+              <TextBox Text="{Binding CodexModel, UpdateSourceTrigger=PropertyChanged}" />
+              <TextBlock Style="{StaticResource Label}" Text="{Binding CoachIntervalSeconds, StringFormat=Min cooldown: {0:0}s}" />
+              <Slider Minimum="2" Maximum="15" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding CoachIntervalSeconds}" />
+              <TextBlock Style="{StaticResource Label}" Text="{Binding PreemptIntervalSeconds, StringFormat=Preemptor interval: {0:0}s}" />
+              <Slider Minimum="20" Maximum="120" TickFrequency="5" IsSnapToTickEnabled="True" Value="{Binding PreemptIntervalSeconds}" />
+              <TextBlock Style="{StaticResource Label}" Text="{Binding MaxConcurrentWorkers, StringFormat=Max parallel workers: {0}}" />
+              <Slider Minimum="1" Maximum="5" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding MaxConcurrentWorkers}" />
+              <TextBlock Style="{StaticResource Label}" Text="{Binding MemoryCompactionIntervalCalls, StringFormat=Compact memory every {0} calls}" />
+              <Slider Minimum="3" Maximum="50" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding MemoryCompactionIntervalCalls}" />
+              <TextBlock Style="{StaticResource Label}" Text="Custom claude path (empty = auto-detect from PATH)" />
+              <TextBox Text="{Binding ClaudeCLIPath}" />
+              <TextBlock Style="{StaticResource Label}" Text="Custom codex path (empty = auto-detect from PATH)" />
+              <TextBox Text="{Binding CodexCLIPath}" />
+              <Button Content="Reset Advanced Defaults" Command="{Binding ResetAdvancedCommand}" HorizontalAlignment="Right" Margin="0,10,0,0" />
+            </StackPanel>
+          </Expander>
+        </StackPanel>
+      </ScrollViewer>
+    </TabItem>
+
+    <TabItem Header="Prompts">
+      <Grid Margin="12">
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="3*" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="2*" />
+          <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <StackPanel>
+          <TextBlock Style="{StaticResource Header}" Text="Live Research &amp; Briefing" Margin="0,0,0,4" />
+          <TextBlock Style="{StaticResource Caption}" Text="Guides how your CLI agent uses installed skills, MCP tools, notes, and calendar during calls." />
+        </StackPanel>
+        <TextBox Grid.Row="1" Style="{StaticResource Editor}" FontFamily="Consolas" Text="{Binding ResearchInstructions, UpdateSourceTrigger=PropertyChanged}" />
+        <StackPanel Grid.Row="2">
+          <TextBlock Style="{StaticResource Header}" Text="Post-Call Sync" Margin="0,14,0,4" />
+          <TextBlock Style="{StaticResource Caption}" Text="Optional prompt run on demand after a call ends to sync the saved Markdown report." />
+        </StackPanel>
+        <TextBox Grid.Row="3" Style="{StaticResource Editor}" FontFamily="Consolas" Text="{Binding PostCallSyncPrompt, UpdateSourceTrigger=PropertyChanged}" />
+        <Button Grid.Row="4" Content="Reset Prompts to Defaults" Command="{Binding ResetPromptsCommand}" HorizontalAlignment="Right" Margin="0,10,0,0" />
+      </Grid>
+    </TabItem>
+
+    <TabItem x:Name="ReadinessTab" Header="System Readiness">
+      <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="12,12,16,16">
+          <Border BorderThickness="1" BorderBrush="Gray" CornerRadius="6" Padding="12" Margin="0,0,0,12"
+                  Visibility="{Binding ShowFirstRunPrompt, Mode=OneWay, Converter={StaticResource Visible}}">
+            <StackPanel>
+              <TextBlock Text="Welcome to Cue. Start it automatically when you sign in to Windows?" TextWrapping="Wrap" />
+              <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                <Button Content="Start with Windows" Command="{Binding AnswerFirstRunCommand}" CommandParameter="yes" />
+                <Button Content="Not now" Command="{Binding AnswerFirstRunCommand}" CommandParameter="no" Margin="8,0,0,0" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+
+          <Button Content="Re-check" Command="{Binding RefreshReadinessCommand}" HorizontalAlignment="Left" />
+          <ProgressBar IsIndeterminate="True" Height="3" Margin="0,8,0,0"
+                       Visibility="{Binding IsCheckingReadiness, Converter={StaticResource Visible}}" />
+
+          <ItemsControl ItemsSource="{Binding Readiness}" Margin="0,8,0,0">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <DockPanel Margin="0,0,0,12">
+                  <Button x:Name="Fix" DockPanel.Dock="Right" VerticalAlignment="Top" Content="Fix" Margin="8,0,0,0"
+                          Command="{Binding DataContext.FixCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                          CommandParameter="{Binding}" />
+                  <TextBlock x:Name="Glyph" DockPanel.Dock="Left" Width="26" FontSize="14" Text="&#x2713;" Foreground="#2E9E44" />
+                  <StackPanel>
+                    <TextBlock TextWrapping="Wrap">
+                      <Run Text="{Binding Title, Mode=OneWay}" FontWeight="SemiBold" />
+                      <Run Text=" — " />
+                      <Run Text="{Binding Summary, Mode=OneWay}" />
+                    </TextBlock>
+                    <TextBlock Style="{StaticResource Caption}" Text="{Binding Hint}" Margin="0,2,0,0" />
+                  </StackPanel>
+                </DockPanel>
+                <DataTemplate.Triggers>
+                  <DataTrigger Binding="{Binding Status}" Value="NeedsAttention">
+                    <Setter TargetName="Glyph" Property="Text" Value="!" />
+                    <Setter TargetName="Glyph" Property="Foreground" Value="#D9820F" />
+                  </DataTrigger>
+                  <DataTrigger Binding="{Binding Status}" Value="Optional">
+                    <Setter TargetName="Glyph" Property="Text" Value="&#x25CB;" />
+                    <Setter TargetName="Glyph" Property="Foreground" Value="Gray" />
+                  </DataTrigger>
+                  <DataTrigger Binding="{Binding Fix}" Value="None">
+                    <Setter TargetName="Fix" Property="Visibility" Value="Collapsed" />
+                  </DataTrigger>
+                  <DataTrigger Binding="{Binding Fix}" Value="DownloadDefaultModel">
+                    <Setter TargetName="Fix" Property="Content" Value="Download" />
+                  </DataTrigger>
+                  <DataTrigger Binding="{Binding Fix}" Value="DownloadHighAccuracyModel">
+                    <Setter TargetName="Fix" Property="Content" Value="Download" />
+                  </DataTrigger>
+                </DataTemplate.Triggers>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+
+          <ProgressBar Maximum="100" Value="{Binding DownloadPercent, Mode=OneWay}" Height="6"
+                       Visibility="{Binding IsDownloading, Converter={StaticResource Visible}}" />
+          <TextBlock Style="{StaticResource Caption}" Text="{Binding DownloadMessage}" />
+
+          <TextBlock Style="{StaticResource Caption}" Margin="0,12,0,0"
+                     Text="Speech models: Streaming Zipformer (k2-fsa/icefall, Apache-2.0). High accuracy: Parakeet TDT 0.6B v2 by NVIDIA, CC-BY-4.0 (https://creativecommons.org/licenses/by/4.0/), converted to ONNX and int8-quantized by k2-fsa/sherpa-onnx; Silero VAD (MIT)." />
+          <Button Content="Third-party notices" Click="OnOpenNotices" HorizontalAlignment="Left" />
+        </StackPanel>
+      </ScrollViewer>
+    </TabItem>
+  </TabControl>
+</Window>
