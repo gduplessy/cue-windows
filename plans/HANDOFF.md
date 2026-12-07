@@ -1,0 +1,44 @@
+# Handoff: orchestrating the Cue Windows port
+
+Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `windows-port-plan` at `4e5d6b4`.
+
+## Ground rules from the owner
+
+- The only remote is `origin` = `gduplessy/cue-windows`. Never push to `maccman/cue`; for upstream syncs, fetch by URL only.
+- Do not wait for a "go" between plans. Start each plan when its dependencies are merged, in parallel where possible. Ask only for things that need the owner.
+- Never handle credentials. Windows code lives in `windows/`; upstream Swift (`Sources/`, `Tests/`, `LICENSE`) is read-only reference.
+- PR #1 (`windows-port-plan` -> `main`) is open on the fork. Do not merge it unless asked.
+
+## State at this snapshot
+
+- Done and merged: 001-011, 013, 015.
+- Running, each in its own session and worktree: 012, 016, 017, 018. Their branches appear on `origin` (named `claude/<random>`) only when they finish. Find the branch through the session list, or `git worktree list` on the owner's machine.
+- Next: 014 after 012. 019 after 011-015, 017, 018. Then follow the dependency table in `plans/README.md`.
+- If a plan session died (usage limit), either tell it to continue, or check its worktree for uncommitted work before restarting the plan.
+
+## Loop for each finished plan branch
+
+1. In a temporary worktree of the branch:
+   - `dotnet build windows/Cue.sln -c Release --no-incremental` (0 warnings, 0 errors)
+   - `dotnet test windows/Cue.sln -c Release --no-build --filter "Category!=Device"` (Failed: 0)
+   - `dotnet format windows/Cue.sln --verify-no-changes`
+   - Scope: changes only under `windows/`, `plans/`, and `.github/workflows/windows-ci.yml`; no `.swift` files.
+2. Merge into `windows-port-plan` with `--no-ff`. Expected conflicts:
+   - `plans/README.md` and `windows/UPSTREAM_SYNC.md` table rows: keep whichever side of each row is not `TODO`.
+   - Two "Carry-over from plan N (binding)" sections appended to the same plan: keep both.
+3. Re-run the three gates on the merged tree, then push `HEAD:windows-port-plan`.
+4. Start newly unblocked plans. Give each the gates above, tell it to add a "Carry-over" section to any later plan it leaves work for, to merge `origin/windows-port-plan` before pushing, and to push only its own branch (no PR, no merge).
+
+## Known traps
+
+- CI builds Release and has flagged analyzer CA2026 that local Debug builds missed. Never use `JsonDocument.Parse(x).RootElement`; use `JsonElement.Parse(x)`.
+- The root `.gitignore` rule `*.app/` hides folders ending in `.App`; `windows/.gitignore` un-ignores `src/Cue.App/`.
+- `windows/spikes/` is frozen and outside the solution. Copy code from it, never reference it.
+
+## Waiting on the owner
+
+- Decision: memory-note names that slugify to Windows device names (`Con`, `Nul`) are currently blocked. Recommended: keep.
+- Decision (open, low urgency): Codex `exec --search` is not in the 0.156.0 help; ported as-is.
+- Manual hardware checks: see "Open operator checks" in `plans/README.md`, plus those recorded by plan 015 (and later 017).
+- Google OAuth client and consent-screen verification (plan 023); Azure Trusted Signing account (plan 024).
+- An hourly restart-after-usage-limit task was blocked by permission settings and does not exist.
