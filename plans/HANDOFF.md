@@ -1,6 +1,6 @@
 # Handoff: orchestrating the Cue Windows port
 
-Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `windows-port-plan` after merging 019 (390 tests pass, 6 skipped).
+Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `windows-port-plan` after merging 021 (430 tests pass, 6 skipped).
 
 ## Ground rules from the owner
 
@@ -11,8 +11,8 @@ Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `wind
 
 ## State at this snapshot
 
-- Done and merged: 001-020.
-- Next: 021 (unblocked). Check the session list or `git worktree list` for a running 021 before starting one. Then follow the dependency table in `plans/README.md`.
+- Done and merged: 001-021 (021 still needs a live end-to-end check by the owner).
+- Next: 022 and 024 are unblocked (024 can pack unsigned until Azure signing exists). Check the session list or `git worktree list` before starting either. 023 also has its code dependencies; sign-in needs the owner's Google OAuth client.
 - If a plan session died (usage limit), either tell it to continue, or check its worktree for uncommitted work before restarting the plan.
 
 ## Loop for each finished plan branch
@@ -40,7 +40,7 @@ Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `wind
 - Decision: memory-note names that slugify to Windows device names (`Con`, `Nul`) are currently blocked. Recommended: keep.
 - Decision (open, low urgency): Codex `exec --search` is not in the 0.156.0 help; ported as-is.
 - Manual hardware checks: see "Open operator checks" in `plans/README.md`, plus those recorded by plan 015 (and later 017).
-- Review before plan 021 ships: with tools on, the research prompt tells the model to search local files and MCP servers (from plan 019; not exercised with tools on).
+- Review before the app ships: with tools on, the research prompt tells the model to search local files and MCP servers (from plan 019; not exercised with tools on). As built in 021: research has shell (Bash, PowerShell), file reads, local MCP servers, user skills and optional web search; file-edit tools and cloud MCP are off. Recommended: limit it to owner-chosen folders (asked, not yet answered).
 - Decision (open): the default speech mode outputs uppercase, unpunctuated text; recasing is undecided. Codex coach turns take about 17-19 s; Claude is recommended for the coach role.
 - Google OAuth client and consent-screen verification (plan 023); Azure Trusted Signing account (plan 024).
 - An hourly restart-after-usage-limit task was blocked by permission settings and does not exist.
