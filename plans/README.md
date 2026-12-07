@@ -21,7 +21,7 @@ before starting, honor its STOP conditions, and update your row when done.
 | 010 | Port agent launch specs and parsers (+ Windows prompt delivery) | 1 | P1 | M | 004, 008 | DONE (2026-12-07; 4 of 4 Swift tests pass + 17 new `WindowsPromptDeliveryTests` cases; `AgentBackend.swift` models only; `ClaudeCLIBackend`/`CodexCLIBackend` are `partial` for 018; OPEN: Codex `--search` unverified on 0.156.0) |
 | 011 | Port prompt templates and calendar meeting context | 1 | P1 | M | 007, 008 | DONE (2026-12-07; Core 62 pass, 4 skipped: +29 tests, 3 new skips (2 Tier 0, 1 entitlements); 007 skip resolved; ActiveCardSummary seam for 012) |
 | 012 | Port `CallContextStore` | 1 | P1 | M | 011 | TODO |
-| 013 | Port memory store + Windows path guards | 1 | P1 | L | 007, 008 | TODO |
+| 013 | Port memory store + Windows path guards | 1 | P1 | L | 007, 008 | DONE (2026-12-07; 22 of 22 Swift tests pass (23 incl. 007), 56 Windows path-guard cases incl. junctions; seams: `MemoryCalendarMeeting` for 019, `CallContextStore` text helpers for 012; open: names slugifying to device names (Con, Nul) are blocked) |
 | 014 | Port exporter and release-version logic | 1 | P2 | S | 012 | TODO |
 | 015 | Audio contracts + Windows capture layer | 2 | P1 | L | 002, 008 | TODO |
 | 016 | Port acoustic echo canceller | 2 | P2 | L | 015 | TODO |
