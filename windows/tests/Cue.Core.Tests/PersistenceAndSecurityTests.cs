@@ -1,8 +1,9 @@
 // Ported from Tests/CueCoreTests/PersistenceAndSecurityTests.swift @ upstream 3c93cab
-// Plan 007 ports the CardLink/CardVisual tests (Swift lines 43, 66, 166, 300). The remaining tests of
-// this suite (CallExporter, CallContextStore) are ported by plans 012 and 014.
+// Plan 007 ports the CardLink/CardVisual tests (Swift lines 43, 66, 166, 300); plan 011 un-skipped line 66.
+// The remaining tests of this suite (CallExporter, CallContextStore) are ported by plans 012 and 014.
 
 using System.Text;
+using Cue.Core.Agents;
 using Cue.Core.Models;
 
 namespace Cue.Core.Tests;
@@ -34,44 +35,52 @@ public class PersistenceAndSecurityTests
         Assert.Contains(extracted, l => l.Kind == LinkKind.GoogleSheet);
     }
 
-    [Fact(
-        DisplayName = "CardVisual decodes primitives and leniently ignores unknown visual types",
-        Skip = "Needs PromptTemplates.decodeJSON and ResearchWorkerOutput (Sources/CueCore/Agents/PromptTemplates.swift), ported by plan 011. "
-            + "Interim coverage of the CardVisual part: CardVisualDecodesPrimitivesViaLenientCardVisual.")]
+    [Fact(DisplayName = "CardVisual decodes primitives and leniently ignores unknown visual types")]
     public void CardVisualDecoding()
     {
-        // Swift body (port when plan 011 lands):
-        //   let decoded = PromptTemplates.decodeJSON(ResearchWorkerOutput.self, from: researchJSON)
-        //   #expect(decoded?.found == true); #expect(decoded?.links?.count == 1)
-        //   metrics visual with 2 items, items[0].value == "$2.4M"
-        //   let resilient = PromptTemplates.decodeJSON(ResearchWorkerOutput.self, from: badVisualJSON)
-        //   #expect(resilient?.title == "Still Works"); #expect(resilient?.visual?.value == nil)
-    }
-
-    // Windows-side interim test until plan 011 ports ResearchWorkerOutput: the same `visual` JSON blocks as
-    // the Swift CardVisualDecoding test, decoded through LenientCardVisual directly.
-    [Fact(DisplayName = "CardVisual primitives and unknown types decode through LenientCardVisual (interim for plan 011)")]
-    public void CardVisualDecodesPrimitivesViaLenientCardVisual()
-    {
-        const string metricsVisualJSON = """
+        var researchJSON = """
         {
-          "type": "metrics",
-          "items": [
-            { "label": "ARR", "value": "$2.4M", "note": "+34% YoY", "accent": "green" },
-            { "label": "Runway", "value": "24 mo" }
-          ]
+          "found": true,
+          "title": "Q4 Budget",
+          "bullets": ["Target runway is 24 months."],
+          "links": [
+            { "label": "Budget Sheet", "url": "https://docs.google.com/spreadsheets/d/example-abc/edit" }
+          ],
+          "visual": {
+            "type": "metrics",
+            "items": [
+              { "label": "ARR", "value": "$2.4M", "note": "+34% YoY", "accent": "green" },
+              { "label": "Runway", "value": "24 mo" }
+            ]
+          },
+          "context_fact": "Current ARR is $2.4M with 24 months of runway."
         }
         """;
-        var decoded = CueJson.Deserialize<LenientCardVisual>(metricsVisualJSON);
-        var metrics = Assert.IsType<CardVisual.Metrics>(decoded.Value);
-        Assert.Equal(2, metrics.Items.Count);
-        Assert.Equal("$2.4M", metrics.Items[0].Value);
+        var decoded = PromptTemplates.DecodeJSON<ResearchWorkerOutput>(researchJSON);
+        Assert.True(decoded?.Found == true);
+        Assert.Equal(1, decoded?.Links?.Count);
+        if (decoded?.Visual?.Value is CardVisual.Metrics metrics)
+        {
+            Assert.Equal(2, metrics.Items.Count);
+            Assert.Equal("$2.4M", metrics.Items[0].Value);
+        }
+        else
+        {
+            Assert.Fail("Expected metrics visual");
+        }
 
-        const string badVisualJSON = """
-        { "type": "hologram_3d", "data": 42 }
+        var badVisualJSON = """
+        {
+          "found": true,
+          "title": "Still Works",
+          "bullets": ["Fallback text preserved"],
+          "visual": { "type": "hologram_3d", "data": 42 },
+          "context_fact": "Fallback fact."
+        }
         """;
-        var resilient = CueJson.Deserialize<LenientCardVisual>(badVisualJSON);
-        Assert.Null(resilient.Value);
+        var resilient = PromptTemplates.DecodeJSON<ResearchWorkerOutput>(badVisualJSON);
+        Assert.Equal("Still Works", resilient?.Title);
+        Assert.Null(resilient?.Visual?.Value);
     }
 
     [Fact(DisplayName = "CardLink.validatedURL enforces strict scheme allowlist and blocks dangerous schemes, remote file hosts, and control chars")]
