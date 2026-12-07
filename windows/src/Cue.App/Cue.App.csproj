@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Cue.Core\Cue.Core.csproj" />
+    <ProjectReference Include="..\Cue.Platform.Windows\Cue.Platform.Windows.csproj" />
+    <ProjectReference Include="..\Cue.Speech\Cue.Speech.csproj" />
+  </ItemGroup>
+
+</Project>
