@@ -148,7 +148,7 @@ internal sealed unsafe class ProcessLoopbackCapture : IDisposable
                 const uint flags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK
                                    | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
 
-                // Do not call GetMixFormat: unsupported on process-loopback clients.
+                // Never query the mix format here: unsupported on process-loopback clients (explicit 48 kHz float32 instead).
                 client.Initialize(AUDCLNT_SHAREMODE.AUDCLNT_SHAREMODE_SHARED, flags, BufferDuration100ns, 0, fmt);
                 client.GetBufferSize(out var bufferFrames);
                 client.SetEventHandle(evt.SafeWaitHandle);
