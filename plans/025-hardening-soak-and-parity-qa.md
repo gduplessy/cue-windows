@@ -116,3 +116,11 @@ This plan is the test plan; new automated tests are added for any bug fixed duri
 ## Maintenance notes
 
 - Re-run Steps 1–3 before every minor release and after every upstream sync that touches agents, memory, or links.
+
+## Carry-over from plan 020 (binding)
+
+- Real-call validation gate is still pending operator recordings (plan 020 step 6, rule in
+  `windows/spikes/SttSpike/FINDINGS.md`). Changing the default mode is one value (`SpeechOptions.DefaultMode`) and
+  needs the owner's approval. The spike harness picked the fp32 Zipformer decoder; the app ships the pinned int8
+  decoder and always decodes with `modified_beam_search`, so measure with `SherpaTranscriptionEngine`.
+- Soak: long idle remote audio (digital zeros) must yield no text; check on real hardware too.

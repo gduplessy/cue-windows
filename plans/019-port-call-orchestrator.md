@@ -178,3 +178,12 @@ Tests to port:
 - New error `AgentBackendError.TurnFailed(ResultText)`: the CLI reported a failed turn (`is_error`, Codex `turn.failed`). A persistent session stays alive and the turn does not count toward recycle. Upstream returned this text as an answer; do not treat it as card content.
 - On app exit call `ManagedProcessRegistry.Shared.TerminateAll()`.
 - Observed on 2026-12-07 (Claude Code 2.1.337): with `--model haiku` the init event says `claude-haiku-5-5` but assistant messages and `modelUsage` report `claude-sonnet-5-5`, also with the raw CLI. Check telemetry before relying on haiku latency or cost in the harness.
+
+## Carry-over from plan 020 (binding)
+
+- `SherpaTranscriptionEngine` (in `Cue.Speech`) implements `ITranscriptionEngine`. Stop capture first, then await
+  `StopAllAsync()`: every pending final is delivered before it returns.
+- Default-mode text is UPPERCASE without punctuation (for example `PLEASE SEND THE PROPOSAL`), unlike Apple's
+  cased, punctuated output. High-accuracy finals are cased and punctuated; its partials are uppercase. Check every
+  heuristic that depends on case or `?` (question triggers, farewell and name matching), and decide with the owner
+  whether to recase for the HUD and prompts.
