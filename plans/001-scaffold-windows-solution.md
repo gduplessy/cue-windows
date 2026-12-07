@@ -45,9 +45,17 @@ baseline to stay green against.
   - `windows/spikes/` — throwaway Phase-0 console experiments (not in the main solution build)
 - Background design doc: `docs/WINDOWS_PORT_PLAN.md` (sections cited as §N). This plan is authoritative for this task if they disagree.
 
-- `windows/` does not exist yet. Repo root contains: `CONTRIBUTING.md LICENSE Package.swift README.md Resources/ SECURITY.md Sources/ Tests/ assets/ docs/ scripts/ plans/`.
+- `windows/` contains only `windows/spikes/` (spikes 002–006 ran before this plan; merged 2026-12-07). Five standalone console/WPF projects live there, each with its own `PackageReference Version=` attributes and some with their own `nuget.config`:
+  - `AudioCaptureSpike/` (NAudio 3.3.0, Microsoft.Windows.CsWin32 0.3.371)
+  - `StealthSpike/` (no packages)
+  - `CliSpike/` (CsWin32 0.3.371)
+  - `SttSpike/` (org.k2fsa.sherpa.onnx 2.0.3, System.Speech 10.0.15)
+  - `DetectionSpike/` (NAudio.Wasapi 2.2.1, System.Management 10.0.0)
+
+  They must keep building after this plan. Do not edit them; isolate them instead (Step 2).
+- Repo root contains: `CONTRIBUTING.md LICENSE Package.swift README.md Resources/ SECURITY.md Sources/ Tests/ assets/ docs/ scripts/ plans/ windows/`.
 - Existing workflows: `.github/workflows/ci.yml` (macOS-26 Swift build/test) and `.github/workflows/release.yml` (fires on `v*` tags). Do NOT edit either; add a new file instead.
-- The machine used during planning had only the .NET **6.0.428** SDK. .NET 10 must be installed first.
+- .NET SDK **10.0.404** is already installed on the dev machine (installed for the spikes). Step 1 is a check only.
 - `LICENSE` is MIT, "Copyright (c) 2026 Cue Contributors". It stays unchanged.
 
 ## Commands you will need
@@ -78,7 +86,7 @@ baseline to stay green against.
 
 ## Git workflow
 
-- Branch from the latest `main`: `git switch main && git pull && git switch -c win/001-scaffold-windows-solution`.
+- Branch from `windows-port-plan` (it holds `plans/` and `windows/spikes/`; `main` does not until PR #1 merges): `git fetch origin && git switch -c win/001-scaffold-windows-solution origin/windows-port-plan`. Once PR #1 is merged, branch from `main` instead.
 - Conventional commits, matching repo history (e.g. `fix(calendar): add Hardened Runtime calendars entitlement…`). Use scope `win-<area>`, e.g. `feat(win-core): port CallEndStateMachine`.
 - Commit per step or logical unit. Do NOT push or open a PR unless the operator told you to; if told to push, push only to `origin` (the fork).
 
@@ -87,7 +95,7 @@ baseline to stay green against.
 
 ### Step 1: Install the .NET 10 SDK
 
-Run `winget install --id Microsoft.DotNet.SDK.10 --accept-source-agreements --accept-package-agreements`.
+Check `dotnet --list-sdks` first; 10.0.404 should already be present. Only if no `10.` line appears, run `winget install --id Microsoft.DotNet.SDK.10 --accept-source-agreements --accept-package-agreements`.
 
 **Verify**: `dotnet --list-sdks` → includes a line starting with `10.`
 
@@ -98,7 +106,13 @@ Run `winget install --id Microsoft.DotNet.SDK.10 --accept-source-agreements --ac
 - `windows/Directory.Packages.props`: central versions for `xunit`, `xunit.runner.visualstudio`, `Microsoft.NET.Test.Sdk`, `coverlet.collector` (latest stable at time of execution). Later plans add packages here.
 - `windows/.editorconfig`: `root = true`, 4-space indent, `file_scoped` namespaces (`csharp_style_namespace_declarations = file_scoped:warning`), `dotnet_sort_system_directives_first = true`.
 
-**Verify**: `Test-Path windows/global.json, windows/Directory.Build.props, windows/Directory.Packages.props, windows/.editorconfig` → four `True`.
+- Isolate the spikes from these settings. MSBuild imports the nearest `Directory.Build.props` / `Directory.Packages.props` walking up the tree. Without isolation, the spikes inherit `ManagePackageVersionsCentrally=true` (error NU1008 on their `Version=` attributes) and `TreatWarningsAsErrors=true`.
+  - Create `windows/spikes/Directory.Build.props`: `<Project><PropertyGroup><ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally></PropertyGroup></Project>`. Do not import the parent.
+  - Create `windows/spikes/Directory.Packages.props`: `<Project><PropertyGroup><ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally></PropertyGroup></Project>`.
+
+**Verify**:
+- `Test-Path windows/global.json, windows/Directory.Build.props, windows/Directory.Packages.props, windows/.editorconfig, windows/spikes/Directory.Build.props, windows/spikes/Directory.Packages.props` → six `True`.
+- `foreach ($p in Get-ChildItem windows/spikes -Recurse -Filter *.csproj) { dotnet build $p.FullName -c Debug }` → every project prints `Build succeeded.` with `0 Error(s)`. Warnings are allowed in spikes.
 
 ### Step 3: Create the solution and projects
 
@@ -111,7 +125,7 @@ dotnet new classlib -n Cue.Speech -o src/Cue.Speech -f net10.0
 dotnet new wpf -n Cue.App -o src/Cue.App -f net10.0
 dotnet new xunit -n Cue.Core.Tests -o tests/Cue.Core.Tests -f net10.0
 dotnet new xunit -n Cue.Platform.Tests -o tests/Cue.Platform.Tests -f net10.0
-dotnet sln add (Get-ChildItem -Recurse -Filter *.csproj).FullName
+dotnet sln add (Get-ChildItem src, tests -Recurse -Filter *.csproj).FullName   # never add windows/spikes projects
 ```
 Then edit:
 - `Cue.Platform.Windows`, `Cue.Speech`, `Cue.App`, `Cue.Platform.Tests`: `<TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>` (Windows 10 2004 is the minimum: process loopback and `WDA_EXCLUDEFROMCAPTURE` need it). `Cue.App` also `<UseWPF>true</UseWPF>`, `<OutputType>WinExe</OutputType>`, `<ApplicationManifest>app.manifest</ApplicationManifest>` with per-monitor-v2 DPI awareness and `supportedOS` Windows 10.
@@ -149,6 +163,7 @@ Create `.github/workflows/windows-ci.yml`:
 - [ ] `dotnet build windows/Cue.sln -c Debug` → `0 Warning(s)`, `0 Error(s)`
 - [ ] `dotnet test windows/Cue.sln --filter "Category!=Device"` → `Failed: 0`
 - [ ] `dotnet format windows/Cue.sln --verify-no-changes` exits 0
+- [ ] Each `windows/spikes/*/*.csproj` still builds (`0 Error(s)`), and `dotnet sln windows/Cue.sln list` lists no path under `spikes`
 - [ ] Upstream untouched: `git diff --stat main -- Sources Tests Package.swift scripts Resources .github/workflows/ci.yml .github/workflows/release.yml LICENSE` prints nothing
 - [ ] `plans/README.md` status row for this plan updated
 - [ ] `git status --porcelain` lists only paths under `windows/`, `.github/workflows/windows-ci.yml`, `plans/README.md`
@@ -164,5 +179,9 @@ Create `.github/workflows/windows-ci.yml`:
 ## Maintenance notes
 
 - Repo owner (not the executor): disable the upstream macOS workflows in the fork with `gh workflow disable CI` and `gh workflow disable Release` (GitHub settings, not files) so fork pushes don't burn macOS minutes and upstream merges stay conflict-free.
-- Every later plan adds packages to `Directory.Packages.props`; reviewers should reject per-project `Version=` attributes.
+- Every later plan adds packages to `Directory.Packages.props`; reviewers should reject per-project `Version=` attributes (spikes excepted; they are isolated and frozen).
+- Package versions proven by the spikes and reused by later plans:
+  - Microsoft.Windows.CsWin32 0.3.371: plans 015, 017, 018, 022
+  - org.k2fsa.sherpa.onnx 2.0.3: plan 020
+  - NAudio: spike 002 used 3.3.0 and spike 006 used NAudio.Wasapi 2.2.1. Plan 015 picks one version for the whole solution and plan 017 uses the same.
 - `UPSTREAM_SYNC.md` is updated by every porting plan (Status → `DONE`).

@@ -91,7 +91,7 @@ backend: tokens stay on the machine.
 
 ## Git workflow
 
-- Branch from the latest `main`: `git switch main && git pull && git switch -c win/023-sign-in-with-google-and-calendar`.
+- Branch from `windows-port-plan` (it holds `plans/` and `windows/`; `main` does not until PR #1 merges, after which branch from `main`): `git fetch origin && git switch -c win/023-sign-in-with-google-and-calendar origin/windows-port-plan`.
 - Conventional commits, matching repo history (e.g. `fix(calendar): add Hardened Runtime calendars entitlement…`). Use scope `win-<area>`, e.g. `feat(win-core): port CallEndStateMachine`.
 - Commit per step or logical unit. Do NOT push or open a PR unless the operator told you to; if told to push, push only to `origin` (the fork).
 

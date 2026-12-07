@@ -94,7 +94,7 @@ Tests to port:
 
 ## Git workflow
 
-- Branch from the latest `main`: `git switch main && git pull && git switch -c win/019-port-call-orchestrator`.
+- Branch from `windows-port-plan` (it holds `plans/` and `windows/`; `main` does not until PR #1 merges, after which branch from `main`): `git fetch origin && git switch -c win/019-port-call-orchestrator origin/windows-port-plan`.
 - Conventional commits, matching repo history (e.g. `fix(calendar): add Hardened Runtime calendars entitlement…`). Use scope `win-<area>`, e.g. `feat(win-core): port CallEndStateMachine`.
 - Commit per step or logical unit. Do NOT push or open a PR unless the operator told you to; if told to push, push only to `origin` (the fork).
 

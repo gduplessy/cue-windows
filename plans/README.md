@@ -10,11 +10,11 @@ before starting, honor its STOP conditions, and update your row when done.
 | Plan | Title | Phase | Priority | Effort | Depends on | Status |
 |------|-------|-------|----------|--------|------------|--------|
 | 001 | Scaffold `windows/` solution, CI, sync ledger | 0 | P1 | S | — | TODO |
-| 002 | Spike: dual-channel capture (mic + process loopback) | 0 | P1 | M | 001 | TODO |
-| 003 | Spike: stealth HUD capture exclusion | 0 | P1 | S | 001 | TODO |
-| 004 | Spike: Claude/Codex CLI on Windows | 0 | P1 | M | 001 | TODO |
-| 005 | Spike: speech-to-text engine and model | 0 | P1 | M | 002 | TODO |
-| 006 | Spike: call-detection signals | 0 | P1 | M | 001 | TODO |
+| 002 | Spike: dual-channel capture (mic + process loopback) | 0 | P1 | M | 001 | DONE (GO, 2026-12-07; `windows/spikes/AudioCaptureSpike/FINDINGS.md`; operator rows 2–7 open) |
+| 003 | Spike: stealth HUD capture exclusion | 0 | P1 | S | 001 | DONE (GO, 2026-12-07; `windows/spikes/StealthSpike/FINDINGS.md`; operator R1–R4 open) |
+| 004 | Spike: Claude/Codex CLI on Windows | 0 | P1 | M | 001 | DONE (GO, 2026-12-07; `windows/spikes/CliSpike/FINDINGS.md`) |
+| 005 | Spike: speech-to-text engine and model | 0 | P1 | M | 001 (ran without 002 recordings) | DONE (2026-12-07; default Zipformer 2023-06-21 + hotwords, HQ two-pass Parakeet; `windows/spikes/SttSpike/FINDINGS.md`; real-call validation open) |
+| 006 | Spike: call-detection signals | 0 | P1 | M | 001 | DONE (GO, 2026-12-07; `windows/spikes/DetectionSpike/FINDINGS.md`; operator scenarios open) |
 | 007 | Port data models and settings store | 1 | P1 | L | 001 | TODO |
 | 008 | Port logger and text heuristics | 1 | P1 | M | 007 | TODO |
 | 009 | Port call-end state machine | 1 | P1 | M | 008 | TODO |
@@ -37,6 +37,20 @@ before starting, honor its STOP conditions, and update your row when done.
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 
+## Spike results (2026-12-07)
+
+Spikes 002–006 ran before plan 001, as standalone projects under `windows/spikes/` with their own package versions (plan 001 isolates them from central package management). Their decisions are written into the dependent plans (010, 015, 017, 018, 020, 022), so an executor does not need to read the FINDINGS files.
+
+### Open operator checks (manual, on real hardware or accounts)
+
+The automated parts of every spike passed. These manual checks are still open. Each gates the plan named, not plan 001.
+
+| Spike | Check | Gates | Repro |
+|---|---|---|---|
+| 002 | Mic speech with speaker echo, default-output switch mid-run, Bluetooth A2DP→HFP switch, mic unplug, 30-minute run, mic privacy toggle | 015, 016 | `AudioCaptureSpike/FINDINGS.md` "Scenario matrix" rows 2–7 |
+| 003 | HUD hidden in Zoom, Teams, Meet (Chrome and Edge), Slack, Discord, OBS, RDP; stays above a PowerPoint slideshow | 022 | `StealthSpike/FINDINGS.md` "OPERATOR repro steps" R1–R4 |
+| 005 | WER and name recall on 3 real calls (≥5 min each) recorded with the spike 002 tool | 020 (default model choice) | `SttSpike/FINDINGS.md` "OPERATOR: real-call validation" |
+| 006 | Teams, Zoom, Meet (Chrome and Edge), Slack, Discord calls; dictation and Sound Recorder denylist; Zoom waiting room | 017 | `DetectionSpike/FINDINGS.md` "Scenarios" |
 ## Milestones (what you can see working after each group)
 
 - **After 001–006**: green CI on an empty solution; written go/no-go for every risky Windows API (`windows/spikes/*/FINDINGS.md`).
