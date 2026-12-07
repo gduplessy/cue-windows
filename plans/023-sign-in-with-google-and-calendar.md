@@ -21,6 +21,16 @@
 - **Category**: direction
 - **Planned at**: commit `ed90b84`, 2026-12-06
 
+## Carry-over from plan 011 (binding)
+
+- Plan 011 ported the pure calendar logic: `windows/src/Cue.Core/Calendar/CalendarModels.cs` and `CalendarMeetingSelector.cs`.
+  - Feed Google Calendar events in as `CalendarMeetingContext` values, then call `CalendarMeetingSelector.SelectBestMeeting(candidates, now)`.
+  - Return the outcome as a `CalendarFetchResult`.
+  - Build `CalendarMeetingContext.Url` with `new Uri(raw)`. `OriginalString` is what the prompt block prints.
+- Wording follow-up: `PromptTemplates` still says "Apple Calendar" and "NATIVE APPLE CALENDAR FAST PATH", kept verbatim for parity.
+  - If this plan changes that wording for Windows, make it a separate, deliberate commit.
+  - Update `PromptTemplatesSnapshotTests` and the prompt tests that assert it, because they compare against the Swift source.
+
 ## Why this matters
 
 On macOS, Cue reads the system calendar (EventKit) to name the call, seed attendee names into speech
