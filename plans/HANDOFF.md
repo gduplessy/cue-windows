@@ -1,6 +1,6 @@
 # Handoff: orchestrating the Cue Windows port
 
-Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `windows-port-plan` at `4e5d6b4`.
+Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `windows-port-plan` at `d1fe230` (320 tests pass, 4 skipped).
 
 ## Ground rules from the owner
 
@@ -11,9 +11,9 @@ Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `wind
 
 ## State at this snapshot
 
-- Done and merged: 001-011, 013, 015.
-- Running, each in its own session and worktree: 012, 016, 017, 018. Their branches appear on `origin` (named `claude/<random>`) only when they finish. Find the branch through the session list, or `git worktree list` on the owner's machine.
-- Next: 014 after 012. 019 after 011-015, 017, 018. Then follow the dependency table in `plans/README.md`.
+- Done and merged: 001-013, 015-018.
+- Running, each in its own session and worktree: 014, 020. Their branches appear on `origin` (named `claude/<random>`) only when they finish. Find the branch through the session list, or `git worktree list` on the owner's machine.
+- Next: 019 after 014 is merged. 021 after 019 and 020. Then follow the dependency table in `plans/README.md`.
 - If a plan session died (usage limit), either tell it to continue, or check its worktree for uncommitted work before restarting the plan.
 
 ## Loop for each finished plan branch
@@ -26,6 +26,7 @@ Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `wind
 2. Merge into `windows-port-plan` with `--no-ff`. Expected conflicts:
    - `plans/README.md` and `windows/UPSTREAM_SYNC.md` table rows: keep whichever side of each row is not `TODO`.
    - Two "Carry-over from plan N (binding)" sections appended to the same plan: keep both.
+   - If one table row was edited on both sides of a hunk, compare each row with the merge base and take the side that changed it.
 3. Re-run the three gates on the merged tree, then push `HEAD:windows-port-plan`.
 4. Start newly unblocked plans. Give each the gates above, tell it to add a "Carry-over" section to any later plan it leaves work for, to merge `origin/windows-port-plan` before pushing, and to push only its own branch (no PR, no merge).
 
