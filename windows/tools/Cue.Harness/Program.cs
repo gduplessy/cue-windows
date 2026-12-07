@@ -53,14 +53,16 @@ static async Task<int> RunAsync(HarnessOptions options, IReadOnlyList<ScriptLine
     settings.AllowWebSearch = false;
     settings.AutoEndCalls = false;
     settings.UserDisplayName = "Alex";
-    settings.UserContext = "Founder at a fictional clinical analytics company (harness run).";
+    settings.UserContext = "Founder of Fabrikam Health, a fictional clinical analytics company.";
+    settings.LogLLMPrompts = options.Trace;
+    logger.SetLLMTraceEnabled(options.Trace);
     settingsStore.Settings = settings;
 
     IAgentRuntime? runtime = null;
     Func<AgentRole, AppSettings, IAgentBackend>? backendFactory = null;
     if (options.RealCli)
     {
-        runtime = new CliAgentRuntime(new CliHost(new JobObjectProcessLauncher(), new WindowsCliLocator()));
+        runtime = new CliAgentRuntime(new CliHost(new JobObjectProcessLauncher(), new WindowsCliLocator()) { Logger = logger });
         if (!options.AllowTools)
         {
             runtime = new NoToolsRuntime(runtime);
@@ -104,6 +106,12 @@ static async Task<int> RunAsync(HarnessOptions options, IReadOnlyList<ScriptLine
                 }
                 break;
             case nameof(CallOrchestrator.Workers):
+                // A lookup that finds nothing is removed from the list rather than marked finished.
+                foreach (var gone in seenWorkers.Where(w => w.Value == WorkerState.Running && orchestrator.Workers.All(x => x.Id != w.Key)).ToArray())
+                {
+                    seenWorkers[gone.Key] = WorkerState.Completed;
+                    Print("worker", "finished with no result");
+                }
                 foreach (var worker in orchestrator.Workers)
                 {
                     if (!seenWorkers.TryGetValue(worker.Id, out var state) || state != worker.State)

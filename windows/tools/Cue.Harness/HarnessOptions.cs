@@ -13,14 +13,16 @@ internal sealed partial record HarnessOptions(
     AgentBackendChoice Backend,
     string Model,
     bool AllowTools,
+    bool Trace,
     double Speed)
 {
     public const string Usage = """
-        Usage: Cue.Harness --transcript <file.txt> [--out <dir>] [--speed <x>]
+        Usage: Cue.Harness --transcript <file.txt> [--out <dir>] [--speed <x>] [--trace]
                            [--real-cli [--backend claude|codex] [--model <claude model>] [--allow-tools]]
 
         Transcript lines: [mm:ss] you|remote: text   (blank lines and lines starting with # are ignored)
         Default backends are stubs. --real-cli uses the installed CLIs and their existing logins.
+        --trace writes full prompts and responses under <out>/logs.
         --allow-tools lets briefing and research turns use your MCP servers, skills and files (off by default).
         """;
 
@@ -30,6 +32,7 @@ internal sealed partial record HarnessOptions(
         var outDirectory = Path.Combine(Environment.CurrentDirectory, "cue-harness-out");
         var realCli = false;
         var allowTools = false;
+        var trace = false;
         var backend = AgentBackendChoice.ClaudeOnly;
         var model = "claude-haiku-4-5";
         double? speed = null;
@@ -50,6 +53,9 @@ internal sealed partial record HarnessOptions(
                     break;
                 case "--allow-tools":
                     allowTools = true;
+                    break;
+                case "--trace":
+                    trace = true;
                     break;
                 case "--backend":
                     backend = Value() switch
@@ -87,6 +93,7 @@ internal sealed partial record HarnessOptions(
             backend,
             model,
             allowTools,
+            trace,
             speed ?? (realCli ? 1 : 20));
     }
 

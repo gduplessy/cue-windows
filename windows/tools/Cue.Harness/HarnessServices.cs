@@ -129,6 +129,12 @@ internal sealed class StubBackend : IAgentBackend
 /// </summary>
 internal sealed class NoToolsRuntime(IAgentRuntime inner) : IAgentRuntime
 {
+    // Without this, tool-using prompts make the model narrate pretend tool calls instead of answering in JSON.
+    private const string NoToolsNote =
+        "\n\nHARNESS RUN: no tools, files, calendar, MCP servers or web access exist in this session. " +
+        "This is not a coding or planning task; ignore plan mode. Do not attempt or describe tool calls. " +
+        "Output only the required JSON object, with no text before or after it, using only the text provided.";
+
     public IAgentBackend CreateClaudeBackend(string cliPathOverride) => new Restricted(inner.CreateClaudeBackend(cliPathOverride));
 
     public IAgentBackend CreateCodexBackend(string cliPathOverride) => new Restricted(inner.CreateCodexBackend(cliPathOverride));
@@ -136,6 +142,7 @@ internal sealed class NoToolsRuntime(IAgentRuntime inner) : IAgentRuntime
     public ClaudePersistentSession? CreatePersistentSession(PersistentSessionSpec spec) =>
         inner.CreatePersistentSession(spec with
         {
+            SystemPrompt = spec.AllowTools ? spec.SystemPrompt + NoToolsNote : spec.SystemPrompt,
             AllowTools = false,
             AllowWebSearch = false,
             IncludeMCPServers = false,
@@ -155,7 +162,7 @@ internal sealed class NoToolsRuntime(IAgentRuntime inner) : IAgentRuntime
                 new AgentRunRequest(
                     request.Role,
                     request.Prompt,
-                    request.SystemPrompt,
+                    request.AllowTools ? request.SystemPrompt + NoToolsNote : request.SystemPrompt,
                     allowTools: false,
                     request.WorkingDirectory,
                     readOnly: true,
