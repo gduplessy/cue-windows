@@ -236,3 +236,18 @@ until done. Repro steps: FINDINGS "OPERATOR repro steps".
 - `LinkLauncher` is security-sensitive: changes need review against the blocked-extension and scheme lists.
 - `StealthWindow` is the single place that sets window styles and display affinity. Any new always-on-top surface (toasts, docs tray) must go through it. Never remove `WS_EX_TOOLWINDOW` or the readback check.
 - `windows/spikes/StealthSpike/` remains the repro harness for the operator rows until they are all filled in; once the code is copied into `StealthWindow` and the Device tests, the spike is not a build dependency.
+
+## Carry-over from plan 021 (binding)
+
+- Replace `Shell/SessionStatusWindow` with the HUD and rewire `App.ShowHud()`. The placeholder has no capture
+  protection; `ShowHud()` skips it during a session when stealth mode is on. Remove that skip with the HUD.
+- Replace the notifications in `CallController` (call detected, auto-end pending, notes saved, errors) with banners.
+  `INotifier` is the seam; the Claude sign-in hint (`ClaudeAuthState.Hint`) also goes through it. Notifications are
+  visible in screen shares.
+- Apply `StealthModeEnabled` to the HUD and banners, then update the caveat under the Settings checkbox.
+- Not exposed by the shell yet: coach cards, transcript, research results, post-call sync, memory undo, resume.
+- Meeting name (carry-over from 019, not done in 021): sessions are labelled with the app name, as upstream does.
+  `CallOrchestrator` logs the start label and uses it for the trace, so a window title must not be passed as
+  `callLabel`. Show `WindowTitleReader.ReadTitles(pid)` in the UI only, or add a Core path that sets
+  `ActiveCallName` without logging it.
+- Global hotkeys call `CallController`; "Show / Focus HUD" and "Clear HUD" must drive the real HUD.

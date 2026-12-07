@@ -34,8 +34,20 @@ SOFTWARE.
 
 | Package | Version | License | URL |
 |---|---|---|---|
+| `H.NotifyIcon.Wpf` | 2.4.1 | MIT | https://github.com/HavenDV/H.NotifyIcon |
+| `H.NotifyIcon` | 2.4.1 | MIT | https://github.com/HavenDV/H.NotifyIcon |
+| `H.GeneratedIcons.System.Drawing` | 2.4.1 | MIT | https://github.com/HavenDV/H.NotifyIcon |
+| `CommunityToolkit.Mvvm` | 8.4.2 | MIT | https://github.com/CommunityToolkit/dotnet |
+| `Microsoft.Extensions.DependencyInjection` | 10.0.15 | MIT | https://github.com/dotnet/runtime |
+| `Microsoft.Extensions.DependencyInjection.Abstractions` | 10.0.15 | MIT | https://github.com/dotnet/runtime |
 | `org.k2fsa.sherpa.onnx` (sherpa-onnx managed wrapper and native runtime) | 2.0.3 | Apache-2.0 | https://github.com/k2-fsa/sherpa-onnx |
 | onnxruntime (`onnxruntime.dll`, bundled in the sherpa-onnx runtime package) | 1.28.2 | MIT | https://github.com/microsoft/onnxruntime |
+
+### H.NotifyIcon, CommunityToolkit.Mvvm, Microsoft.Extensions.DependencyInjection
+
+Copyright (c) havendv (H.NotifyIcon, H.GeneratedIcons); Copyright (c) .NET Foundation and Contributors
+(CommunityToolkit.Mvvm); Copyright (c) Microsoft Corporation (Microsoft.Extensions.*). Each is licensed under the
+MIT License, whose permission notice and disclaimer are reproduced under "Cue (upstream)" above.
 
 ### sherpa-onnx
 

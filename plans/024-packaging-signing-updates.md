@@ -131,3 +131,13 @@ Signer verification tests, 2 ported updater tests, manual install → update `wi
 - `org.k2fsa.sherpa.onnx` pulls native runtimes for nine platforms. Publish with a Windows `RuntimeIdentifier` so
   only that one ships. A `win-arm64` native package exists (2.0.3) but is untested.
 - Ship `windows/THIRD_PARTY_NOTICES.md` with the installer.
+
+## Carry-over from plan 021 (binding)
+
+- "Check for Updates…" (tray) and the Settings "Updates" section only open
+  `SettingsWindow.ReleasesPage`. Wire them to the updater; `AutoCheckForUpdates` is saved but unused.
+- `VersionText` reads the assembly informational version (currently 1.0.0): set it from the release version.
+- "Start with Windows" writes the running executable's path to the HKCU Run value `Cue`. The installer must keep
+  that path stable across updates (or rewrite the value) and delete it on uninstall.
+- `THIRD_PARTY_NOTICES.md` is copied next to the executable; keep it in the package. NAudio is not listed in it.
+- `--data-root <dir>` is a QA switch that redirects settings, logs, models and notes.

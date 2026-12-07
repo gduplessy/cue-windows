@@ -21,7 +21,7 @@ Status values: `TODO`, `IN PROGRESS`, `DONE`, `SKIPPED` (with reason). Each port
 
 | Swift file | C# file | Plan | Status |
 |---|---|---|---|
-| `Sources/CueApp/CueApp.swift` | — | — | TODO |
+| `Sources/CueApp/CueApp.swift` | `windows/src/Cue.App/{App.xaml.cs,CallController.cs,Shell/TrayIcon.cs,Shell/HotkeyWindow.cs,Composition/**}` | 021 | PARTIAL: lifecycle, tray menu, session commands, detector wiring. Windows: menu key equivalents are global hotkeys; call and auto-end banners are notifications and the HUD is a placeholder status window until 022; update check opens the releases page until 024; the Edit/app main menu has no counterpart |
 | `Sources/CueApp/DemoScreenshotRenderer.swift` | — | — | TODO |
 | `Sources/CueApp/HUD/HUDDossierCardView.swift` | — | — | TODO |
 | `Sources/CueApp/HUD/HUDHeaderView.swift` | — | — | TODO |
@@ -34,7 +34,7 @@ Status values: `TODO`, `IN PROGRESS`, `DONE`, `SKIPPED` (with reason). Each port
 | `Sources/CueApp/HUD/HUDView.swift` | — | — | TODO |
 | `Sources/CueApp/HUDPanel.swift` | — | — | TODO |
 | `Sources/CueApp/LinkChipsView.swift` | — | — | TODO |
-| `Sources/CueApp/SettingsView.swift` | — | — | TODO |
+| `Sources/CueApp/SettingsView.swift` | `windows/src/Cue.App/Settings/**`, `windows/src/Cue.App/Readiness/ReadinessService.cs` | 021 | DONE (note: `useAppleCalendar` relabelled "Calendar context"; on-device extractor shown disabled; readiness is its own tab; Windows-only settings live in `windows-settings.json`; update status controls wait for 024) |
 | `Sources/CueApp/VisualCardView.swift` | — | — | TODO |
 | `Sources/CueCore/Agents/AgentBackend.swift` | `windows/src/Cue.Core/Agents/{AgentBackend,CliEnvironment,SubprocessRunner}.cs`, `windows/src/Cue.Platform.Windows/Processes/**` | 010, 018 | DONE. `CLIEnvironment`: PORTED + Windows additions: env scrub, hidden-flag probes (`enrichedEnvironment` not ported; lookup is `ICliLocator`). `SubprocessRunner` runs over `IProcessLauncher` (one kill-on-close Job Object per CLI); `ManagedPipeHandle` has no counterpart. Adds `AgentBackendError.TurnFailed`. OPEN: behaviour with Git for Windows genuinely uninstalled unverified (plan 025); npm shims that target a `.exe` instead of a JS entry are not unwrapped |
 | `Sources/CueCore/Agents/Claude/ClaudeCLIBackend.swift` | `windows/src/Cue.Core/Agents/Claude/ClaudeCLIBackend.cs` | 018 | DONE (note: prompts off argv, env scrub, `is_error` results throw `TurnFailed`) |
