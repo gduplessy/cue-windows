@@ -7,7 +7,7 @@ using Cue.Core.Transcription;
 
 namespace Cue.Core.Tests;
 
-public class AudioAndDetectorTests
+public partial class AudioAndDetectorTests
 {
     private static readonly TranscriptCleaningDecision Accept = new TranscriptCleaningDecision.Accept();
 

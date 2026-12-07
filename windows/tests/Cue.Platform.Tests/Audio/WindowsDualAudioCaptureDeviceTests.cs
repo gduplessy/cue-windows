@@ -29,6 +29,11 @@ public class WindowsDualAudioCaptureDeviceTests(ITestOutputHelper output)
             output.WriteLine($"default capture: {device.FriendlyName} mix={expectedMicRate} Hz");
         }
 
+        // On loudspeakers the mic passes through the echo canceller and arrives at 16 kHz.
+        var route = WindowsAudioOutputRouteMonitor.QueryCurrentDefaultOutputRoute();
+        var expectedOutputRate = route.ShouldEnableAEC ? (int)AcousticEchoCanceller.ProcessingSampleRate : expectedMicRate;
+        output.WriteLine($"route: {route.Summary} aec={route.ShouldEnableAEC}");
+
         using var capture = new WindowsDualAudioCapture();
         var streams = await capture.StartAsync();
         var sw = Stopwatch.StartNew();
@@ -45,8 +50,29 @@ public class WindowsDualAudioCaptureDeviceTests(ITestOutputHelper output)
         Assert.True(mic.Frames > 0, "no mic frames");
         Assert.True(remote.Frames > 0, "no remote frames");
         Assert.Equal([48_000], remote.Rates);
-        Assert.Equal([expectedMicRate], mic.Rates);
+        Assert.Equal([expectedOutputRate], mic.Rates);
+        Assert.True(mic.Samples >= 0.8 * 5 * expectedOutputRate, $"mic samples {mic.Samples} < 80% of 5 s");
         Assert.True(remote.Samples >= 0.95 * 5 * 48_000, $"remote samples {remote.Samples} < 95% of 5 s");
+    }
+
+    // Runs the engaged AEC path on real devices even when the default output is headphones. Plays nothing.
+    [Fact]
+    public async Task EchoCancelledMicKeepsPaceWithCapture()
+    {
+        using var capture = new WindowsDualAudioCapture { ForceEchoCancellation = true };
+        var levels = 0;
+        var streams = await capture.StartAsync(onMicLevel: _ => Interlocked.Increment(ref levels));
+        var micTask = Drain(streams.Mic!);
+        var remoteTask = Drain(streams.Remote!);
+        await Task.Delay(TimeSpan.FromSeconds(5));
+        capture.Stop();
+        var mic = await micTask;
+        await remoteTask;
+
+        output.WriteLine($"aec mic: {mic.Frames} frames, {mic.Samples} samples, rates={string.Join(",", mic.Rates)}, levels={levels}");
+        Assert.Equal([(int)AcousticEchoCanceller.ProcessingSampleRate], mic.Rates);
+        Assert.True(mic.Samples >= 0.8 * 5 * 16_000, $"mic samples {mic.Samples} < 80% of 5 s");
+        Assert.True(levels > 0, "no post-AEC mic levels");
     }
 
     [Fact]

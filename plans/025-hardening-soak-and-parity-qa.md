@@ -21,6 +21,12 @@
 - **Category**: tests
 - **Planned at**: commit `ed90b84`, 2026-12-06
 
+## Carry-over from plan 016 (binding)
+
+- Perf budget: `windows/tests/Cue.Core.Tests/AecBenchmarks.cs` is opt-in. Run it on idle hardware (`$env:CUE_PERF = '1'`, then `dotnet test windows/Cue.sln -c Release --filter "Category=Perf"`); it must process 60 s of audio in < 3 s. Then decide whether CI sets `CUE_PERF=1`.
+- Real loudspeaker echo is unverified (the development machine's default output was a Bluetooth headset). On loudspeakers, play remote speech during a session and check: no "You" transcript of the remote party, and the `aec` log line `Stopped (... delay=…ms, erle=…dB)` shows a delay under 240 ms and a positive ERLE. Also switch speakers/headphones mid-call.
+- Soak: the canceller aligns by sample count, as upstream does, so mic/render clock drift is only corrected when the reference leads by 100 ms. Compare ERLE near the start and end of the 3-hour soak; file a follow-up plan if it degrades.
+
 ## Why this matters
 
 Cue runs for hours during real calls on the user's machine, launches AI agents with access to local tools,
