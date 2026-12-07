@@ -1,6 +1,6 @@
 # Handoff: orchestrating the Cue Windows port
 
-Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `windows-port-plan` after merging 014 and 020 (364 tests pass, 6 skipped).
+Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `windows-port-plan` after merging 019 (390 tests pass, 6 skipped).
 
 ## Ground rules from the owner
 
@@ -11,9 +11,8 @@ Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `wind
 
 ## State at this snapshot
 
-- Done and merged: 001-018, 020.
-- Running, in its own session and worktree: 019. Their branches appear on `origin` (named `claude/<random>`) only when they finish. Find the branch through the session list, or `git worktree list` on the owner's machine.
-- Next: 021 after 019 is merged. Then follow the dependency table in `plans/README.md`.
+- Done and merged: 001-020.
+- Next: 021 (unblocked). Check the session list or `git worktree list` for a running 021 before starting one. Then follow the dependency table in `plans/README.md`.
 - If a plan session died (usage limit), either tell it to continue, or check its worktree for uncommitted work before restarting the plan.
 
 ## Loop for each finished plan branch
@@ -41,5 +40,7 @@ Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `wind
 - Decision: memory-note names that slugify to Windows device names (`Con`, `Nul`) are currently blocked. Recommended: keep.
 - Decision (open, low urgency): Codex `exec --search` is not in the 0.156.0 help; ported as-is.
 - Manual hardware checks: see "Open operator checks" in `plans/README.md`, plus those recorded by plan 015 (and later 017).
+- Review before plan 021 ships: with tools on, the research prompt tells the model to search local files and MCP servers (from plan 019; not exercised with tools on).
+- Decision (open): the default speech mode outputs uppercase, unpunctuated text; recasing is undecided. Codex coach turns take about 17-19 s; Claude is recommended for the coach role.
 - Google OAuth client and consent-screen verification (plan 023); Azure Trusted Signing account (plan 024).
 - An hourly restart-after-usage-limit task was blocked by permission settings and does not exist.
