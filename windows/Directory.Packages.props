@@ -8,6 +8,9 @@
     <PackageVersion Include="xunit" Version="2.9.3" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
   </ItemGroup>
+  <ItemGroup Label="Core">
+    <PackageVersion Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+  </ItemGroup>
   <ItemGroup Label="Audio">
     <PackageVersion Include="NAudio" Version="3.3.0" />
     <PackageVersion Include="Microsoft.Windows.CsWin32" Version="0.3.371" />

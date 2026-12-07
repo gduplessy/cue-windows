@@ -2,6 +2,7 @@
 // Plan 007 ported the model-decoding test (Swift line 741); plan 013 ports the 22 MarkdownMemoryStore tests.
 
 using System.Globalization;
+using Cue.Core.Calendar;
 using Cue.Core.Memory;
 using Cue.Core.Models;
 
@@ -263,12 +264,16 @@ public sealed class MemoryStoreTests : IDisposable
             newVocabulary: ["Northwind", "Kestrel Bio", "Priya Nair"]);
         store.ApplyPatch(patch, callTitle: "Seed");
 
-        // Windows: plan-013 seam. Swift builds CalendarMeetingContext (plan 011) with attendees
-        // [Alex <alex@cue.app> (isCurrentUser), P. Nair <priya@northwind.io> (organizer)]; the store reads only
-        // externalAttendees, title, and notes, so the seam carries exactly the non-current-user attendee.
-        var meeting = new MemoryCalendarMeeting(
+        var meeting = new CalendarMeetingContext(
             title: "Northwind SOC 2 Type II Security Review",
-            externalAttendees: new MemoryCalendarAttendee[] { new("P. Nair", "priya@northwind.io") });
+            calendarName: "Work",
+            startDate: DateTimeOffset.UtcNow,
+            endDate: DateTimeOffset.UtcNow.AddSeconds(1800),
+            attendees: new CalendarAttendee[]
+            {
+                new("Alex", "alex@cue.app", isCurrentUser: true),
+                new("P. Nair", "priya@northwind.io", isOrganizer: true),
+            });
 
         var hydration = store.HydrateForCallStart(calendarMeeting: meeting, callLabel: "Zoom");
         var matchedKeys = hydration.MatchedEntities.Select(e => e.Key).ToHashSet(StringComparer.Ordinal);
