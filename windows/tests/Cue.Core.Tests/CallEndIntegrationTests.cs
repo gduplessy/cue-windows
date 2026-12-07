@@ -2,8 +2,13 @@
 // Plan 017 ports the CallEndMonitor and CallDetector tests; the CallOrchestrator tests are plan 019.
 // Windows: CallDetector fixtures use the Windows exe name of each app family; family keys are unchanged.
 
+using Cue.Core.Agents.Orchestrator;
 using Cue.Core.Audio;
+using Cue.Core.Calendar;
 using Cue.Core.Models;
+using Cue.Core.Transcription;
+
+#pragma warning disable CA1861 // Expected-value arrays read inline, matching the Swift assertions.
 
 namespace Cue.Core.Tests;
 
@@ -209,6 +214,379 @@ public class CallEndIntegrationTests
         Assert.Equal(new CallEndReason.AppTerminated("Zoom"), finalized?.Reason);
         Assert.DoesNotContain(pendingUpdates, p => p is null);
     }
+
+    // MARK: - CallOrchestrator soft-pause / resume integration (plan 019)
+
+    private static CallOrchestrator MakeOrchestrator(
+        OrchestratorSandbox sandbox,
+        SingleThreadContext ui,
+        MutableClock clock,
+        out CallEndMonitor monitor,
+        FakeTranscriptionEngine? speech = null,
+        FakeAudioCapture? audio = null)
+    {
+        sandbox.Configure(s =>
+        {
+            s.BackendChoice = AgentBackendChoice.CodexOnly;
+            s.UseOnDeviceExtractor = false;
+            s.UseAppleCalendar = false;
+            s.AutoEndCalls = true;
+            return s;
+        });
+        monitor = new CallEndMonitor(
+            tickIntervalSeconds: 60.0,
+            nowProvider: () => clock.Now,
+            wakeOSAbsentChecker: (_, _) => true,
+            log: sandbox.Logger);
+        return sandbox.Make(ui, speech, audio: audio, monitor: monitor, now: () => clock.Now);
+    }
+
+    private static ActiveCallMonitoringSnapshot TrackedSnapshot(string key, string name, bool dedicated, bool output = false) => new(
+        TrackedFamilyKey: key,
+        TrackedFamilyName: name,
+        TrackedFamilyIsDedicated: dedicated,
+        TrackedAnyInput: false,
+        TrackedAnyOutput: output,
+        CameraHot: false,
+        OtherActiveCall: null,
+        IsCoreAudioError: false);
+
+    private static TranscriptionUpdate Heard(AudioChannel channel, string text, double seconds, bool isFinal = true) =>
+        new(channel, text, isFinal, At(seconds));
+
+    [Fact(DisplayName = "CallOrchestrator.handleTranscriptionUpdate ignores late callbacks whenever state != .active")]
+    public Task OrchestratorIgnoresLateTranscriptionCallbacksWhenNotActive() => SingleThreadContext.Run(async ui =>
+    {
+        using var sandbox = new OrchestratorSandbox();
+        var clock = new MutableClock(At(0));
+        var orchestrator = MakeOrchestrator(sandbox, ui, clock, out _);
+
+        foreach (var nonActiveState in new[] { CallSessionState.Idle, CallSessionState.Starting, CallSessionState.Finishing })
+        {
+            orchestrator.State = nonActiveState;
+            orchestrator.HandleTranscriptionUpdate(Heard(AudioChannel.RemoteSystem, "Late final segment", 5));
+            orchestrator.HandleTranscriptionUpdate(Heard(AudioChannel.LocalMic, "Late volatile", 6, isFinal: false));
+            Assert.Empty(orchestrator.Transcript);
+            Assert.Empty(orchestrator.VolatileLocalText);
+            Assert.Empty(orchestrator.VolatileRemoteText);
+            Assert.Empty(await orchestrator.ContextStore.AllSegments());
+        }
+    });
+
+    [Fact(DisplayName = "CallOrchestrator soft-pause stages segments & echo removals, gates LLM dispatch, and flushes with 0 lost words on Keep Listening")]
+    public Task OrchestratorSoftPauseStagingAndKeepListeningFlush() => SingleThreadContext.Run(async ui =>
+    {
+        using var sandbox = new OrchestratorSandbox();
+        var clock = new MutableClock(At(0));
+        var orchestrator = MakeOrchestrator(sandbox, ui, clock, out var monitor);
+
+        var observedPendingEvents = new List<PendingAutoEnd?>();
+        orchestrator.OnPendingAutoEndChanged = observedPendingEvents.Add;
+
+        await orchestrator.StartSessionAsync("Zoom", ZoomOrigin(), enableAudioCapture: false);
+        Assert.Equal("us.zoom.xos", orchestrator.TrackedFamilyKey);
+
+        // Commit an initial remote segment and a local mic echo of a remote sentence
+        clock.Now = At(20);
+        orchestrator.HandleTranscriptionUpdate(Heard(AudioChannel.RemoteSystem, "Let's review Q4 launch dates.", 20));
+        clock.Now = At(25);
+        orchestrator.HandleTranscriptionUpdate(Heard(AudioChannel.LocalMic, "Can we push the Q4 launch date to November?", 25));
+        // Yield briefly so the contextStore Tasks commit the initial two segments
+        await Task.Delay(50);
+        Assert.Equal(2, orchestrator.Transcript.Count);
+        var committedEchoID = orchestrator.Transcript[1].Id;
+
+        // Trigger Path 1B soft-pause countdown (drop at t=26, enter countdown at t=36)
+        var droppedZoom = TrackedSnapshot("us.zoom.xos", "Zoom", dedicated: true);
+        clock.Now = At(26);
+        orchestrator.HandleCallMonitoringSnapshot(droppedZoom);
+        clock.Now = At(36);
+        monitor.Tick();
+
+        Assert.Equal(CallSessionState.Active, orchestrator.State);
+        Assert.Equal(new CallEndReason.OsCallEnded("Zoom"), orchestrator.PendingAutoEnd?.Reason);
+        Assert.Null(orchestrator.DebounceTask);
+
+        // Verify research dispatch & debounce are paused during soft-pause
+        orchestrator.DispatchResearchWorker("Q4 launch date", "Should be gated");
+        Assert.Empty(orchestrator.ActiveResearchTasks);
+
+        // Incoming clean remote echo-replacement + fresh speech during countdown are staged without mutating
+        // the committed transcript yet
+        clock.Now = At(28);
+        orchestrator.HandleTranscriptionUpdate(Heard(AudioChannel.RemoteSystem, "Can we push the Q4 launch date to November?", 28));
+        clock.Now = At(37);
+        orchestrator.HandleTranscriptionUpdate(Heard(AudioChannel.LocalMic, "Wait, I still have one more question about pricing.", 37));
+
+        Assert.Equal(2, orchestrator.Transcript.Count); // committed transcript untouched while pending
+        Assert.Contains(committedEchoID, orchestrator.PendingGraceEchoRemovals);
+        Assert.Equal(2, orchestrator.PendingGraceSegments.Count);
+
+        // User clicks [Keep Listening] -> flushes grace buffer & applies echo removal with 0 lost words
+        orchestrator.KeepListening();
+        await Task.Delay(50);
+
+        Assert.Null(orchestrator.PendingAutoEnd);
+        Assert.Empty(orchestrator.PendingGraceSegments);
+        Assert.Empty(orchestrator.PendingGraceEchoRemovals);
+        Assert.NotEmpty(observedPendingEvents);
+        Assert.Null(observedPendingEvents[^1]);
+
+        // Echo segment removed, 2 staged segments flushed -> total 3 clean segments in both transcript & contextStore
+        Assert.Equal(3, orchestrator.Transcript.Count);
+        Assert.DoesNotContain(orchestrator.Transcript, s => s.Id == committedEchoID);
+        Assert.Equal(AudioChannel.RemoteSystem, orchestrator.Transcript[1].Channel);
+        Assert.Equal("Wait, I still have one more question about pricing.", orchestrator.Transcript[2].Text);
+
+        var storedSegments = await orchestrator.ContextStore.AllSegments();
+        Assert.Equal(3, storedSegments.Count);
+        Assert.DoesNotContain(storedSegments, s => s.Id == committedEchoID);
+        Assert.Equal("Wait, I still have one more question about pricing.", storedSegments[^1].Text);
+
+        await orchestrator.StopSessionAndExportAsync();
+        Assert.Equal(CallSessionState.Idle, orchestrator.State);
+    });
+
+    [Fact(DisplayName = "CallOrchestrator auto-finalize discards grace noise, clamps endedAt, and populates autoEndReasonLabel")]
+    public Task OrchestratorAutoFinalizeDiscardsNoiseAndClampsTimestamp() => SingleThreadContext.Run(async ui =>
+    {
+        using var sandbox = new OrchestratorSandbox();
+        var clock = new MutableClock(At(0));
+        var orchestrator = MakeOrchestrator(sandbox, ui, clock, out var monitor);
+
+        await orchestrator.StartSessionAsync("Zoom", ZoomOrigin(), enableAudioCapture: false);
+
+        // Last real call speech at t=25
+        clock.Now = At(25);
+        orchestrator.HandleTranscriptionUpdate(Heard(AudioChannel.RemoteSystem, "Thanks everyone, see you Monday!", 25));
+        await Task.Delay(50);
+
+        // Zoom drops at t=30 -> enters countdown at t=40 with effectiveEndedAt = t=25
+        clock.Now = At(30);
+        orchestrator.HandleCallMonitoringSnapshot(TrackedSnapshot("us.zoom.xos", "Zoom", dedicated: true));
+        clock.Now = At(40);
+        monitor.Tick();
+        Assert.Equal(At(25), orchestrator.PendingAutoEnd?.EffectiveEndedAt);
+
+        // Post-hangup YouTube/room noise arrives during countdown at t=43 -> staged only
+        clock.Now = At(43);
+        orchestrator.HandleTranscriptionUpdate(Heard(AudioChannel.RemoteSystem, "Hey guys welcome back to my YouTube channel!", 43));
+        Assert.Single(orchestrator.PendingGraceSegments);
+        Assert.Single(orchestrator.Transcript);
+
+        // Confirm auto-end now -> discards post-hangup noise and clamps endedAt to t=25
+        clock.Now = At(44);
+        await orchestrator.ConfirmAutoEndNowAsync();
+
+        Assert.Equal(CallSessionState.Idle, orchestrator.State);
+        Assert.Null(orchestrator.PendingAutoEnd);
+        Assert.Empty(orchestrator.PendingGraceSegments);
+        Assert.Single(orchestrator.Transcript);
+        Assert.DoesNotContain(orchestrator.Transcript, s => s.Text.Contains("YouTube", StringComparison.Ordinal));
+
+        var report = Assert.NotNull(orchestrator.LastReport);
+        Assert.Equal(At(25), report.EndedAt);
+        Assert.Equal("AUTO-SAVED · Zoom ended", report.AutoEndReasonLabel);
+
+        var exportedMarkdown = await File.ReadAllTextAsync(report.MarkdownPath);
+        Assert.Contains("Thanks everyone, see you Monday!", exportedMarkdown, StringComparison.Ordinal);
+        Assert.DoesNotContain("YouTube", exportedMarkdown, StringComparison.Ordinal);
+    });
+
+    [Fact(DisplayName = "CallOrchestrator.resumeLastSession preserves state, forces persistent coach re-seed after prewarm, respects 15m TTL, and overwrites existingPath")]
+    public Task OrchestratorResumePreservesStateReseedsCoachAndOverwritesMarkdown() => SingleThreadContext.Run(async ui =>
+    {
+        using var sandbox = new OrchestratorSandbox();
+        var clock = new MutableClock(At(0));
+        var orchestrator = MakeOrchestrator(sandbox, ui, clock, out _);
+
+        await orchestrator.StartSessionAsync("Northwind Review", ZoomOrigin(), enableAudioCapture: false);
+
+        var calendarMeeting = new CalendarMeetingContext(
+            title: "Northwind Quarterly Review",
+            calendarName: "Work",
+            startDate: At(0),
+            endDate: At(30 * 60),
+            attendees: new[] { new CalendarAttendee("Jordan Rivera", "jordan@northwind.io", isCurrentUser: false) },
+            hasVideoConferenceLink: true);
+        orchestrator.ActiveCalendarMeeting = calendarMeeting;
+
+        var dossier = new CallDossier(
+            "Northwind Quarterly Review",
+            attendees: new[] { "Jordan Rivera" },
+            summary: "Reviewing Q4 enterprise rollout",
+            keyFacts: new[] { "Target launch is October 15" });
+        orchestrator.Dossier = dossier;
+        await orchestrator.ContextStore.SetDossier(dossier);
+
+        var docLink = new CardLink("Rollout Spec", "https://docs.google.com/document/d/spec/edit", LinkKind.GoogleDoc);
+        orchestrator.ReferencedLinks = [docLink];
+        _ = await orchestrator.ContextStore.RegisterLinks([docLink]);
+
+        var savedTip = new TipCard(TipKind.Research, "Northwind Contract", ["Annual renewal in Q4"], priority: TipPriority.High);
+        orchestrator.InsertTip(savedTip);
+
+        clock.Now = At(30);
+        orchestrator.HandleTranscriptionUpdate(Heard(AudioChannel.RemoteSystem, "Before pause: let's confirm the October 15 launch.", 30));
+        await Task.Delay(50);
+
+        // Simulate persistent coach already having received dossier & links before premature stop
+        var initialPeek = await orchestrator.ContextStore.PeekDeltaContextForPersistentCoach();
+        Assert.Contains("Northwind Quarterly Review", initialPeek.Text, StringComparison.Ordinal);
+        await orchestrator.ContextStore.CommitPersistentCoachCursor(initialPeek.Snapshot);
+        Assert.Empty((await orchestrator.ContextStore.PeekDeltaContextForPersistentCoach()).Text);
+
+        // Premature stop at t=60
+        clock.Now = At(60);
+        await orchestrator.StopSessionAndExportAsync(At(30), new CallEndReason.OsCallEnded("Zoom"));
+        Assert.Equal(CallSessionState.Idle, orchestrator.State);
+
+        var firstReport = Assert.NotNull(orchestrator.LastReport);
+        var firstPath = firstReport.MarkdownPath;
+        Assert.True(orchestrator.CanResumeLastSession);
+
+        // 15-minute TTL check
+        clock.Now = At(60 + (16 * 60));
+        Assert.False(orchestrator.CanResumeLastSession);
+        clock.Now = At(60 + (2 * 60));
+        Assert.True(orchestrator.CanResumeLastSession);
+
+        // Resume session
+        await orchestrator.ResumeLastSessionAsync();
+        Assert.Equal(CallSessionState.Active, orchestrator.State);
+        Assert.Null(orchestrator.LastReport);
+        Assert.Equal(At(0), orchestrator.StartedAt);
+        Assert.Equal("Northwind Review", orchestrator.ActiveCallName);
+        Assert.Equal(dossier, orchestrator.Dossier);
+        Assert.Contains(orchestrator.Tips, t => t.Id == savedTip.Id);
+        Assert.Equal([docLink], orchestrator.ReferencedLinks);
+        Assert.Equal(calendarMeeting, orchestrator.ActiveCalendarMeeting);
+        Assert.Single(orchestrator.Transcript);
+        Assert.Equal(ZoomOrigin(), orchestrator.SessionOrigin);
+
+        // Even if prewarm already started the subprocess, the forced re-seed restores full context and the tail
+        Assert.True(orchestrator.ForceCoachContextReseed);
+        var existingTail = await orchestrator.ContextStore.AllSegments();
+        var prepared = await orchestrator.PreparePersistentCoachContextUpdateAsync(
+            needsFreshFromProcess: false,
+            genBefore: 1,
+            tail: existingTail);
+        Assert.True(prepared.NeedsFresh);
+        Assert.Contains("Northwind Quarterly Review", prepared.NewContextUpdates, StringComparison.Ordinal);
+        Assert.Contains("Rollout Spec", prepared.NewContextUpdates, StringComparison.Ordinal);
+        Assert.Contains("## Recent Transcript", prepared.NewContextUpdates, StringComparison.Ordinal);
+        Assert.Contains("Before pause: let's confirm the October 15 launch.", prepared.NewContextUpdates, StringComparison.Ordinal);
+
+        // Speak after resume and stop cleanly -> MUST overwrite firstPath instead of creating (2).md
+        clock.Now = At(210);
+        orchestrator.HandleTranscriptionUpdate(Heard(AudioChannel.LocalMic, "After resume: yes, October 15 is locked in.", 210));
+        await Task.Delay(50);
+
+        clock.Now = At(220);
+        await orchestrator.StopSessionAndExportAsync();
+        Assert.Equal(CallSessionState.Idle, orchestrator.State);
+
+        var secondReport = Assert.NotNull(orchestrator.LastReport);
+        Assert.Equal(firstPath, secondReport.MarkdownPath);
+        Assert.Equal(At(0), secondReport.StartedAt);
+
+        Assert.Single(Directory.GetFiles(sandbox.ExportDirectory, "*.md"));
+
+        var finalMarkdown = await File.ReadAllTextAsync(firstPath);
+        Assert.Contains("Before pause: let's confirm the October 15 launch.", finalMarkdown, StringComparison.Ordinal);
+        Assert.Contains("After resume: yes, October 15 is locked in.", finalMarkdown, StringComparison.Ordinal);
+
+        // Synced report or clearSession disables resume
+        orchestrator.LastReport = orchestrator.LastReport!.Value with { SyncedWithAgent = true };
+        Assert.False(orchestrator.CanResumeLastSession);
+        orchestrator.LastReport = orchestrator.LastReport!.Value with { SyncedWithAgent = false };
+        Assert.True(orchestrator.CanResumeLastSession);
+        orchestrator.ClearSession();
+        Assert.False(orchestrator.CanResumeLastSession);
+        Assert.Null(orchestrator.ActiveCalendarMeeting);
+    });
+
+    [Fact(DisplayName = "CallOrchestrator preserves clamped endedAt and autoEndReason if manual stop races with queued auto-finalize")]
+    public Task OrchestratorPreservesClampedFinalizeOnManualStopRace() => SingleThreadContext.Run(async ui =>
+    {
+        using var sandbox = new OrchestratorSandbox();
+        var clock = new MutableClock(At(0));
+        var orchestrator = MakeOrchestrator(sandbox, ui, clock, out var monitor);
+
+        await orchestrator.StartSessionAsync("Zoom", ZoomOrigin(), enableAudioCapture: false);
+
+        clock.Now = At(20);
+        orchestrator.HandleTranscriptionUpdate(Heard(AudioChannel.RemoteSystem, "Great call, bye everyone!", 20));
+        await Task.Delay(50);
+
+        // Trigger instant app-quit countdown and let countdown expire -> queues the auto-finalize task
+        clock.Now = At(25);
+        orchestrator.HandleTrackedAppTerminated("us.zoom.xos");
+        clock.Now = At(35);
+        monitor.Tick();
+        Assert.True(orchestrator.IsPendingAutoFinalize);
+
+        // Simulate user clicking manual End BEFORE the queued auto-finalize task runs
+        clock.Now = At(40);
+        await orchestrator.StopSessionAndExportAsync();
+        Assert.Equal(CallSessionState.Idle, orchestrator.State);
+
+        var report = Assert.NotNull(orchestrator.LastReport);
+        Assert.Equal(At(20), report.EndedAt);
+        Assert.Equal("AUTO-SAVED · Zoom closed", report.AutoEndReasonLabel);
+    });
+
+    [Fact(DisplayName = "CallOrchestrator auto-finalize prunes post-hangup segments committed during pre-countdown debounce from transcript and contextStore")]
+    public Task OrchestratorPrunesPostHangupDebounceSegmentsBeforeExport() => SingleThreadContext.Run(async ui =>
+    {
+        using var sandbox = new OrchestratorSandbox();
+        var clock = new MutableClock(At(0));
+        var orchestrator = MakeOrchestrator(sandbox, ui, clock, out var monitor);
+
+        await orchestrator.StartSessionAsync(
+            "Chrome (Web Call)",
+            new SessionOrigin.AutoDetected("com.google.Chrome", "Chrome (Web Call)", false),
+            enableAudioCapture: false);
+
+        // Real call speech at t=25
+        clock.Now = At(25);
+        orchestrator.HandleTranscriptionUpdate(Heard(AudioChannel.RemoteSystem, "Sounds great, talk next week!", 25));
+        await Task.Delay(50);
+
+        // Meet ends at t=30 (both input & output drop), starting debounce with effectiveEndedAt = t=25
+        clock.Now = At(30);
+        orchestrator.HandleCallMonitoringSnapshot(TrackedSnapshot("com.google.Chrome", "Chrome (Web Call)", dedicated: false));
+
+        // YouTube starts playing at t=33 during the pre-countdown debounce window; nothing is pending yet,
+        // so this segment is committed
+        clock.Now = At(33);
+        orchestrator.HandleCallMonitoringSnapshot(TrackedSnapshot("com.google.Chrome", "Chrome (Web Call)", dedicated: false, output: true));
+        orchestrator.HandleTranscriptionUpdate(Heard(AudioChannel.RemoteSystem, "Sponsor segment from a YouTube video during debounce!", 33));
+        await Task.Delay(50);
+        Assert.Equal(2, orchestrator.Transcript.Count);
+
+        // Debounce finishes at t=48 -> enters countdown clamped to t=25
+        clock.Now = At(48);
+        monitor.Tick();
+        Assert.Equal(At(25), orchestrator.PendingAutoEnd?.EffectiveEndedAt);
+
+        // Finalize -> MUST prune the t=33 segment from transcript, contextStore, and Markdown
+        clock.Now = At(49);
+        await orchestrator.ConfirmAutoEndNowAsync();
+        Assert.Equal(CallSessionState.Idle, orchestrator.State);
+        Assert.Single(orchestrator.Transcript);
+        Assert.DoesNotContain(orchestrator.Transcript, s => s.Text.Contains("YouTube", StringComparison.Ordinal));
+
+        var stored = await orchestrator.ContextStore.AllSegments();
+        Assert.Single(stored);
+        Assert.DoesNotContain(stored, s => s.Text.Contains("YouTube", StringComparison.Ordinal));
+
+        var report = Assert.NotNull(orchestrator.LastReport);
+        Assert.Equal(At(25), report.EndedAt);
+        var markdown = await File.ReadAllTextAsync(report.MarkdownPath);
+        Assert.Contains("Sounds great, talk next week!", markdown, StringComparison.Ordinal);
+        Assert.DoesNotContain("YouTube", markdown, StringComparison.Ordinal);
+    });
 
     private sealed class GatedInspector : IAudioProcessInspecting
     {
