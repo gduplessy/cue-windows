@@ -8,7 +8,7 @@ using Cue.Core.Models;
 
 namespace Cue.Core.Tests;
 
-public class OrchestratorAndPromptsTests
+public partial class OrchestratorAndPromptsTests
 {
     [Fact(DisplayName = "HeuristicSpeechTrigger filters filler, detects questions, and detects non-question research topics")]
     public void HeuristicSpeechTriggerBehavior()

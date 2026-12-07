@@ -26,7 +26,7 @@ before starting, honor its STOP conditions, and update your row when done.
 | 015 | Audio contracts + Windows capture layer | 2 | P1 | L | 002, 008 | DONE (2026-12-07; CI: Core +3 ported (36 pass + 2 skip), Platform +10 unit (11 pass); Device: 3/3 pass on Win 11 Pro 26100 (self-tone exclude +0.0 dB, include control +159 dB; remote 102.8% of 48 kHz; handles stable over 20 start/stop); no AEC stage yet (plan 016 carry-over); manual operator rows 2–7 + BT Hands-Free flag UNVERIFIED) |
 | 016 | Port acoustic echo canceller | 2 | P2 | L | 015 | TODO |
 | 017 | Call detection on Windows (`CallDetector`, `CallEndMonitor`) | 2 | P1 | L | 006, 009, 015 | TODO |
-| 018 | CLI process host (Job Objects) and backends | 2 | P1 | L | 004, 010 | TODO |
+| 018 | CLI process host (Job Objects) and backends | 2 | P1 | L | 004, 010 | DONE (2026-12-07; 2 of 2 Swift tests pass; +25 Core and +16 Platform CI tests; Device smoke 4/4 on Claude Code 2.1.337 and codex-cli 0.174.0; seams: `CliHost.GitBashPath` has no setting yet (021); `allowMarshaling` left at default because of 015 audio; OPEN: Git-absent behaviour, Codex `--search`) |
 | 019 | Port `CallOrchestrator` + headless harness | 2 | P1 | L | 011–015, 017, 018 | TODO |
 | 020 | Speech engine (sherpa-onnx) + model download | 3 | P1 | M | 005, 015 | TODO |
 | 021 | App shell: tray, hotkeys, Settings, System Readiness | 4 | P1 | L | 018, 019, 020 | TODO |

@@ -19,6 +19,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Cue.Platform.Windows\Cue.Platform.Windows.csproj" />
     <ProjectReference Include="..\..\src\Cue.Speech\Cue.Speech.csproj" />
+    <ProjectReference Include="..\Cue.TestChildTree\Cue.TestChildTree.csproj" />
   </ItemGroup>
 
 </Project>
