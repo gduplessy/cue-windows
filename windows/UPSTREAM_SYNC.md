@@ -4,7 +4,7 @@ Tracks which upstream files (`maccman/cue`, `Sources/`) have been ported to the 
 
 ## Last ported upstream commit
 
-`3c93cab` (fork point; no upstream files ported yet).
+`3c93cab` (fork point).
 
 ## Sync procedure
 
@@ -69,10 +69,10 @@ Status values: `TODO`, `IN PROGRESS`, `DONE`, `SKIPPED` (with reason). Each port
 | `Sources/CueCore/Calendar/CalendarEventProvider.swift` | — | — | TODO |
 | `Sources/CueCore/Logging/CueLogger.swift` | — | — | TODO |
 | `Sources/CueCore/Memory/MarkdownMemoryStore.swift` | — | — | TODO |
-| `Sources/CueCore/Memory/MemoryModels.swift` | — | — | TODO |
-| `Sources/CueCore/Models/CallModels.swift` | — | — | TODO |
-| `Sources/CueCore/Models/SettingsStore.swift` | — | — | TODO |
-| `Sources/CueCore/Models/VisualModels.swift` | — | — | TODO |
+| `Sources/CueCore/Memory/MemoryModels.swift` | `windows/src/Cue.Core/Memory/MemoryModels.cs` | 007 | DONE |
+| `Sources/CueCore/Models/CallModels.swift` | `windows/src/Cue.Core/Models/CallModels.cs` | 007 | DONE |
+| `Sources/CueCore/Models/SettingsStore.swift` | `windows/src/Cue.Core/Models/SettingsStore.cs` | 007 | DONE |
+| `Sources/CueCore/Models/VisualModels.swift` | `windows/src/Cue.Core/Models/VisualModels.cs` | 007 | DONE |
 | `Sources/CueCore/Persistence/CallExporter.swift` | — | — | TODO |
 | `Sources/CueCore/Transcription/AppleSpeechEngine.swift` | — | — | TODO |
 | `Sources/CueCore/Transcription/TranscriptCleaner.swift` | — | — | TODO |
