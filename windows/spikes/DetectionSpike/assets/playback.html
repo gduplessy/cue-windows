@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- Plan 006 self-test: media playback with no microphone (YouTube-style "not a call").
+     Plays a quiet tone through an <audio> element for ?s=N seconds, then pauses (tab stays open). -->
+<html><body><h1 id="h">DetectionSpike playback</h1><script>
+const s = Number(new URLSearchParams(location.search).get('s') || 10);
+const ctx = new AudioContext();
+const osc = ctx.createOscillator(); const g = ctx.createGain(); g.gain.value = 0.03;
+const dest = ctx.createMediaStreamDestination(); osc.connect(g).connect(dest); osc.start();
+const a = new Audio(); a.srcObject = dest.stream; a.play();
+document.title = 'DetectionSpike playback (playing)';
+setTimeout(() => { a.pause(); osc.stop(); ctx.close(); document.title = 'DetectionSpike playback (paused)'; }, s * 1000);
+</script></body></html>
