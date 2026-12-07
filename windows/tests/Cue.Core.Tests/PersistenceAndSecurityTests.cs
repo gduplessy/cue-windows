@@ -1,6 +1,6 @@
 // Ported from Tests/CueCoreTests/PersistenceAndSecurityTests.swift @ upstream 3c93cab
 // Plan 007 ports the CardLink/CardVisual tests (Swift lines 43, 66, 166, 300); plan 011 un-skipped line 66.
-// The remaining tests of this suite (CallExporter, CallContextStore) are ported by plans 012 and 014.
+// The CallExporter tests (plan 014) are in PersistenceAndSecurityTests.Exporter.cs.
 
 using System.Text;
 using Cue.Core.Agents;
@@ -8,7 +8,7 @@ using Cue.Core.Models;
 
 namespace Cue.Core.Tests;
 
-public class PersistenceAndSecurityTests
+public sealed partial class PersistenceAndSecurityTests
 {
     [Fact(DisplayName = "CardLink classifies Google Docs, Sheets, Slides, rejects unsafe schemes, and extracts from sources")]
     public void CardLinkClassificationAndSafety()

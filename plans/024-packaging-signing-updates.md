@@ -53,6 +53,16 @@ must never collide with upstream's macOS release workflow.
 - Artifacts per release: `Cue-<ver>-win-x64-Setup.exe`, `Cue-<ver>-win-arm64-Setup.exe`, Velopack `RELEASES`/`.nupkg` files, `SHA256SUMS.txt`.
 - About dialog must show the MIT license text (from `LICENSE`) and `windows/THIRD_PARTY_NOTICES.md`; both files are copied into the install directory.
 
+## Carry-over from plan 014 (binding)
+
+`windows/src/Cue.Core/Updates/ReleaseVersioning.cs` holds the pure logic. When building the updater:
+
+- `ReleaseUpdater` is a `sealed partial class` with a private parameterless constructor and static members only. Replace that constructor with the real one; keep the file's statics.
+- Not ported: `defaultRepository`, `latestReleaseEndpoint`, redirect pinning. The repository must be `gduplessy/cue-windows`, never `maccman/cue`. Every HTTP redirect must pass `IsTrustedDownloadURL` (the API request may also allow `api.github.com`).
+- Pass `assetPattern` to `ParseRelease` on every call: the null default selects macOS archives. The pattern is a case-insensitive `*` wildcard with no fallback, and the first match wins, so make it exact once asset names are final (for example `Cue-*-win-x64-Setup.exe`, not `Cue-*-win-x64*`, which also matches sidecar files).
+- `GitHubReleaseInfo.ZipAssetURL` / `ZipAssetName` hold whatever asset matched, zip or not. `ReleaseUpdaterError.MissingZipAsset` keeps the Swift case name.
+- `parseTeamIdentifier` and `canReplaceAppBundle` tests are permanent skips; signer pinning replaces them.
+
 ## Commands you will need
 
 | Purpose | Command (run from repo root) | Expected on success |

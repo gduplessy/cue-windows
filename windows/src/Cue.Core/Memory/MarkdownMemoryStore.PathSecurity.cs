@@ -12,7 +12,7 @@ public sealed partial class MarkdownMemoryStore
     private const int MaxLinkResolutionDepth = 32;
 
     // Windows: reserved DOS device names (rule 3). COM0/LPT0 and CONIN$/CONOUT$ are included as extra hardening.
-    private static readonly HashSet<string> ReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
+    internal static readonly HashSet<string> ReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
         "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
