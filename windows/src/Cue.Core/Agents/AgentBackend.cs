@@ -1,6 +1,6 @@
 // Ported from Sources/CueCore/Agents/AgentBackend.swift @ upstream 3c93cab
-// Windows: partial port (models only). CLIEnvironment, ManagedPipeHandle, SubprocessResult and
-// SubprocessRunner are process I/O and belong to plan 018 (Cue.Platform.Windows).
+// Windows: models only. CLIEnvironment is in CliEnvironment.cs; SubprocessResult and SubprocessRunner are in
+// SubprocessRunner.cs. ManagedPipeHandle has no counterpart (one blocking reader per pipe).
 
 using System.Text.Json.Serialization;
 using Cue.Core.Models;
@@ -281,12 +281,19 @@ public abstract class AgentBackendError : Exception
 
     public sealed class EmptyOutput()
         : AgentBackendError("Agent returned an empty response. Verify that your CLI is authenticated and try again.");
+
+    /// <summary>Windows addition: the CLI ran and reported that the turn failed (e.g. expired login, unknown model).</summary>
+    public sealed class TurnFailed(string resultText)
+        : AgentBackendError($"Agent turn failed: {SwiftText.PrefixCharacters(resultText, 400)}")
+    {
+        public string ResultText { get; } = resultText;
+    }
 }
 #pragma warning restore CA1032, CA1034, CA1710
 
 /// <summary>
 /// Swift <c>protocol AgentBackend</c>. Windows: <c>async throws</c> becomes <see cref="Task{T}"/> plus an
-/// explicit <see cref="CancellationToken"/> (Swift structured cancellation); implementations are plan 018.
+/// explicit <see cref="CancellationToken"/> (Swift structured cancellation).
 /// </summary>
 public interface IAgentBackend
 {

@@ -170,3 +170,11 @@ Tests to port:
 
 - The orchestrator changes most upstream after prompts. Keep partial-class files mirroring Swift extension files so sync diffs map 1:1.
 - The harness is the soak-test driver for plan 025.
+
+## Carry-over from plan 018 (binding)
+
+- Backends are built from one `CliHost(new JobObjectProcessLauncher(), new WindowsCliLocator())` (`Cue.Platform.Windows.Processes`): `ClaudeCLIBackend(host, path)`, `CodexCLIBackend(host, path)`, `ClaudePersistentSession(host, systemPrompt, workingDirectory, ...)`. Tests substitute `IProcessLauncher` (see `FakeProcessLauncher.cs`).
+- Swift `await session.needsFreshContext()` / `currentGeneration()` / `isCurrentlyBusy()` are synchronous. `prewarm`/`sendTurn`/`trySendTurnIfIdle`/`stop` are `PrewarmAsync`/`SendTurnAsync`/`TrySendTurnIfIdleAsync`/`StopAsync`.
+- New error `AgentBackendError.TurnFailed(ResultText)`: the CLI reported a failed turn (`is_error`, Codex `turn.failed`). A persistent session stays alive and the turn does not count toward recycle. Upstream returned this text as an answer; do not treat it as card content.
+- On app exit call `ManagedProcessRegistry.Shared.TerminateAll()`.
+- Observed on 2026-12-07 (Claude Code 2.1.337): with `--model haiku` the init event says `claude-haiku-5-5` but assistant messages and `modelUsage` report `claude-sonnet-5-5`, also with the raw CLI. Check telemetry before relying on haiku latency or cost in the harness.

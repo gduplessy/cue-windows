@@ -134,3 +134,10 @@ Unit: hotkey parsing, readiness checks with fakes, owner-only DACL test (create 
 
 - New upstream settings must be added here and in plan 007's converters together.
 - Keep the composition root the only place that knows concrete Windows types.
+
+## Carry-over from plan 018 (binding)
+
+- System Readiness: `new CliEnvironment(host.Locator).CheckReadinessAsync(settings, new WindowsCliProbe(host), gitBashPath)` returns paths, probe results (`Supported` + requirement text) and the Git bash path. Show Git as recommended, never as a blocker.
+- Auth failure: catch `AgentBackendError.TurnFailed` and, when `CliEnvironment.IsAuthFailure(error.ResultText)`, show "run `claude` and /login".
+- Seam: `AppSettings` has no Git bash path. If the app offers one, store it and set `CliHost.GitBashPath` (re-added after the env scrub). Leave it `null` otherwise.
+- Quit handler: `ManagedProcessRegistry.Shared.TerminateAll()`.
