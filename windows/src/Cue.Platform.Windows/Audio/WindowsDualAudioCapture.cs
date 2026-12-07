@@ -1,6 +1,7 @@
 // Windows: implements the Sources/CueCore/Audio/DualAudioCaptureManager.swift contract (IDualAudioCapture).
-// AEC wiring is plan 016; this class captures, meters and reports route/config changes only.
+// Echo cancellation (plan 016) runs through Cue.Core.Audio.EchoCancellationStage when both channels are captured.
 
+using System.Globalization;
 using System.Threading.Channels;
 using Cue.Core.Audio;
 using Cue.Core.Logging;
@@ -14,6 +15,9 @@ namespace Cue.Platform.Windows.Audio;
 /// (normalized RMS per 100 ms), the remote-silence warning, and device notifications:
 /// default-capture change -> debounced mic re-open; default-render change -> log + callback only
 /// (process loopback is a virtual device not bound to an endpoint, so it is not re-activated).
+/// With both channels running, remote frames feed the echo canceller and pass through; mic frames are
+/// echo-cancelled (16 kHz) on loudspeakers and pass through at the device rate on headphones. The mic level is
+/// measured on what the mic reader receives.
 /// </summary>
 public sealed class WindowsDualAudioCapture : IDualAudioCapture, IDisposable
 {
@@ -32,6 +36,9 @@ public sealed class WindowsDualAudioCapture : IDualAudioCapture, IDisposable
         _log = log;
         _loopbackMode = loopbackMode;
     }
+
+    /// <summary>Device-test hook: engage echo cancellation whatever the output route is.</summary>
+    internal bool ForceEchoCancellation { get; init; }
 
     /// <summary>Zero frames inserted into the remote stream in the current session (diagnostics/tests).</summary>
     internal long RemoteFilledFrames
@@ -61,6 +68,22 @@ public sealed class WindowsDualAudioCapture : IDualAudioCapture, IDisposable
         var clock = new AudioClock();
         try
         {
+            // Created before either capture starts: both capture callbacks use it.
+            EchoCancellationStage? echo = null;
+            if (captureMic && captureSystemAudio)
+            {
+                var route = new WindowsAudioOutputRouteMonitor(_log);
+                var meter = new ChannelMeter();
+                var canceller = new AcousticEchoCanceller();
+                echo = new EchoCancellationStage(
+                    canceller,
+                    () => ForceEchoCancellation || route.Current.ShouldEnableAEC,
+                    frame => DeliverMic(frame, meter, onMicLevel, session.MicChannel!));
+                session.RouteMonitor = route;
+                session.Canceller = canceller;
+                session.Echo = echo;
+            }
+
             if (captureMic)
             {
                 var micChannel = AudioFrameChannel.CreateBounded();
@@ -69,12 +92,14 @@ public sealed class WindowsDualAudioCapture : IDualAudioCapture, IDisposable
                 session.Mic = new WasapiMicCapture(
                     frame =>
                     {
-                        if (onMicLevel is not null && meter.Add(frame.Samples.Span, frame.SampleRate) is { } level)
+                        if (echo is not null)
                         {
-                            onMicLevel(level);
+                            echo.PushMicrophone(frame);
                         }
-
-                        micChannel.Writer.TryWrite(frame);
+                        else
+                        {
+                            DeliverMic(frame, meter, onMicLevel, micChannel);
+                        }
                     },
                     clock,
                     _log,
@@ -113,6 +138,7 @@ public sealed class WindowsDualAudioCapture : IDualAudioCapture, IDisposable
                             onRemoteSilentWarning?.Invoke(warning);
                         }
 
+                        echo?.PushReference(frame);
                         remoteChannel.Writer.TryWrite(frame);
                     },
                     clock,
@@ -162,6 +188,16 @@ public sealed class WindowsDualAudioCapture : IDualAudioCapture, IDisposable
 
     public void Dispose() => Stop();
 
+    private static void DeliverMic(AudioFrame frame, ChannelMeter meter, Action<float>? onLevel, Channel<AudioFrame> channel)
+    {
+        if (onLevel is not null && meter.Add(frame.Samples.Span, frame.SampleRate) is { } level)
+        {
+            onLevel(level);
+        }
+
+        channel.Writer.TryWrite(frame);
+    }
+
     private sealed class Session : IDisposable
     {
         private readonly CueLogger? _log;
@@ -183,8 +219,13 @@ public sealed class WindowsDualAudioCapture : IDualAudioCapture, IDisposable
 
         public Channel<AudioFrame>? MicChannel { get; set; }
 
-        /// <summary>Default-output route (Swift's manager owns one too); plan 016 consumes it for AEC bypass.</summary>
-        public WindowsAudioOutputRouteMonitor? RouteMonitor { get; private set; }
+        /// <summary>Default-output route (Swift's manager owns one too); decides AEC engage/bypass.</summary>
+        public WindowsAudioOutputRouteMonitor? RouteMonitor { get; set; }
+
+        /// <summary>Set together with <see cref="Echo"/> when both channels are captured.</summary>
+        public AcousticEchoCanceller? Canceller { get; set; }
+
+        public EchoCancellationStage? Echo { get; set; }
 
         public Channel<AudioFrame>? RemoteChannel { get; set; }
 
@@ -198,9 +239,11 @@ public sealed class WindowsDualAudioCapture : IDualAudioCapture, IDisposable
 
         public void StartNotifications()
         {
-            RouteMonitor = new WindowsAudioOutputRouteMonitor(_log);
-            RouteMonitor.Start(route => _log?.Info("aec", $"Output route changed to {route.Summary}"));
-            _log?.Info("aec", $"Started with route={RouteMonitor.Current.Summary} (aec={(RouteMonitor.Current.ShouldEnableAEC ? "enabled" : "bypassed")}, hfp={RouteMonitor.Current.IsBluetoothHandsFree})");
+            RouteMonitor ??= new WindowsAudioOutputRouteMonitor(_log);
+            RouteMonitor.Start(_ => Echo?.Reset()); // the monitor logs the new route and AEC mode itself
+            var current = RouteMonitor.Current;
+            var mode = Echo is null ? "off" : current.ShouldEnableAEC ? "enabled" : "bypassed";
+            _log?.Info("aec", $"Started with route={current.Summary} (aec={mode}, hfp={current.IsBluetoothHandsFree})");
 
             _enumerator = new MMDeviceEnumerator();
             if (_enumerator.TryGetDefaultAudioEndpoint(DataFlow.Capture, Role.Console, out var d) && d is not null)
@@ -253,6 +296,14 @@ public sealed class WindowsDualAudioCapture : IDualAudioCapture, IDisposable
             RouteMonitor?.Dispose();
             Mic?.Dispose();
             Remote?.Dispose();
+            Echo?.Flush();
+            if (Canceller?.SnapshotStats() is { } stats)
+            {
+                _log?.Info("aec", string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Stopped (frames={stats.FramesProcessed}, farEndActive={stats.FarEndActiveFrames}, delay={stats.EstimatedDelayMs:F1}ms, erle={stats.ErleDB:F1}dB)"));
+            }
+
             MicChannel?.Writer.TryComplete();
             RemoteChannel?.Writer.TryComplete();
         }
