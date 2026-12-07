@@ -616,7 +616,7 @@ public sealed partial class MarkdownMemoryStore
     /// </summary>
     /// <remarks>
     /// Windows: takes the plan-013 seam <see cref="MemoryCalendarMeeting"/> instead of Swift's
-    /// <c>CalendarMeetingContext</c> (plan 011); plan 011/019 add an overload that maps the real type.
+    /// <c>CalendarMeetingContext</c> (plan 011); plan 019 adds an overload that maps the real type (see "Carry-over from plan 013" in plans/019).
     /// </remarks>
     public MemoryHydrationResult HydrateForCallStart(MemoryCalendarMeeting? calendarMeeting = null, string callLabel = "")
     {
@@ -1766,8 +1766,9 @@ public sealed partial class MarkdownMemoryStore
 
     // MARK: - Entity Identity Resolution & Attribution
 
+    // Windows: case-insensitive, since "People/x.md" and "people/x.md" name the same file on NTFS.
     private static bool IsEntityRelativePath(string relativePath) =>
-        MemoryEntityKind.AllCases.Any(k => relativePath.StartsWith(k.FolderName + "/", StringComparison.Ordinal));
+        MemoryEntityKind.AllCases.Any(k => relativePath.StartsWith(k.FolderName + "/", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Resolves an incoming <see cref="MemoryEntityUpdate"/> against existing vault entities and staged updates
