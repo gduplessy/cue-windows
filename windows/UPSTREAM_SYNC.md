@@ -73,11 +73,11 @@ Status values: `TODO`, `IN PROGRESS`, `DONE`, `SKIPPED` (with reason). Each port
 | `Sources/CueCore/Models/CallModels.swift` | `windows/src/Cue.Core/Models/CallModels.cs` | 007 | DONE |
 | `Sources/CueCore/Models/SettingsStore.swift` | `windows/src/Cue.Core/Models/SettingsStore.cs` | 007 | DONE (note: CueLogger calls go through the `ISettingsStoreLog` seam, implemented by `CueLogger` since plan 008) |
 | `Sources/CueCore/Models/VisualModels.swift` | `windows/src/Cue.Core/Models/VisualModels.cs` | 007 | DONE (note: test `PersistenceAndSecurityTests.swift:66` CardVisual decoding un-skipped by plan 011; interim `LenientCardVisual` test removed) |
-| `Sources/CueCore/Persistence/CallExporter.swift` | — | — | TODO |
+| `Sources/CueCore/Persistence/CallExporter.swift` | `windows/src/Cue.Core/Persistence/CallExporter.cs` | 014 | DONE (note: LF, no BOM, atomic write shared with `MarkdownMemoryStore`; `SanitizeFilename` also suffixes reserved device names; link targets keep the written spelling with Foundation-style percent-encoding; chart values use Swift `Double.description`) |
 | `Sources/CueCore/Transcription/AppleSpeechEngine.swift` | — | — | TODO |
 | `Sources/CueCore/Transcription/TranscriptCleaner.swift` | `windows/src/Cue.Core/Transcription/TranscriptCleaner.cs` | 008 | DONE (note: NFC + `ToLowerInvariant`, as Swift; Swift full case mapping vs .NET simple case mapping differs only for rare characters) |
 | `Sources/CueCore/Transcription/TranscriptionEngine.swift` | `windows/src/Cue.Core/Transcription/TranscriptionEngine.cs` | 015 | REPLACED (Windows impl; note: `ITranscriptionEngine` contract over `ChannelReader<AudioFrame>`) |
-| `Sources/CueCore/Updates/ReleaseUpdater.swift` | — | — | TODO |
+| `Sources/CueCore/Updates/ReleaseUpdater.swift` | `windows/src/Cue.Core/Updates/ReleaseVersioning.cs` | 014, 024 | PARTIAL: `SemanticVersion`, `GitHubReleaseInfo`, `UpdateState`, `ReleaseUpdaterError`, `parseRelease` (adds `assetPattern`), `isTrustedDownloadURL`, `parseSHA256Checksums`, `sha256Hex`. Not ported: checking, download, install, codesign and bundle swap (plan 024) |
 
 ## Call detection: manual verification (plan 017)
 

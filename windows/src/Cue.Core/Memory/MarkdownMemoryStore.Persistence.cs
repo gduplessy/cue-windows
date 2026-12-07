@@ -58,7 +58,7 @@ public sealed partial class MarkdownMemoryStore
     /// the target does not exist yet), retrying up to 3 times 100 ms apart on <see cref="IOException"/> so transient
     /// sharing violations from OneDrive or antivirus scanners do not lose a memory update.
     /// </summary>
-    private static void WriteBytesAtomic(string path, byte[] data)
+    internal static void WriteBytesAtomic(string path, byte[] data)
     {
         var directory = Path.GetDirectoryName(path)!;
         Directory.CreateDirectory(directory);

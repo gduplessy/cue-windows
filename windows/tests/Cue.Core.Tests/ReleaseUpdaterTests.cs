@@ -1,11 +1,11 @@
 // Ported from Tests/CueCoreTests/ReleaseUpdaterTests.swift @ upstream 3c93cab
-// Plan 007 ports the AppSettings test (Swift line 494). The release-updater tests are ported by plans 014 and 024.
+// Plan 007 ports the AppSettings test (Swift line 494). The release tests are in ReleaseUpdaterTests.Releases.cs (plan 014).
 
 using Cue.Core.Models;
 
 namespace Cue.Core.Tests;
 
-public class ReleaseUpdaterTests
+public partial class ReleaseUpdaterTests
 {
     // MARK: - AppSettings Backwards Compatibility
 
