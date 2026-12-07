@@ -54,18 +54,18 @@ Status values: `TODO`, `IN PROGRESS`, `DONE`, `SKIPPED` (with reason). Each port
 | `Sources/CueCore/Agents/PromptTemplates.swift` | — | — | TODO |
 | `Sources/CueCore/Agents/QuestionExtractor.swift` | `windows/src/Cue.Core/Agents/QuestionExtractor.cs` | 008 | PARTIAL: HeuristicSpeechTrigger only (plus `ExtractedIntent`, `QuestionExtractionResult`); `AppleFoundationQuestionExtractor` / `@Generable` types not ported (Tier 0, out of scope for v1) |
 | `Sources/CueCore/Audio/AcousticEchoCanceller.swift` | — | — | TODO |
-| `Sources/CueCore/Audio/AudioOutputRouteMonitor.swift` | — | — | TODO |
+| `Sources/CueCore/Audio/AudioOutputRouteMonitor.swift` | `windows/src/Cue.Core/Audio/AudioOutputRouteMonitor.cs`, `windows/src/Cue.Platform.Windows/Audio/WindowsAudioOutputRouteMonitor.cs` | 015 | REPLACED (Windows impl; note: model + `IsLikelyHeadphones` ported 1:1 in Core, `DeviceId` is a string, adds `IsBluetoothHandsFree`; live monitor uses `PKEY_AudioEndpoint_FormFactor` first) |
 | `Sources/CueCore/Audio/AudioPermissions.swift` | — | — | TODO |
 | `Sources/CueCore/Audio/AudioProcessInspector.swift` | — | — | TODO |
 | `Sources/CueCore/Audio/CallDetector.swift` | — | — | TODO |
 | `Sources/CueCore/Audio/CallEndModels.swift` | — | — | TODO |
 | `Sources/CueCore/Audio/CallEndMonitor.swift` | — | — | TODO |
 | `Sources/CueCore/Audio/CallEndStateMachine.swift` | — | — | TODO |
-| `Sources/CueCore/Audio/DualAudioCaptureManager.swift` | — | — | TODO |
+| `Sources/CueCore/Audio/DualAudioCaptureManager.swift` | `windows/src/Cue.Core/Audio/AudioContracts.cs`, `windows/src/Cue.Platform.Windows/Audio/WindowsDualAudioCapture.cs` | 015 | REPLACED (Windows impl; note: `IDualAudioCapture` + `ChannelReader<AudioFrame>`; AEC wiring pending plan 016) |
 | `Sources/CueCore/Audio/FarewellDetector.swift` | `windows/src/Cue.Core/Audio/FarewellDetector.cs` | 008 | DONE (note: `FarewellState` enum-with-payload is a `readonly record struct` with `Kind`/`Channel`/`DetectedAt`; test `CallEndDetectionTests.swift:98` is skipped until plan 009 ports `CallEndStateMachine`, interim test covers parts 1-2) |
-| `Sources/CueCore/Audio/LockFreeRingBuffer.swift` | — | — | TODO |
-| `Sources/CueCore/Audio/MicrophoneCapture.swift` | — | — | TODO |
-| `Sources/CueCore/Audio/ProcessAudioTap.swift` | — | — | TODO |
+| `Sources/CueCore/Audio/LockFreeRingBuffer.swift` | `windows/src/Cue.Core/Audio/LockFreeRingBuffer.cs` | 015 | DONE |
+| `Sources/CueCore/Audio/MicrophoneCapture.swift` | `windows/src/Cue.Platform.Windows/Audio/WasapiMicCapture.cs` | 015 | REPLACED (Windows impl; NAudio `WasapiCapture`) |
+| `Sources/CueCore/Audio/ProcessAudioTap.swift` | `windows/src/Cue.Platform.Windows/Audio/ProcessLoopbackCapture.cs` | 015 | REPLACED (Windows impl; WASAPI process loopback excluding own process tree, QPC gap zero-fill; silence warning = 5 s of zeros) |
 | `Sources/CueCore/Calendar/CalendarEventProvider.swift` | — | — | TODO |
 | `Sources/CueCore/Logging/CueLogger.swift` | `windows/src/Cue.Core/Logging/CueLogger.cs` | 008 | DONE (note: log dir `CuePaths.Logs()` = `%LOCALAPPDATA%\Cue\Logs`; os.Logger -> `Trace`; POSIX `0600` -> `CreateOwnerOnlyFile` hook, DACL implementation in plan 021; implements `ISettingsStoreLog`) |
 | `Sources/CueCore/Memory/MarkdownMemoryStore.swift` | — | — | TODO |
@@ -76,5 +76,5 @@ Status values: `TODO`, `IN PROGRESS`, `DONE`, `SKIPPED` (with reason). Each port
 | `Sources/CueCore/Persistence/CallExporter.swift` | — | — | TODO |
 | `Sources/CueCore/Transcription/AppleSpeechEngine.swift` | — | — | TODO |
 | `Sources/CueCore/Transcription/TranscriptCleaner.swift` | `windows/src/Cue.Core/Transcription/TranscriptCleaner.cs` | 008 | DONE (note: NFC + `ToLowerInvariant`, as Swift; Swift full case mapping vs .NET simple case mapping differs only for rare characters) |
-| `Sources/CueCore/Transcription/TranscriptionEngine.swift` | — | — | TODO |
+| `Sources/CueCore/Transcription/TranscriptionEngine.swift` | `windows/src/Cue.Core/Transcription/TranscriptionEngine.cs` | 015 | REPLACED (Windows impl; note: `ITranscriptionEngine` contract over `ChannelReader<AudioFrame>`) |
 | `Sources/CueCore/Updates/ReleaseUpdater.swift` | — | — | TODO |

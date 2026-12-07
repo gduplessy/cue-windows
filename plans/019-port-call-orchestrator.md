@@ -21,6 +21,12 @@
 - **Category**: migration
 - **Planned at**: commit `ed90b84`, 2026-12-06
 
+## Carry-over from plan 015 (binding)
+
+- Inject `Cue.Core.Audio.IDualAudioCapture`. `StartAsync` throws `AudioCaptureException` with `Readiness` set to `MicPrivacyDenied`, `NoMicrophone`, `AudioServiceNotRunning`, `UnsupportedOs` or `Failed`. Map it to the Swift `start` error handling. Errors after start are logged and also reported through `onAudioRouteOrConfigChanged`; the reader then stops receiving frames.
+- Fake it in tests with `AudioFrameChannel.CreateBounded()` (capacity 200, DropOldest), the same channel shape production uses.
+- The remote-silence warning fires after 5 s of zeros, including zero-filled gaps, so it fires whenever no other app plays audio. This matches the macOS tap.
+
 ## Why this matters
 
 `CallOrchestrator` is the brain: session lifecycle, the coach/research/brief/preempt/post-call pipeline,
