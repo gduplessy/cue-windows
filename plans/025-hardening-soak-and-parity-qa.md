@@ -1,0 +1,112 @@
+# Plan 025: Run the security hardening pass, multi-hour soak, and v1.0 parity QA
+
+> **Executor instructions**: Follow this plan step by step. Run every
+> verification command and confirm the expected result before moving to the
+> next step. If anything in the "STOP conditions" section occurs, stop and
+> report — do not improvise. When done, update the status row for this plan
+> in `plans/README.md` — unless a reviewer dispatched you and told you they
+> maintain the index.
+>
+> **Drift check (run first)**: `git diff --stat ed90b84..HEAD -- windows`
+> If any listed file changed since this plan was written, compare the
+> "Current state" facts against the live code before proceeding; on a
+> mismatch, treat it as a STOP condition.
+
+## Status
+
+- **Priority**: P2
+- **Effort**: M
+- **Risk**: LOW
+- **Depends on**: plans/022-hud-stealth-cards-banners.md, plans/023-sign-in-with-google-and-calendar.md, plans/024-packaging-signing-updates.md
+- **Category**: tests
+- **Planned at**: commit `ed90b84`, 2026-12-06
+
+## Why this matters
+
+Cue runs for hours during real calls on the user's machine, launches AI agents with access to local tools,
+writes files from untrusted speech, and opens links. Before calling the port 1.0, this plan verifies the
+security boundaries, long-run stability (memory, handles, orphaned processes), and the parity checklist
+against the macOS app.
+
+## Current state
+
+### Repository facts (apply to every Windows-port plan)
+
+- This repo is `gduplessy/cue-windows`, an unofficial Windows port of the MIT-licensed macOS app `maccman/cue`. The only git remote is `origin` = `https://github.com/gduplessy/cue-windows.git`. Never add `maccman/cue` as a remote you push to.
+- The macOS app is Swift 6.2 (SwiftPM): `Sources/CueCore` (logic), `Sources/CueApp` (UI), `Tests/CueCoreTests` (177 Swift Testing `@Test`s). These upstream files are the **behavioral spec** for the port. They must stay byte-for-byte untouched so upstream merges never conflict.
+- All Windows code lives under `windows/` (C# / .NET 10, WPF). Layout:
+  - `windows/Cue.sln`
+  - `windows/src/Cue.Core/` — `net10.0`, pure logic ported 1:1 from `Sources/CueCore`, no Windows APIs
+  - `windows/src/Cue.Platform.Windows/` — `net10.0-windows`, Win32/WASAPI/process/OS integration
+  - `windows/src/Cue.Speech/` — speech-to-text engine adapters
+  - `windows/src/Cue.App/` — WPF app (tray, HUD, settings)
+  - `windows/tests/Cue.Core.Tests/` — xUnit port of the Swift tests
+  - `windows/tests/Cue.Platform.Tests/` — tests needing real devices; tagged `[Trait("Category","Device")]` and excluded from CI
+  - `windows/spikes/` — throwaway Phase-0 console experiments (not in the main solution build)
+- Background design doc: `docs/WINDOWS_PORT_PLAN.md` (sections cited as §N). This plan is authoritative for this task if they disagree.
+
+- Parity checklist (from `docs/WINDOWS_PORT_PLAN.md` §8, inlined):
+  - All ported tests pass, plus Windows-specific tests for paths/URIs/CLI resolution.
+  - Both channels transcribed on speakers (AEC on) and headphones (AEC bypassed).
+  - Auto-detect + auto-end on Zoom, Teams, Meet (Chrome/Edge), Slack.
+  - HUD absent from Zoom/Teams/Meet/OBS shares with Stealth on, present with it off.
+  - Brief, coach tips, research workers, Likely Next, post-call summary, Sync Recap, memory update/undo/compact.
+  - Sign in with Google → current meeting, attendees and Meet link appear in the brief; sign-out revokes.
+  - Zero `claude`/`node` processes after quit or crash.
+  - Signed auto-update `win-v1.0.0` → `win-v1.0.1` with rollback.
+- Tools: `windows/tools/Cue.Harness` (plan 019) for scripted sessions; Sysinternals `handle.exe`/Process Explorer or `Get-Process | Select HandleCount, WorkingSet64` for leak checks.
+
+## Commands you will need
+
+| Purpose | Command | Expected |
+|---|---|---|
+| All tests | `dotnet test windows/Cue.sln` (on a machine with devices + model + CLI, so Device tests run too) | `Failed: 0` |
+| Soak | `dotnet run --project windows/tools/Cue.Harness -c Release -- --transcript <3h transcript> --real-cli --speed 1` | exit 0 |
+
+## Scope
+
+**In scope**: new tests anywhere under `windows/tests/`, `windows/QA/PARITY_REPORT.md` (new), `windows/QA/SECURITY_REVIEW.md` (new), small fixes **only** if each is a one-file change with a regression test; anything larger becomes a new plan.
+**Out of scope**: feature work, upstream files.
+
+## Git workflow
+
+- Branch from the latest `main`: `git switch main && git pull && git switch -c win/025-hardening-soak-and-parity-qa`.
+- Conventional commits, matching repo history (e.g. `fix(calendar): add Hardened Runtime calendars entitlement…`). Use scope `win-<area>`, e.g. `feat(win-core): port CallEndStateMachine`.
+- Commit per step or logical unit. Do NOT push or open a PR unless the operator told you to; if told to push, push only to `origin` (the fork).
+
+
+## Steps
+
+### Step 1: Security review → `windows/QA/SECURITY_REVIEW.md`
+Check and record evidence for: memory vault guards (plan 013 tests + attempt 10 new malicious names via `Cue.Harness` utterances); `LinkLauncher` (plan 022); prompt delivery never puts transcript text on argv (inspect a running `claude` command line with `Get-CimInstance Win32_Process -Filter "Name='claude.exe'" | Select CommandLine` — must not contain transcript text); live-call agents are read-only (inspect flags in the same command line: `--permission-mode plan`/`dontAsk` with `--disallowedTools` including `Edit,Write`); LLM traces owner-only (`Get-Acl`); tokens DPAPI-protected (plan 023); no secrets in git history (`git log -p | Select-String "GOCSPX-|ya29\.|-----BEGIN"`).
+**Verify**: every item marked PASS/FAIL with evidence.
+### Step 2: Soak (3 hours)
+Generate a 3-hour transcript by concatenating `samples/demo.txt` variations; run the harness with `--real-cli`; sample every 5 min: working set, handle count, thread count, child process count, `%TEMP%\Cue\prompts` file count.
+**Verify**: working set growth < 20% after the first 15 min; handles stable ±5%; temp prompt files ≤ active processes; record the table in `PARITY_REPORT.md`.
+### Step 3: Lifecycle
+Sleep/wake during a session; unplug/replug headset; switch default device; kill Cue with `taskkill /F` mid-research → afterwards zero `claude`/`node` descendants; OneDrive-redirected Documents vault: run 20 memory updates while OneDrive syncs, no corruption (files parse).
+**Verify**: each recorded PASS/FAIL.
+### Step 4: Parity checklist → `PARITY_REPORT.md` with evidence per item (screenshots with Stealth OFF, logs)
+### Step 5: File follow-up plans for every FAIL (new `plans/NNN-*.md` using the same template) and update `plans/README.md`.
+
+## Test plan
+
+This plan is the test plan; new automated tests are added for any bug fixed during it.
+
+## Done criteria
+
+- [ ] `windows/QA/SECURITY_REVIEW.md` and `windows/QA/PARITY_REPORT.md` exist, every item has PASS/FAIL + evidence
+- [ ] Every FAIL has a follow-up plan file
+- [ ] `dotnet test windows/Cue.sln` → `Failed: 0` on the QA machine
+- [ ] `plans/README.md` status row updated
+
+## STOP conditions
+
+- The drift check shows an in-scope upstream Swift file changed and the facts in "Current state" no longer match.
+- A verification step fails twice after a reasonable fix attempt.
+- The work appears to require editing anything outside `windows/` and `plans/README.md` (upstream Swift sources are read-only).
+- A security item FAILs in a way that exposes user data or code execution — stop QA, report immediately with repro steps.
+
+## Maintenance notes
+
+- Re-run Steps 1–3 before every minor release and after every upstream sync that touches agents, memory, or links.

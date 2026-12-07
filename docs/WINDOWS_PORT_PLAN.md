@@ -87,7 +87,7 @@ windows/
   tests/Cue.Platform.Tests/  integration tests gated on real devices
 ```
 
-Key packages: CommunityToolkit.Mvvm, H.NotifyIcon.Wpf, Microsoft.Windows.CsWin32, NAudio (mic + formats; process loopback via own interop), LiveCharts2 or ScottPlot.WPF, sherpa-onnx, Velopack, MSAL (Phase 5).
+Key packages: CommunityToolkit.Mvvm, H.NotifyIcon.Wpf, Microsoft.Windows.CsWin32, NAudio (mic + formats; process loopback via own interop), LiveCharts2 or ScottPlot.WPF, sherpa-onnx, Velopack, Google.Apis.Auth + Google.Apis.Calendar.v3 (Phase 5), MSAL (later).
 
 ---
 
@@ -116,7 +116,7 @@ Key packages: CommunityToolkit.Mvvm, H.NotifyIcon.Wpf, Microsoft.Windows.CsWin32
 | `SpeechAnalyzer` | sherpa-onnx (see §5) behind the existing `TranscriptionEngine` interface | Degraded→Comparable (model download) |
 | Vocabulary `AnalysisContext` | sherpa-onnx hotwords (transducer models) / Whisper initial prompt | Partial semantics |
 | Apple Foundation Models (Tier 0) | Optional: Phi Silica (Windows AI APIs, Copilot+ NPU, needs package identity) or ONNX Runtime GenAI + Phi-4-mini | Degraded; upstream default is off |
-| EventKit | `ICalendarProvider`: Microsoft Graph (MSAL), Google Calendar (OAuth loopback), ICS URL | Different (§4) |
+| EventKit | `ICalendarProvider`: **Sign in with Google** (§3.1, v1), Microsoft Graph (MSAL, later), ICS URL | Different (§4) |
 | `Process` + `ManagedProcessRegistry` (SIGTERM) | `Process` assigned to a Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` | Better (kills whole tree, even on crash) |
 | `CLIEnvironment` PATH enrichment | Resolve `%USERPROFILE%\.local\bin\claude.exe`, `%APPDATA%\npm\*.cmd` → underlying `node <cli.js>` or vendor exe, `where.exe`, winget/scoop shims | Full |
 | `UserDefaults` | `%APPDATA%\Cue\settings.json` (same `AppSettings` schema + migrations) | Full |
@@ -128,6 +128,36 @@ Key packages: CommunityToolkit.Mvvm, H.NotifyIcon.Wpf, Microsoft.Windows.CsWin32
 | `ReleaseUpdater` (codesign, TeamID pin, atomic `.app` swap) | Velopack (GitHub source, delta updates, per-user install, rollback) + `WinVerifyTrust` and signer-certificate pinning + SHA256SUMS | Full |
 | Developer ID + notarization | Authenticode via Azure Trusted Signing; SmartScreen reputation | Different |
 | `build-app.sh`, macOS CI | `dotnet publish` (self-contained, win-x64 + win-arm64), Velopack pack, `windows-latest` CI | Full |
+
+### 3.1 Sign in with Google (calendar + identity)
+
+Replaces EventKit as the v1 calendar source and gives Cue the user's identity. There is no Cue backend: sign-in is local, tokens never leave the machine, and Cue talks to Google APIs directly.
+
+**What it powers**
+- `CalendarEventProvider` parity: current/next meeting, attendees (names, emails, RSVP), conference-link detection, end-time priors for `CallEndStateMachine`, attendee → vocabulary terms. The ported scoring (`selectBestMeeting`, `scoreMeeting`) and `CalendarMeetingContext` stay 1:1; only the fetch layer changes.
+- Identity: the signed-in name/email labels the "You" channel and excludes the user from attendee vocabulary and dossier lookups.
+- Meet bonus: a `conferenceData.conferenceSolution` of Google Meet ties the browser call to a calendar event exactly, not heuristically.
+
+**Flow (OAuth 2.0 for installed apps)**
+- Authorization code + PKCE (S256), system browser (never an embedded WebView: Google blocks them), loopback redirect on `http://127.0.0.1:<random port>/`, `state` check, single-use listener with a 5-minute timeout.
+- Scopes, minimal and incremental: `openid email profile` at sign-in; `https://www.googleapis.com/auth/calendar.events.readonly` only when the user turns on calendar context. No Gmail/Drive scopes in v1 (Gmail scopes are *restricted* and need a paid CASA assessment).
+- Library: `Google.Apis.Auth` + `Google.Apis.Calendar.v3` (Apache-2.0). Replace the default `FileDataStore` (plaintext JSON in `%APPDATA%`) with an `IDataStore` backed by DPAPI (`ProtectedData`, `CurrentUser`) or Windows Credential Manager.
+- Refresh in the background; on `invalid_grant` drop to a "Reconnect Google" state in Settings and System Readiness instead of failing calls.
+- Sign out: revoke at `https://oauth2.googleapis.com/revoke`, then delete the local token.
+
+**Interface**
+- `IAccountProvider` (`SignInAsync`, `SignOutAsync`, `CurrentAccount`, `StateChanged`) and `ICalendarProvider` (`FetchCurrentMeetingAsync(now)` → `CalendarFetchResult`). Google implements both; Graph (MSAL) and ICS plug in later behind the same interfaces.
+- Calendar list selection in Settings (primary by default; all calendars the user ticks). Fetch window `now −2h … now +12h`, cached and refreshed on call start and every 5 min while a call is active.
+
+**Google Cloud project requirements (owner: you)**
+- OAuth client type "Desktop app"; its client secret is not confidential by design. Ship it in config, not in source control docs.
+- Consent screen in **Production**. In *Testing* mode refresh tokens expire after 7 days, which looks like random sign-outs.
+- `calendar.events.readonly` is a *sensitive* scope: Google verification (privacy policy URL, homepage, scope justification, demo video). Until verified, users see the "unverified app" screen and the cap is 100 users. No CASA assessment is needed for sensitive scopes.
+- Privacy policy must state: calendar data is read locally, sent only to the user's chosen CLI agent as prompt context, never stored remotely by Cue.
+
+**Tests**
+- Pure: event → `CalendarMeetingContext` mapping from recorded Calendar API JSON fixtures (all-day, recurring instance, declined, no attendees, Meet/Zoom/Teams links in `location`/`description`/`conferenceData`).
+- Integration (gated): loopback listener handles success, `access_denied`, state mismatch, timeout, port collision.
 
 ---
 
@@ -164,6 +194,7 @@ Key packages: CommunityToolkit.Mvvm, H.NotifyIcon.Wpf, Microsoft.Windows.CsWin32
 - **CLI resolution and quoting**
   - Prefer native `claude.exe`. For npm `.cmd` shims, resolve to `node.exe <...>\@anthropic-ai\claude-code\cli.js`; never go through `cmd.exe`.
   - Pass system prompts via `--system-prompt-file` / `--append-system-prompt-file`. Pass one-shot prompts via stdin (stream-json input), and `--settings` via a temp file. Verify these flags against the CLI version you pin.
+  - Codex has the same problem: `CodexCLIBackend` appends the combined system + user prompt as the last argv entry (`CodexCLIBackend.swift:38-50`). Feed it through stdin instead.
   - Use `ProcessStartInfo.ArgumentList` (correct quoting for `--tools ""`). Force UTF-8 on stdin/stdout/stderr.
   - Claude Code on Windows needs Git Bash for its Bash tool. Detect it and show it in System Readiness (`CLAUDE_CODE_GIT_BASH_PATH`).
 - **Memory vault path safety** (security-relevant). Extend the traversal guards to cover:
@@ -176,6 +207,7 @@ Key packages: CommunityToolkit.Mvvm, H.NotifyIcon.Wpf, Microsoft.Windows.CsWin32
 - **No system-audio permission prompt**: loopback is silent on Windows. Show a persistent tray state and HUD indicator while capturing (ethics/consent; also check local recording-consent laws in docs).
 - **Process loopback edge cases**: verify capture continues across default-device changes and Bluetooth A2DP↔HFP switches. Re-activate on `OnDefaultDeviceChanged` if needed.
 - **High DPI / multi-monitor**: per-monitor DPI v2 manifest; port `ensurePanelOnScreen` logic to `WM_DISPLAYCHANGE` / `WM_DPICHANGED`.
+- **Google tokens**: never use the library's default plaintext token store; DPAPI-protect refresh tokens, redact tokens and attendee emails from logs and LLM traces, and bind the loopback listener to `127.0.0.1` only (not `localhost`, not `0.0.0.0`).
 - **ARM64**: ship `win-arm64` builds (Snapdragon X). Check native deps (sherpa-onnx, ONNX Runtime) have arm64 binaries.
 
 ---
@@ -195,7 +227,7 @@ Key packages: CommunityToolkit.Mvvm, H.NotifyIcon.Wpf, Microsoft.Windows.CsWin32
 
 ## 8. Phased plan
 
-Estimates assume one senior engineer with AI assistance.
+Estimates assume one senior engineer with AI assistance. The phases are broken into 25 self-contained, individually shippable plans in [`plans/`](../plans/README.md) (index, dependency order, status).
 
 **Phase 0 — Spikes / de-risk (3 days)**
 - Process loopback (exclude self) + mic simultaneously; device switch; BT HFP switch.
@@ -207,7 +239,7 @@ Estimates assume one senior engineer with AI assistance.
 
 **Phase 1 — Core port (8–10 days)**
 - `Cue.Core`: models, settings + migrations, prompts, launch-spec builders, stream parsers (Claude/Codex), tool-call tracker, context store, heuristic trigger, transcript cleaner, farewell detector, call-end state machine, memory store, exporter, semver/checksum logic, logger.
-- Port all 177 tests to xUnit first, then make them pass. Exit: green suite and parity checklist.
+- Port each module together with its own Swift tests (not all tests up front), so the suite stays green. Exit: green suite. Of the 177 tests, 5 are macOS-only (entitlements, codesign, app bundle) and 2 cover Tier 0; they become explicit skips with Windows equivalents where meaningful.
 
 **Phase 2 — Platform layer (8–10 days)**
 - Mic capture, process loopback, SPSC ring buffer, endpoint monitor, AEC port (golden tests: feed recorded far/near WAVs, compare ERLE to Swift output).
@@ -221,9 +253,11 @@ Estimates assume one senior engineer with AI assistance.
 **Phase 4 — UI (8–10 days)**
 - Tray menu, global hotkeys, HUD (header, idle, dossier, tip cards, Likely Next, transcript drawer, post-call, docs tray), visual cards incl. charts, banners (detected / auto-end countdown), Settings (all tabs incl. System Readiness, vocabulary, memory, updates), stealth toggle, multi-monitor and DPI handling.
 
-**Phase 5 — Calendar & Tier 0 (optional, 4–6 days)**
-- `ICalendarProvider` with Graph + Google + ICS; reuse ported scoring and vocabulary extraction.
-- Tier 0 via Phi Silica (if packaged) or ONNX GenAI; off by default.
+**Phase 5 — Sign in with Google, calendar & Tier 0 (5–7 days)**
+- Sign in with Google (§3.1): PKCE loopback flow, DPAPI token store, account state in Settings/System Readiness, sign-out with revoke.
+- `ICalendarProvider` Google implementation; reuse ported scoring and vocabulary extraction. ICS URL provider as the no-sign-in fallback.
+- Start Google OAuth verification at the beginning of Phase 1 (it takes days to weeks), not here.
+- Optional: Graph (MSAL) provider; Tier 0 via Phi Silica (if packaged) or ONNX GenAI, off by default.
 
 **Phase 6 — Packaging, updates, CI (3–4 days)**
 - Velopack pack + GitHub Releases, Azure Trusted Signing, signer pinning, `win-v*` release workflow, x64 + arm64.
@@ -233,14 +267,15 @@ Estimates assume one senior engineer with AI assistance.
 - Security pass on path guards, URI allowlist, and argv/stdin.
 - Multi-hour call soak (memory bounds, handle leaks), sleep/wake, device hot-swap, OneDrive vault.
 
-**Total: ~8–10 weeks** (≈6–7 without Phase 5).
+**Total: ~8–10 weeks** (≈7–8 without the optional Phase 5 items).
 
 ### Parity checklist (exit criteria for v1.0)
-- [ ] All 177 ported tests pass; plus Windows-specific tests for paths/URIs/CLI resolution
+- [ ] All 177 Swift tests ported (170 passing, 7 explicit macOS/Tier 0 skips); plus Windows-specific tests for paths/URIs/CLI resolution
 - [ ] Both channels transcribed on speakers (AEC on) and headphones (AEC bypassed)
 - [ ] Auto-detect + auto-end on Zoom, Teams, Meet (Chrome/Edge), Slack
 - [ ] HUD absent from Zoom/Teams/Meet/OBS shares with Stealth on, present with it off
 - [ ] Brief, coach tips, research workers, Likely Next, post-call summary, Sync Recap, memory update/undo/compact
+- [ ] Sign in with Google → current meeting, attendees and Meet link appear in the brief; sign-out revokes the token
 - [ ] Zero `claude`/`node` processes after quit or crash
 - [ ] Signed auto-update from `win-v1.0.0` → `win-v1.0.1` with rollback test
 
@@ -250,5 +285,5 @@ Estimates assume one senior engineer with AI assistance.
 
 1. **STT model default**: streaming Zipformer only (small, fast), or two-pass with Parakeet finals (better accuracy, ~650 MB)? Decide after the Phase 0 spike.
 2. **Packaging**: unpackaged + Velopack (recommended), or MSIX/sparse package (unlocks Phi Silica and the Windows calendar APIs, but adds Store-style friction)?
-3. **Calendar in v1**: ship without it (rely on CLI MCP calendars) or include Graph/Google OAuth?
+3. **Calendar in v1**: decided: Sign in with Google ships in v1 (§3.1). Open: include Microsoft Graph in v1 or defer?
 4. **Codex on Windows**: tools disabled live until its sandbox is verified, or excluded from v1?
