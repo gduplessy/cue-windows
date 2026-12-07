@@ -56,10 +56,10 @@ Status values: `TODO`, `IN PROGRESS`, `DONE`, `SKIPPED` (with reason). Each port
 | `Sources/CueCore/Audio/AcousticEchoCanceller.swift` | — | — | TODO |
 | `Sources/CueCore/Audio/AudioOutputRouteMonitor.swift` | `windows/src/Cue.Core/Audio/AudioOutputRouteMonitor.cs`, `windows/src/Cue.Platform.Windows/Audio/WindowsAudioOutputRouteMonitor.cs` | 015 | REPLACED (Windows impl; note: model + `IsLikelyHeadphones` ported 1:1 in Core, `DeviceId` is a string, adds `IsBluetoothHandsFree`; live monitor uses `PKEY_AudioEndpoint_FormFactor` first) |
 | `Sources/CueCore/Audio/AudioPermissions.swift` | — | — | TODO |
-| `Sources/CueCore/Audio/AudioProcessInspector.swift` | — | — | TODO |
-| `Sources/CueCore/Audio/CallDetector.swift` | — | — | TODO |
+| `Sources/CueCore/Audio/AudioProcessInspector.swift` | `windows/src/Cue.Core/Audio/AudioProcessInspector.cs`, `windows/src/Cue.Platform.Windows/Detection/**` | 017 | REPLACED (Windows impl; note: Core keeps the value types and seam, `bundleID` -> `AppId` = lower-cased exe name; live source is a poll of WASAPI audio sessions on all active endpoints; `CameraHot` is always `null`) |
+| `Sources/CueCore/Audio/CallDetector.swift` | `windows/src/Cue.Core/Audio/{CallDetector,AppFamilies,SystemEvents}.cs` | 017 | DONE (note: family table is data in `AppFamilies.cs`. DIVERGENCES: full `*.exe` prefixes per family; per-family `MainAppId` also marks the main process (aggregation and quit detection); extra denylist `textinputhost, voiceaccess, soundrec, obs64, ffmpeg`; extra helpers `aomhost64, airhost, zoom_launcher`; own id `cue.exe`. NSWorkspace observers -> `ISystemEvents`, tracked-family pids registered with `WatchProcess`; `@MainActor` -> shared `CallMonitoringGate` lock. Upstream family or list changes go into `AppFamilies.cs`) |
 | `Sources/CueCore/Audio/CallEndModels.swift` | `windows/src/Cue.Core/Audio/CallEndModels.cs` | 009 | DONE (note: payload enums `SessionOrigin`, `CallEndReason`, `CallEndEvent`, `CallEndTransition`, `CallEndPhase` are abstract records with nested cases; `AdaptiveRMSActivityGate` keeps buckets in an immutable `EquatableArray` for copy semantics) |
-| `Sources/CueCore/Audio/CallEndMonitor.swift` | — | — | TODO |
+| `Sources/CueCore/Audio/CallEndMonitor.swift` | `windows/src/Cue.Core/Audio/CallEndMonitor.cs` | 017 | DONE (note: `defaultWakeOSAbsentCheck` takes the process list; the constructor default answers "not absent" until plan 019 wires the platform inspector) |
 | `Sources/CueCore/Audio/CallEndStateMachine.swift` | `windows/src/Cue.Core/Audio/CallEndStateMachine.cs` | 009 | DONE (note: mutable `record struct`; `ClosedRange` constants are `(Lower, Upper)` tuples; `BeginConfirmation` returns the concrete case for CA1859) |
 | `Sources/CueCore/Audio/DualAudioCaptureManager.swift` | `windows/src/Cue.Core/Audio/AudioContracts.cs`, `windows/src/Cue.Platform.Windows/Audio/WindowsDualAudioCapture.cs` | 015 | REPLACED (Windows impl; note: `IDualAudioCapture` + `ChannelReader<AudioFrame>`; AEC wiring pending plan 016) |
 | `Sources/CueCore/Audio/FarewellDetector.swift` | `windows/src/Cue.Core/Audio/FarewellDetector.cs` | 008 | DONE (note: `FarewellState` enum-with-payload is a `readonly record struct` with `Kind`/`Channel`/`DetectedAt`; test `CallEndDetectionTests.swift:98` is skipped until plan 009 ports `CallEndStateMachine`, interim test covers parts 1-2) |
@@ -78,3 +78,20 @@ Status values: `TODO`, `IN PROGRESS`, `DONE`, `SKIPPED` (with reason). Each port
 | `Sources/CueCore/Transcription/TranscriptCleaner.swift` | `windows/src/Cue.Core/Transcription/TranscriptCleaner.cs` | 008 | DONE (note: NFC + `ToLowerInvariant`, as Swift; Swift full case mapping vs .NET simple case mapping differs only for rare characters) |
 | `Sources/CueCore/Transcription/TranscriptionEngine.swift` | `windows/src/Cue.Core/Transcription/TranscriptionEngine.cs` | 015 | REPLACED (Windows impl; note: `ITranscriptionEngine` contract over `ChannelReader<AudioFrame>`) |
 | `Sources/CueCore/Updates/ReleaseUpdater.swift` | — | — | TODO |
+
+## Call detection: manual verification (plan 017)
+
+OPERATOR scenarios from plan 017; none run with a real meeting app. Not done: do not treat detection as verified for any app below.
+
+| # | Scenario | Result |
+|---|---|---|
+| 1 | Teams (new) call, camera off | not run |
+| 2 | Zoom call, camera on | not run |
+| 3 | Google Meet in Chrome | not run |
+| 4 | Google Meet in Edge | not run |
+| 5 | Slack huddle | not run |
+| 6 | Discord voice channel | not run |
+| 7 | YouTube in Chrome, no mic | not run |
+| 8 | Win+H dictation / Voice Access | not run |
+| 9 | Sound Recorder recording | not run |
+| 10 | Zoom waiting room, join, hang up | not run |
