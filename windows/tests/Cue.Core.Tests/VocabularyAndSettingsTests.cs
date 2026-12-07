@@ -3,6 +3,7 @@
 // `store.Settings = store.Settings with { X = y }` (AppSettings is a value type in both).
 
 using System.Text;
+using Cue.Core.Logging;
 using Cue.Core.Models;
 
 namespace Cue.Core.Tests;
@@ -439,6 +440,35 @@ public class VocabularyAndSettingsTests
             Assert.Equal(corrupted, File.ReadAllBytes(storage.CorruptedBackupPath));
             Assert.False(new SettingsStore(storage).DidRecoverFromCorruption);
             Assert.Empty(Directory.GetFiles(dir, "*.tmp"));
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+    }
+    [Fact(DisplayName = "SettingsStore reports a settings decode failure and the LLM trace flag through CueLogger")]
+    public void SettingsStoreLogsDecodeFailureThroughCueLogger()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"cue-settings-logger-{Guid.NewGuid():N}");
+        try
+        {
+            var logger = new CueLogger(dir);
+            var storage = new InMemorySettingsStorage { Data = Encoding.UTF8.GetBytes("{ \"backendChoice\": 12345, broken-json") };
+
+            var store = new SettingsStore(storage, logger);
+            Assert.True(store.DidRecoverFromCorruption);
+            Assert.False(logger.IsLLMTraceEnabled);
+
+            store.Settings = store.Settings with { LogLLMPrompts = true };
+            Assert.True(logger.IsLLMTraceEnabled);
+
+            logger.Flush();
+            var logText = File.ReadAllText(logger.LogPath);
+            Assert.Contains("[WARN] [settings] Corrupted settings JSON", logText, StringComparison.Ordinal);
+            Assert.Contains(SettingsStore.CorruptedBackupKey, logText, StringComparison.Ordinal);
         }
         finally
         {

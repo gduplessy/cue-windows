@@ -7,9 +7,9 @@ using System.Text.RegularExpressions;
 namespace Cue.Core.Models;
 
 /// <summary>
-/// Diagnostics sink for <see cref="SettingsStore"/>. Stands in for the macOS <c>CueLogger.shared</c>
-/// calls until the logger is ported (plan 008). Pass one only for the app's primary store; Swift
-/// toggles LLM tracing only when the store wraps <c>UserDefaults.standard</c>.
+/// Diagnostics sink for <see cref="SettingsStore"/>, the injection seam for the Swift <c>CueLogger.shared</c>
+/// calls. <see cref="Logging.CueLogger"/> implements it; pass <c>CueLogger.Shared</c> only for the app's
+/// primary store, because Swift toggles LLM tracing only when the store wraps <c>UserDefaults.standard</c>.
 /// </summary>
 public interface ISettingsStoreLog
 {
@@ -55,7 +55,7 @@ public sealed class SettingsStore : INotifyPropertyChanged
             }
             catch (JsonException error)
             {
-                // Windows: replaced CueLogger call with ISettingsStoreLog until plan 008
+                // Windows: CueLogger.shared call goes through the ISettingsStoreLog seam (CueLogger implements it)
                 _log?.LogWarning(
                     "settings",
                     $"Corrupted settings JSON ({data.Length} bytes): {error.Message}. Backing up to {CorruptedBackupKey} and resetting to defaults.");
@@ -67,7 +67,7 @@ public sealed class SettingsStore : INotifyPropertyChanged
         }
         else if (storage.HasNonDataValue)
         {
-            // Windows: replaced CueLogger call with ISettingsStoreLog until plan 008
+            // Windows: CueLogger.shared call goes through the ISettingsStoreLog seam (CueLogger implements it)
             _log?.LogWarning("settings", $"Unexpected non-Data value stored at {StorageKey}; resetting to defaults.");
             DidRecoverFromCorruption = true;
             _settings = AppSettings.Default;
@@ -77,7 +77,7 @@ public sealed class SettingsStore : INotifyPropertyChanged
         {
             _settings = AppSettings.Default;
         }
-        // Windows: replaced CueLogger call with ISettingsStoreLog until plan 008
+        // Windows: CueLogger.shared call goes through the ISettingsStoreLog seam (CueLogger implements it)
         _log?.SetLLMTraceEnabled(_settings.LogLLMPrompts);
     }
 
@@ -97,7 +97,7 @@ public sealed class SettingsStore : INotifyPropertyChanged
                 return;
             }
             _settings = value;
-            // Windows: replaced CueLogger call with ISettingsStoreLog until plan 008
+            // Windows: CueLogger.shared call goes through the ISettingsStoreLog seam (CueLogger implements it)
             _log?.SetLLMTraceEnabled(value.LogLLMPrompts);
             Save();
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Settings)));
@@ -176,7 +176,7 @@ public sealed class SettingsStore : INotifyPropertyChanged
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
-            // Windows: replaced CueLogger call with ISettingsStoreLog until plan 008
+            // Windows: CueLogger.shared call goes through the ISettingsStoreLog seam (CueLogger implements it)
             _log?.LogError("settings", $"Failed to persist settings: {error.Message}");
         }
     }

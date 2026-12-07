@@ -21,6 +21,12 @@
 - **Category**: migration
 - **Planned at**: commit `ed90b84`, 2026-12-06
 
+## Carry-over from plan 008 (binding)
+
+- `CallEndDetectionTests.FarewellInvalidationAndLocalOnlyProtection` (Swift `CallEndDetectionTests.swift:98`) is ported with `Skip` because part 3 needs `CallEndStateMachine` and `CallEndSignalSnapshot`. In this plan: port part 3 from the Swift body kept in the test's comment, remove `Skip`, and delete the interim test `FarewellInvalidationWithoutStateMachine`.
+- `FarewellState` is a `readonly record struct` (`FarewellState.None`, `FarewellState.Unilateral(channel, at)`, `FarewellState.Bilateral(at)`; `Kind`, `Channel`, `DetectedAt`). Match on `Kind` where Swift switches on the enum.
+- `FarewellDetector` and `SpeechTextChangeTracker` are mutable `record struct`s (Swift `mutating`): hold them in a field or local, never a `readonly` field.
+
 ## Why this matters
 
 Auto-ending a session at the right moment — not during a long silence, not after the user switched to

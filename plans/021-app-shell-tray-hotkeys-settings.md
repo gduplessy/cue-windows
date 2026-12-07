@@ -21,6 +21,11 @@
 - **Category**: migration
 - **Planned at**: commit `ed90b84`, 2026-12-06
 
+## Carry-over from plan 008 (binding)
+
+- Pass `CueLogger.Shared` to the primary `SettingsStore` (`new SettingsStore(FileSettingsStorage.CreateDefault(), CueLogger.Shared)`); it implements `ISettingsStoreLog`. Do not pass it to secondary stores (Swift toggles LLM tracing only for `UserDefaults.standard`).
+- Set `CueLogger.Shared.CreateOwnerOnlyFile = OwnerOnlyFile.Create` at startup, before settings load (settings can enable LLM tracing). The hook must create or truncate the file and return a writable stream.
+
 ## Why this matters
 
 This is the first time a user can run Cue on Windows: a tray app that starts with Windows, lets them start
