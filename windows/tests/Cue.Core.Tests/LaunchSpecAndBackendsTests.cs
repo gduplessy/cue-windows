@@ -204,7 +204,7 @@ public class LaunchSpecAndBackendsTests
                 {
                     try
                     {
-                        return JsonDocument.Parse(line).RootElement;
+                        return JsonElement.Parse(line);
                     }
                     catch (JsonException)
                     {
