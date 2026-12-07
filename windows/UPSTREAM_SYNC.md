@@ -52,7 +52,7 @@ Status values: `TODO`, `IN PROGRESS`, `DONE`, `SKIPPED` (with reason). Each port
 | `Sources/CueCore/Agents/Orchestrator/CallOrchestrator+Research.swift` | — | — | TODO |
 | `Sources/CueCore/Agents/Orchestrator/CallOrchestrator.swift` | — | — | TODO |
 | `Sources/CueCore/Agents/PromptTemplates.swift` | — | — | TODO |
-| `Sources/CueCore/Agents/QuestionExtractor.swift` | — | — | TODO |
+| `Sources/CueCore/Agents/QuestionExtractor.swift` | `windows/src/Cue.Core/Agents/QuestionExtractor.cs` | 008 | PARTIAL: HeuristicSpeechTrigger only (plus `ExtractedIntent`, `QuestionExtractionResult`); `AppleFoundationQuestionExtractor` / `@Generable` types not ported (Tier 0, out of scope for v1) |
 | `Sources/CueCore/Audio/AcousticEchoCanceller.swift` | — | — | TODO |
 | `Sources/CueCore/Audio/AudioOutputRouteMonitor.swift` | — | — | TODO |
 | `Sources/CueCore/Audio/AudioPermissions.swift` | — | — | TODO |
@@ -62,19 +62,19 @@ Status values: `TODO`, `IN PROGRESS`, `DONE`, `SKIPPED` (with reason). Each port
 | `Sources/CueCore/Audio/CallEndMonitor.swift` | — | — | TODO |
 | `Sources/CueCore/Audio/CallEndStateMachine.swift` | — | — | TODO |
 | `Sources/CueCore/Audio/DualAudioCaptureManager.swift` | — | — | TODO |
-| `Sources/CueCore/Audio/FarewellDetector.swift` | — | — | TODO |
+| `Sources/CueCore/Audio/FarewellDetector.swift` | `windows/src/Cue.Core/Audio/FarewellDetector.cs` | 008 | DONE (note: `FarewellState` enum-with-payload is a `readonly record struct` with `Kind`/`Channel`/`DetectedAt`; test `CallEndDetectionTests.swift:98` is skipped until plan 009 ports `CallEndStateMachine`, interim test covers parts 1-2) |
 | `Sources/CueCore/Audio/LockFreeRingBuffer.swift` | — | — | TODO |
 | `Sources/CueCore/Audio/MicrophoneCapture.swift` | — | — | TODO |
 | `Sources/CueCore/Audio/ProcessAudioTap.swift` | — | — | TODO |
 | `Sources/CueCore/Calendar/CalendarEventProvider.swift` | — | — | TODO |
-| `Sources/CueCore/Logging/CueLogger.swift` | — | — | TODO |
+| `Sources/CueCore/Logging/CueLogger.swift` | `windows/src/Cue.Core/Logging/CueLogger.cs` | 008 | DONE (note: log dir `CuePaths.Logs()` = `%LOCALAPPDATA%\Cue\Logs`; os.Logger -> `Trace`; POSIX `0600` -> `CreateOwnerOnlyFile` hook, DACL implementation in plan 021; implements `ISettingsStoreLog`) |
 | `Sources/CueCore/Memory/MarkdownMemoryStore.swift` | — | — | TODO |
 | `Sources/CueCore/Memory/MemoryModels.swift` | `windows/src/Cue.Core/Memory/MemoryModels.cs` | 007 | DONE |
 | `Sources/CueCore/Models/CallModels.swift` | `windows/src/Cue.Core/Models/CallModels.cs` | 007 | DONE |
-| `Sources/CueCore/Models/SettingsStore.swift` | `windows/src/Cue.Core/Models/SettingsStore.cs` | 007 | DONE (note: CueLogger calls go through `ISettingsStoreLog` until plan 008 wires the logger) |
+| `Sources/CueCore/Models/SettingsStore.swift` | `windows/src/Cue.Core/Models/SettingsStore.cs` | 007 | DONE (note: CueLogger calls go through the `ISettingsStoreLog` seam, implemented by `CueLogger` since plan 008) |
 | `Sources/CueCore/Models/VisualModels.swift` | `windows/src/Cue.Core/Models/VisualModels.cs` | 007 | DONE (note: test `PersistenceAndSecurityTests.swift:66` CardVisual decoding is skipped until plan 011 ports `PromptTemplates`; interim `LenientCardVisual` test covers it) |
 | `Sources/CueCore/Persistence/CallExporter.swift` | — | — | TODO |
 | `Sources/CueCore/Transcription/AppleSpeechEngine.swift` | — | — | TODO |
-| `Sources/CueCore/Transcription/TranscriptCleaner.swift` | — | — | TODO |
+| `Sources/CueCore/Transcription/TranscriptCleaner.swift` | `windows/src/Cue.Core/Transcription/TranscriptCleaner.cs` | 008 | DONE (note: NFC + `ToLowerInvariant`, as Swift; Swift full case mapping vs .NET simple case mapping differs only for rare characters) |
 | `Sources/CueCore/Transcription/TranscriptionEngine.swift` | — | — | TODO |
 | `Sources/CueCore/Updates/ReleaseUpdater.swift` | — | — | TODO |
