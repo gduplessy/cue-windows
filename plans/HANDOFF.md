@@ -1,6 +1,6 @@
 # Handoff: orchestrating the Cue Windows port
 
-Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `windows-port-plan` at `d1fe230` (320 tests pass, 4 skipped).
+Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `windows-port-plan` after merging 014 and 020 (364 tests pass, 6 skipped).
 
 ## Ground rules from the owner
 
@@ -11,15 +11,15 @@ Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `wind
 
 ## State at this snapshot
 
-- Done and merged: 001-013, 015-018.
-- Running, each in its own session and worktree: 014, 020. Their branches appear on `origin` (named `claude/<random>`) only when they finish. Find the branch through the session list, or `git worktree list` on the owner's machine.
-- Next: 019 after 014 is merged. 021 after 019 and 020. Then follow the dependency table in `plans/README.md`.
+- Done and merged: 001-018, 020.
+- Running, in its own session and worktree: 019. Their branches appear on `origin` (named `claude/<random>`) only when they finish. Find the branch through the session list, or `git worktree list` on the owner's machine.
+- Next: 021 after 019 is merged. Then follow the dependency table in `plans/README.md`.
 - If a plan session died (usage limit), either tell it to continue, or check its worktree for uncommitted work before restarting the plan.
 
 ## Loop for each finished plan branch
 
 1. In a temporary worktree of the branch:
-   - `dotnet build windows/Cue.sln -c Release --no-incremental` (0 warnings, 0 errors)
+   - `dotnet build windows/Cue.sln -c Release --no-incremental` (CI runs these from inside `windows/`) (0 warnings, 0 errors)
    - `dotnet test windows/Cue.sln -c Release --no-build --filter "Category!=Device"` (Failed: 0)
    - `dotnet format windows/Cue.sln --verify-no-changes`
    - Scope: changes only under `windows/`, `plans/`, and `.github/workflows/windows-ci.yml`; no `.swift` files.
