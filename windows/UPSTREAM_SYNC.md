@@ -58,9 +58,9 @@ Status values: `TODO`, `IN PROGRESS`, `DONE`, `SKIPPED` (with reason). Each port
 | `Sources/CueCore/Audio/AudioPermissions.swift` | — | — | TODO |
 | `Sources/CueCore/Audio/AudioProcessInspector.swift` | — | — | TODO |
 | `Sources/CueCore/Audio/CallDetector.swift` | — | — | TODO |
-| `Sources/CueCore/Audio/CallEndModels.swift` | — | — | TODO |
+| `Sources/CueCore/Audio/CallEndModels.swift` | `windows/src/Cue.Core/Audio/CallEndModels.cs` | 009 | DONE (note: payload enums `SessionOrigin`, `CallEndReason`, `CallEndEvent`, `CallEndTransition`, `CallEndPhase` are abstract records with nested cases; `AdaptiveRMSActivityGate` keeps buckets in an immutable `EquatableArray` for copy semantics) |
 | `Sources/CueCore/Audio/CallEndMonitor.swift` | — | — | TODO |
-| `Sources/CueCore/Audio/CallEndStateMachine.swift` | — | — | TODO |
+| `Sources/CueCore/Audio/CallEndStateMachine.swift` | `windows/src/Cue.Core/Audio/CallEndStateMachine.cs` | 009 | DONE (note: mutable `record struct`; `ClosedRange` constants are `(Lower, Upper)` tuples; `BeginConfirmation` returns the concrete case for CA1859) |
 | `Sources/CueCore/Audio/DualAudioCaptureManager.swift` | — | — | TODO |
 | `Sources/CueCore/Audio/FarewellDetector.swift` | `windows/src/Cue.Core/Audio/FarewellDetector.cs` | 008 | DONE (note: `FarewellState` enum-with-payload is a `readonly record struct` with `Kind`/`Channel`/`DetectedAt`; test `CallEndDetectionTests.swift:98` is skipped until plan 009 ports `CallEndStateMachine`, interim test covers parts 1-2) |
 | `Sources/CueCore/Audio/LockFreeRingBuffer.swift` | — | — | TODO |

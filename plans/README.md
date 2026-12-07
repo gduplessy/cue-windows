@@ -17,7 +17,7 @@ before starting, honor its STOP conditions, and update your row when done.
 | 006 | Spike: call-detection signals | 0 | P1 | M | 001 | DONE (GO, 2026-12-07; `windows/spikes/DetectionSpike/FINDINGS.md`; operator scenarios open) |
 | 007 | Port data models and settings store | 1 | P1 | L | 001 | DONE (2026-12-07; 19 pass, 1 skipped pending 011; ISettingsStoreLog seam for 008) |
 | 008 | Port logger and text heuristics | 1 | P1 | M | 007 | DONE (2026-12-07; 12 of 13 Swift tests pass + 1 skipped pending 009 (interim test covers it), +1 settings-to-logger test; `CueLogger` implements `ISettingsStoreLog`; owner-only hook for 021) |
-| 009 | Port call-end state machine | 1 | P1 | M | 008 | TODO |
+| 009 | Port call-end state machine | 1 | P1 | M | 008 | DONE (2026-12-07; 20 of 20 Swift tests pass, 008's skipped `FarewellInvalidationAndLocalOnlyProtection` un-skipped and interim test removed; `CallEndDetectionTests` 24/24; no seams or skips) |
 | 010 | Port agent launch specs and parsers (+ Windows prompt delivery) | 1 | P1 | M | 004, 008 | TODO |
 | 011 | Port prompt templates and calendar meeting context | 1 | P1 | M | 007, 008 | TODO |
 | 012 | Port `CallContextStore` | 1 | P1 | M | 011 | TODO |
