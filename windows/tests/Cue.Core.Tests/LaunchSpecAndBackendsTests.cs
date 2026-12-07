@@ -7,7 +7,7 @@ using Cue.Core.Logging;
 
 namespace Cue.Core.Tests;
 
-public class LaunchSpecAndBackendsTests
+public partial class LaunchSpecAndBackendsTests
 {
     [Fact(DisplayName = "CueLogger rotates log files when exceeding maxLogFileBytes and caps archived count")]
     public void CueLoggerLogRotation()

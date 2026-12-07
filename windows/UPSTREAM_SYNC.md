@@ -36,13 +36,13 @@ Status values: `TODO`, `IN PROGRESS`, `DONE`, `SKIPPED` (with reason). Each port
 | `Sources/CueApp/LinkChipsView.swift` | — | — | TODO |
 | `Sources/CueApp/SettingsView.swift` | — | — | TODO |
 | `Sources/CueApp/VisualCardView.swift` | — | — | TODO |
-| `Sources/CueCore/Agents/AgentBackend.swift` | — | — | TODO |
+| `Sources/CueCore/Agents/AgentBackend.swift` | `windows/src/Cue.Core/Agents/AgentBackend.cs` | 010 | PARTIAL: models only (`AgentRole`, `AgentRunRequest`, `AgentTelemetry`, `AgentRunResponse`, `AgentBackendError` as exception hierarchy, `IAgentBackend` with `RunAsync` + `CancellationToken`, `CLIInstallationStatus`, `SubprocessLimits`); `CLIEnvironment`/`ManagedPipeHandle`/`SubprocessRunner` are plan 018 |
 | `Sources/CueCore/Agents/Claude/ClaudeCLIBackend.swift` | — | — | TODO |
-| `Sources/CueCore/Agents/Claude/ClaudeCLILaunchSpec.swift` | — | — | TODO |
+| `Sources/CueCore/Agents/Claude/ClaudeCLILaunchSpec.swift` | `windows/src/Cue.Core/Agents/Claude/ClaudeCLILaunchSpec.cs` | 010 | DONE (byte-for-byte argv; Windows prompt delivery is the separate adapter `windows/src/Cue.Core/Agents/WindowsPromptDelivery.cs`: system prompts to `--system-prompt-file`/`--append-system-prompt-file`, one-shot prompt to stream-json stdin, `PowerShell` after `Bash`. Any new free-text flag upstream needs a rule there) |
 | `Sources/CueCore/Agents/Claude/ClaudePersistentSession.swift` | — | — | TODO |
-| `Sources/CueCore/Agents/Claude/ClaudeStreamParser.swift` | — | — | TODO |
-| `Sources/CueCore/Agents/Claude/ClaudeToolCallTracker.swift` | — | — | TODO |
-| `Sources/CueCore/Agents/CodexCLIBackend.swift` | — | — | TODO |
+| `Sources/CueCore/Agents/Claude/ClaudeStreamParser.swift` | `windows/src/Cue.Core/Agents/Claude/ClaudeStreamParser.cs` | 010 | DONE (types public for plan 018's assembly) |
+| `Sources/CueCore/Agents/Claude/ClaudeToolCallTracker.swift` | `windows/src/Cue.Core/Agents/Claude/ClaudeToolCallTracker.cs` | 010 | DONE (note: optional injected `CueLogger`, defaults to `CueLogger.Shared`) |
+| `Sources/CueCore/Agents/CodexCLIBackend.swift` | `windows/src/Cue.Core/Agents/CodexCLIBackend.cs` | 010 | PARTIAL: `BuildArguments` (extracted from `run`), `ParseCodexJSONL`, `ExtractStatus`; `run` is plan 018. OPEN: --search not in codex exec 0.156.0 help; web-search path unverified on Windows (spike 004) |
 | `Sources/CueCore/Agents/ContextStore.swift` | — | — | TODO |
 | `Sources/CueCore/Agents/ManagedProcessRegistry.swift` | — | — | TODO |
 | `Sources/CueCore/Agents/Orchestrator/CallOrchestrator+Briefing.swift` | — | — | TODO |
