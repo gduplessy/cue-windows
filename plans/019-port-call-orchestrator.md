@@ -29,6 +29,12 @@
   - Either keep the seam as an internal detail, or remove it and switch the store and `MemoryStoreTests.CalendarHydrationMatching` to the real type.
 - Done criterion: the orchestrator passes the real `CalendarMeetingContext`, `MemoryStoreTests` still 0 failed, and `git grep -n "plan-013 seam" windows/` lists only the places you chose to keep.
 
+## Carry-over from plan 015 (binding)
+
+- Inject `Cue.Core.Audio.IDualAudioCapture`. `StartAsync` throws `AudioCaptureException` with `Readiness` set to `MicPrivacyDenied`, `NoMicrophone`, `AudioServiceNotRunning`, `UnsupportedOs` or `Failed`. Map it to the Swift `start` error handling. Errors after start are logged and also reported through `onAudioRouteOrConfigChanged`; the reader then stops receiving frames.
+- Fake it in tests with `AudioFrameChannel.CreateBounded()` (capacity 200, DropOldest), the same channel shape production uses.
+- The remote-silence warning fires after 5 s of zeros, including zero-filled gaps, so it fires whenever no other app plays audio. This matches the macOS tap.
+
 ## Why this matters
 
 `CallOrchestrator` is the brain: session lifecycle, the coach/research/brief/preempt/post-call pipeline,

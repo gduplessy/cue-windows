@@ -23,7 +23,7 @@ before starting, honor its STOP conditions, and update your row when done.
 | 012 | Port `CallContextStore` | 1 | P1 | M | 011 | TODO |
 | 013 | Port memory store + Windows path guards | 1 | P1 | L | 007, 008 | DONE (2026-12-07; 22 of 22 Swift tests pass (23 incl. 007), 56 Windows path-guard cases incl. junctions; seams: `MemoryCalendarMeeting` for 019, `CallContextStore` text helpers for 012; open: names slugifying to device names (Con, Nul) are blocked) |
 | 014 | Port exporter and release-version logic | 1 | P2 | S | 012 | TODO |
-| 015 | Audio contracts + Windows capture layer | 2 | P1 | L | 002, 008 | TODO |
+| 015 | Audio contracts + Windows capture layer | 2 | P1 | L | 002, 008 | DONE (2026-12-07; CI: Core +3 ported (36 pass + 2 skip), Platform +10 unit (11 pass); Device: 3/3 pass on Win 11 Pro 26100 (self-tone exclude +0.0 dB, include control +159 dB; remote 102.8% of 48 kHz; handles stable over 20 start/stop); no AEC stage yet (plan 016 carry-over); manual operator rows 2–7 + BT Hands-Free flag UNVERIFIED) |
 | 016 | Port acoustic echo canceller | 2 | P2 | L | 015 | TODO |
 | 017 | Call detection on Windows (`CallDetector`, `CallEndMonitor`) | 2 | P1 | L | 006, 009, 015 | TODO |
 | 018 | CLI process host (Job Objects) and backends | 2 | P1 | L | 004, 010 | TODO |

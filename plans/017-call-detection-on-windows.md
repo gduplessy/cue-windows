@@ -21,6 +21,12 @@
 - **Category**: migration
 - **Planned at**: commit `ed90b84`, 2026-12-06
 
+## Carry-over from plan 015 (binding)
+
+- NAudio 3.3.0 is the central version in `windows/Directory.Packages.props`, already referenced by `Cue.Platform.Windows`. Do not add `NAudio.Wasapi` 2.2.1. `IMMNotificationClient` is internal: use `MMDeviceEnumerator.CreateNotificationClient(false)` (see `WindowsDualAudioCapture.Session`).
+- `ProcessLoopbackCapture.IsOtherRenderSessionActive` shows the render-session enumeration pattern (skip PID 0 and Cue's own PID, require `MasterPeakValue > 0.001`).
+- NAudio 3.x marks `WasapiCapture`, `WasapiOut` and `MMDevice.AudioClient` obsolete (CS0618). Use `CreateAudioClient()`. Suppress CS0618 only where the obsolete type is spike-proven, with a comment.
+
 ## Why this matters
 
 Auto-detect ("A Teams call started — start Cue?") and auto-end are what make Cue usable without

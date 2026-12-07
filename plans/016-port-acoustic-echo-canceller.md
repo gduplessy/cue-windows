@@ -21,6 +21,13 @@
 - **Category**: migration
 - **Planned at**: commit `ed90b84`, 2026-12-06
 
+## Carry-over from plan 015 (binding)
+
+- `WindowsDualAudioCapture` (`windows/src/Cue.Platform.Windows/Audio/`) captures and meters only; it has **no AEC stage**. Wire the ported canceller between the raw mic/remote frames and the returned `DualAudioStreams` readers, as Swift's `DualAudioCaptureManager` does (remote frames feed the reference, then pass through).
+- Mic level is currently computed on raw mic frames. Swift computes it post-AEC when both channels run; move `onMicLevel` after the canceller.
+- The session already owns a `WindowsAudioOutputRouteMonitor` (`Session.RouteMonitor`, started in `StartNotifications`) that only logs. Use it for the AEC bypass decision (`ShouldEnableAEC`) and reset the canceller on route change.
+- Remote frames are 48 kHz, zero-filled across gaps, stamped from the packet QPC position. Mic frames run at the device rate (16 kHz BT HFP, 44.1/48 kHz otherwise; it can change after a re-open), stamped with callback-time QPC minus the buffer duration (approximate). If alignment is too loose, switch the mic to a CsWin32 `IAudioCaptureClient` loop that reads QPC.
+
 ## Why this matters
 
 When the user is on loudspeakers, the mic hears the remote party too, and the transcript attributes their

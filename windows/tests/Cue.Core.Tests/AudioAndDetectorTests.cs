@@ -1,6 +1,7 @@
 // Ported from Tests/CueCoreTests/AudioAndDetectorTests.swift @ upstream 3c93cab
 // Plan 008 ports the TranscriptCleaner tests; the ring buffer, AEC and CallDetector tests follow in plans 015-017.
 
+using Cue.Core.Audio;
 using Cue.Core.Models;
 using Cue.Core.Transcription;
 
@@ -145,5 +146,128 @@ public class AudioAndDetectorTests
             timestamp: now.AddSeconds(1.5));
         Assert.Equal(Accept, TranscriptCleaner.Evaluate(unrelatedSubstantive, [remoteLater]));
         Assert.Equal(Accept, TranscriptCleaner.Evaluate(remoteLater, [unrelatedSubstantive]));
+    }
+
+    [Fact(DisplayName = "LockFreeAudioRingBuffer handles wrap-around without corruption")]
+    public void RingBufferWrapAround()
+    {
+        var rb = new LockFreeAudioRingBuffer(minimumCapacity: 1024);
+        var first = Enumerable.Range(0, 700).Select(i => (float)i).ToArray();
+        var written1 = rb.Write(first);
+        Assert.Equal(700, written1);
+        Assert.Equal(700, rb.AvailableToRead);
+
+        var out1 = Enumerable.Repeat(-1f, 500).ToArray();
+        var read1 = rb.Read(out1);
+        Assert.Equal(500, read1);
+        Assert.Equal(0f, out1[0]);
+        Assert.Equal(499f, out1[499]);
+
+        var second = Enumerable.Range(1000, 600).Select(i => (float)i).ToArray();
+        var written2 = rb.Write(second);
+        Assert.Equal(600, written2);
+        Assert.Equal(800, rb.AvailableToRead);
+
+        var out2 = Enumerable.Repeat(-1f, 800).ToArray();
+        var read2 = rb.Read(out2);
+        Assert.Equal(800, read2);
+        Assert.Equal(500f, out2[0]);
+        Assert.Equal(699f, out2[199]);
+        Assert.Equal(1000f, out2[200]);
+        Assert.Equal(1599f, out2[799]);
+    }
+
+    [Fact(DisplayName = "LockFreeAudioRingBuffer clamps capacity, drops overflow cleanly, and supports reset()")]
+    public void RingBufferCapacityOverflowAndReset()
+    {
+        var tiny = new LockFreeAudioRingBuffer(minimumCapacity: 0);
+        Assert.Equal(LockFreeAudioRingBuffer.MinCapacity, tiny.Capacity);
+        Assert.Equal(0, tiny.AvailableToRead);
+        Assert.Equal(LockFreeAudioRingBuffer.MinCapacity, tiny.AvailableToWrite);
+
+        var negative = new LockFreeAudioRingBuffer(minimumCapacity: -256);
+        Assert.Equal(LockFreeAudioRingBuffer.MinCapacity, negative.Capacity);
+
+        var rounded = new LockFreeAudioRingBuffer(minimumCapacity: 1025);
+        Assert.Equal(2048, rounded.Capacity);
+
+        // Overflow writes drop samples past capacity without corrupting buffered data
+        var oversized = Enumerable.Range(0, tiny.Capacity + 250).Select(i => (float)i).ToArray();
+        var written = tiny.Write(oversized);
+        Assert.Equal(tiny.Capacity, written);
+        Assert.Equal(tiny.Capacity, tiny.AvailableToRead);
+        Assert.Equal(0, tiny.AvailableToWrite);
+
+        float[] extra = [99, 100];
+        var extraWritten = tiny.Write(extra);
+        Assert.Equal(0, extraWritten);
+
+        // Read a partial slice, verify order, then reset()
+        var slice = Enumerable.Repeat(-1f, 200).ToArray();
+        var readSlice = tiny.Read(slice);
+        Assert.Equal(200, readSlice);
+        Assert.Equal(0f, slice[0]);
+        Assert.Equal(199f, slice[^1]);
+        Assert.Equal(tiny.Capacity - 200, tiny.AvailableToRead);
+        Assert.Equal(200, tiny.AvailableToWrite);
+
+        tiny.Reset();
+        Assert.Equal(0, tiny.AvailableToRead);
+        Assert.Equal(tiny.Capacity, tiny.AvailableToWrite);
+
+        var emptyOut = Enumerable.Repeat(-1f, 16).ToArray();
+        var readAfterReset = tiny.Read(emptyOut);
+        Assert.Equal(0, readAfterReset);
+
+        // Buffer remains fully usable after reset()
+        var fresh = Enumerable.Range(1, 32).Select(i => i * 2f).ToArray();
+        var writtenFresh = tiny.Write(fresh);
+        Assert.Equal(32, writtenFresh);
+        var freshOut = new float[32];
+        var readFresh = tiny.Read(freshOut);
+        Assert.Equal(32, readFresh);
+        Assert.Equal(fresh, freshOut);
+    }
+
+    [Fact(DisplayName = "AudioOutputRouteMonitor.isLikelyHeadphones classifies headphones, headsets, and loudspeakers accurately")]
+    public void AudioOutputRouteHeadphoneClassification()
+    {
+        // 1. Wired headphone jack ('hdpn') -> headphones (bypass AEC)
+        Assert.True(AudioOutputRouteMonitor.IsLikelyHeadphones(AudioDeviceTransportType.BuiltIn, AudioOutputRouteMonitor.HeadphoneDataSource, "External Headphones"));
+        Assert.True(AudioOutputRouteMonitor.IsLikelyHeadphones(AudioDeviceTransportType.BuiltIn, AudioOutputRouteMonitor.HeadphoneDataSource, "MacBook Pro Speakers"));
+
+        // 2. Bluetooth AirPods and headsets -> headphones (bypass AEC)
+        Assert.True(AudioOutputRouteMonitor.IsLikelyHeadphones(AudioDeviceTransportType.Bluetooth, null, "Alice's AirPods Pro"));
+        Assert.True(AudioOutputRouteMonitor.IsLikelyHeadphones(AudioDeviceTransportType.BluetoothLE, null, "Office Bluetooth Headset"));
+
+        // 3. USB headphones / headsets -> headphones (bypass AEC)
+        Assert.True(AudioOutputRouteMonitor.IsLikelyHeadphones(AudioDeviceTransportType.Usb, null, "USB-C Headphones"));
+        Assert.True(AudioOutputRouteMonitor.IsLikelyHeadphones(AudioDeviceTransportType.Usb, null, "Jabra Evolve2 Headset"));
+        Assert.True(AudioOutputRouteMonitor.IsLikelyHeadphones(AudioDeviceTransportType.Usb, null, "Studio In-Ear Monitor"));
+
+        // 4. Built-in internal speakers ('ispk') -> loudspeakers (enable AEC)
+        Assert.False(AudioOutputRouteMonitor.IsLikelyHeadphones(AudioDeviceTransportType.BuiltIn, AudioOutputRouteMonitor.InternalSpeakerDataSource, "MacBook Pro Speakers"));
+
+        // 5. Studio Display, HDMI, HomePod, and Bluetooth speakers -> loudspeakers (enable AEC)
+        Assert.False(AudioOutputRouteMonitor.IsLikelyHeadphones(AudioDeviceTransportType.DisplayPort, null, "Studio Display Speakers"));
+        Assert.False(AudioOutputRouteMonitor.IsLikelyHeadphones(AudioDeviceTransportType.Hdmi, null, "LG UltraFine HDMI"));
+        Assert.False(AudioOutputRouteMonitor.IsLikelyHeadphones(AudioDeviceTransportType.AirPlay, null, "Conference Room HomePod"));
+        Assert.False(AudioOutputRouteMonitor.IsLikelyHeadphones(AudioDeviceTransportType.Bluetooth, null, "Bose Portable Speaker"));
+
+        // 6. AudioOutputRouteInfo.shouldEnableAEC is the exact inverse of isHeadphones
+        var headphonesRoute = new AudioOutputRouteInfo(
+            DeviceId: "42",
+            DeviceName: "AirPods Pro",
+            TransportType: AudioDeviceTransportType.Bluetooth,
+            DataSource: null,
+            IsHeadphones: true);
+        var speakerRoute = new AudioOutputRouteInfo(
+            DeviceId: "43",
+            DeviceName: "MacBook Pro Speakers",
+            TransportType: AudioDeviceTransportType.BuiltIn,
+            DataSource: AudioOutputRouteMonitor.InternalSpeakerDataSource,
+            IsHeadphones: false);
+        Assert.False(headphonesRoute.ShouldEnableAEC);
+        Assert.True(speakerRoute.ShouldEnableAEC);
     }
 }

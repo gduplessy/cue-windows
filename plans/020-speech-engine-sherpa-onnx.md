@@ -21,6 +21,12 @@
 - **Category**: migration
 - **Planned at**: commit `ed90b84`, 2026-12-06
 
+## Carry-over from plan 015 (binding)
+
+- Implement `Cue.Core.Transcription.ITranscriptionEngine` (`StartChannelAsync(AudioChannel, ChannelReader<AudioFrame>, Action<TranscriptionUpdate>, CancellationToken)`, `UpdateVocabularyAsync` (default no-op), `StopAllAsync`).
+- Capture does not resample. Each `AudioFrame` carries its own `SampleRate`: remote is always 48000, and the mic runs at the device rate, which can change mid-stream after a re-open. Resample to 16 kHz once at the engine boundary, and handle a rate change between frames.
+- Remote frames include zero-filled stretches when nothing renders. Treat them as silence, not as a capture failure.
+
 ## Why this matters
 
 Without transcription there is nothing for the coach to react to. macOS uses the built-in `SpeechAnalyzer`;
