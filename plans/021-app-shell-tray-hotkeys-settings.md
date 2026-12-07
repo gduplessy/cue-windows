@@ -156,3 +156,22 @@ Unit: hotkey parsing, readiness checks with fakes, owner-only DACL test (create 
   `ModelManifest.ZipformerId`; high accuracy = `ParakeetId` plus `SileroVadId`. A failed verification throws
   `ModelIntegrityException`; an interrupted download resumes on the next call. Show the attributions from
   `THIRD_PARTY_NOTICES.md` (Parakeet is CC-BY-4.0).
+
+## Carry-over from plan 019 (binding)
+
+- Construct one orchestrator on the UI thread:
+  `new CallOrchestrator(settingsStore, speechEngine, audioCapture, SynchronizationContext.Current!, callEndMonitor, backendFactory: null, agentRuntime: new CliAgentRuntime(cliHost), logger: log)`.
+  Without `agentRuntime` every model call fails with `CliNotFound`. Bind to its `INotifyPropertyChanged`; collections are replaced, never mutated.
+- Call the orchestrator only on that context. `Dispose()` it on quit, before `ManagedProcessRegistry.Shared.TerminateAll()`.
+- Detection wiring (from plan 017) is not done in Core:
+  - `new CallDetector(new WindowsAudioProcessInspector(log), systemEvents: new WindowsSystemEvents(log), log: log)`; call `Start()`; dispose all three.
+  - Monitor wake check: `(key, dedicated) => CallEndMonitor.DefaultWakeOSAbsentCheck(inspector.CaptureSnapshot().Processes, key, dedicated)`.
+  - Forward `OnMonitoringSnapshot`, `OnTrackedAppTerminated`, `OnSystemWillSleep`, `OnSystemDidWake` to the `Handle*` methods by **posting** to the UI context
+    (they arrive on thread-pool threads under `CallMonitoringGate`). `HandleSystemDidWake(sleepDuration, date)` takes the arguments in the opposite order to the event.
+  - `orchestrator.OnTrackedFamilyChanged` → `detector.BindTrackedFamily`.
+  - Meeting name: `WindowTitleReader.ReadTitles(pid)` only after detection; never log titles unredacted.
+- `ICalendarProvider` defaults to `NullCalendarProvider` (real provider: plan 023). `UseAppleCalendar` gates it; relabel the setting.
+- `IQuestionExtractor` has no Windows implementation; pass `null`. Hide or disable the on-device extractor setting.
+- Show `ErrorMessage`, `LastMemoryStatusMessage` and worker state; a lookup that finds nothing is removed from `Workers`.
+- Transcripts from the default speech mode are UPPERCASE without punctuation. Recasing for the HUD and prompts is an open decision.
+- `Cue.Harness` (`windows/tools/Cue.Harness`) is the reference composition for settings, backends and shutdown.
