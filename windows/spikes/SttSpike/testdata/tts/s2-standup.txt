@@ -1,0 +1,26 @@
+# Scenario s2-standup: engineering standup. Mic = A; remote = B and C mixed on one channel.
+# names: Anika Sorensen | Dmitri Volkov | Jira | Postgres | Grafana | Terraform | Lisbon | Xiaoling Chen | Datadog | Snowflake | Raghav | Figma
+A: Morning everyone. Let's keep this short, we have the planning review right after. Anika, do you want to start?
+B: Sure. Yesterday I finished the migration script for the billing tables in Postgres. It ran cleanly on staging overnight.
+A: Nice. Any surprises with the larger accounts?
+B: One. A customer in Lisbon had duplicate invoice rows from an old import, so I added a cleanup step before the migration. I opened a Jira ticket to track it.
+A: Good call. Dmitri, how about you?
+C: I spent most of the day on the alerting rules. The Grafana dashboards were firing on every deploy because the latency threshold was too tight.
+A: Did you change the threshold or the evaluation window?
+C: The window. It now waits five minutes before paging, which matches what we do in Datadog for the older services.
+A: Makes sense. Are we still planning to retire Datadog at the end of the quarter?
+C: That is the plan, but Raghav wants to keep it for the data pipeline until the Snowflake contract is renewed.
+A: Okay, I will sync with Raghav after this. Anything blocking you?
+C: The Terraform module for the new region still needs a review. Xiaoling Chen wrote most of it, but she is out until Thursday.
+A: I can review it this afternoon. Send me the link.
+C: Will do, thanks.
+B: One more thing from me. The designers updated the onboarding flow in Figma, and they want engineering feedback before the planning review.
+A: Can you share the file in the channel? I would like everyone to look at it before we meet.
+B: Already done, it is pinned at the top.
+A: Great. On my side, I am finishing the rate limiter for the public interface. The tests pass locally, but the load test showed a memory leak under sustained traffic.
+C: Is it the connection pool again?
+A: I think so. The pool is not releasing sockets when the client disconnects early. I will pair with Anika on it after lunch.
+B: Happy to help. I fixed something similar in the billing service last year.
+A: Perfect. Let's wrap up. Dmitri, please send me the Terraform link, Anika and I will look at the leak, and I will talk to Raghav about Datadog and Snowflake.
+C: Sounds good.
+B: See you at the review.

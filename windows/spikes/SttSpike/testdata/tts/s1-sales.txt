@@ -1,0 +1,26 @@
+# Scenario s1-sales: discovery sales call. Two channels, one speaker each.
+# Lines: "<speaker>: <text>". Speaker map and post-processing are in Program.cs (TtsScenario table).
+# names: Priya Raman | Marcus Delacroix | Northwind | Contoso | Salesforce | HubSpot | Okonkwo | Brightline | Zendesk | Tallinn | Siobhan | Kubernetes
+A: Hi Priya, thanks for making the time today. Can you hear me alright?
+B: Yes, loud and clear. Marcus Delacroix might join us in a few minutes, he runs our revenue operations team.
+A: Perfect. Before we dive in, could you give me a quick picture of how Northwind handles sales calls right now?
+B: Sure. We have about forty account executives. Most of them live in Salesforce all day, and a few of the newer teams still use HubSpot because they came over from the Contoso acquisition.
+A: That makes sense. And when a rep is on a live call, what do they rely on to remember pricing, objections, competitor details, that kind of thing?
+B: Honestly, mostly memory and a shared document that nobody keeps up to date. Siobhan on the enablement team tried to build a battle card library last spring, but adoption was low.
+A: Why do you think adoption was low?
+B: Because nobody can read a battle card while the customer is talking. You need the answer in the moment, not after the call.
+A: Right, that is exactly the problem we are trying to solve. The coach listens to both sides of the conversation and surfaces a short tip when it hears a question it recognizes.
+B: Does it record the customer? Our legal team in Tallinn is very strict about consent.
+A: Everything runs on the laptop. Audio never leaves the machine, and the transcript is only stored if the rep chooses to keep it.
+B: That helps a lot. Okonkwo, our security lead, will still want to see the architecture before we pilot anything.
+A: Of course. We can send a one page summary, and I am happy to walk him through it on a separate call.
+B: Great. What about support calls? Our Zendesk team is larger than the sales team.
+A: The same engine works for support. You would load a different playbook, for example refund policies or escalation steps.
+B: Interesting. Brightline, one of our partners, asked about something similar last quarter.
+A: We have talked to a few partners like that. Can I ask how your reps are equipped? Mostly Windows laptops?
+B: Mostly Windows, yes. Some engineers are on Macs, and our infrastructure team runs everything on Kubernetes, but that is not really relevant here.
+A: It is useful context anyway. Last question from me. What would success look like after a thirty day pilot?
+B: If new reps ramp faster and Marcus sees fewer deals stall at the pricing stage, I would call that a win.
+A: That is a clear goal. I will put together a pilot plan with those two measures and send it over by Friday.
+B: Sounds good. Thanks for the time, and say hello to the rest of your team.
+A: Will do. Talk soon, Priya.

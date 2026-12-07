@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Phase-0 throwaway spike (plan 005). Not part of windows/Cue.sln.
+       Package versions are pinned here on purpose: plan 001 (Directory.Packages.props) has not run yet. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Apache-2.0. Pulls org.k2fsa.sherpa.onnx.runtime.win-x64 (sherpa-onnx-c-api.dll + onnxruntime.dll 1.28.2, CPU build). -->
+    <PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.3" />
+    <!-- MIT. Only used by the gen-tts command to synthesize interim test audio. -->
+    <PackageReference Include="System.Speech" Version="10.0.15" />
+  </ItemGroup>
+
+</Project>
