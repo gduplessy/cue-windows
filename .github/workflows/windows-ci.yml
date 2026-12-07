@@ -49,3 +49,6 @@ jobs:
 
       - name: Format check
         run: dotnet format Cue.sln --verify-no-changes
+
+      - name: Harness smoke run (stub backends)
+        run: dotnet run --project tools/Cue.Harness -c Release --no-build -- --transcript tools/Cue.Harness/samples/demo.txt --out "$env:RUNNER_TEMP\cueh"
