@@ -43,7 +43,7 @@ Status values: `TODO`, `IN PROGRESS`, `DONE`, `SKIPPED` (with reason). Each port
 | `Sources/CueCore/Agents/Claude/ClaudeStreamParser.swift` | `windows/src/Cue.Core/Agents/Claude/ClaudeStreamParser.cs` | 010 | DONE (types public for plan 018's assembly) |
 | `Sources/CueCore/Agents/Claude/ClaudeToolCallTracker.swift` | `windows/src/Cue.Core/Agents/Claude/ClaudeToolCallTracker.cs` | 010 | DONE (note: optional injected `CueLogger`, defaults to `CueLogger.Shared`) |
 | `Sources/CueCore/Agents/CodexCLIBackend.swift` | `windows/src/Cue.Core/Agents/CodexCLIBackend.cs` | 010 | PARTIAL: `BuildArguments` (extracted from `run`), `ParseCodexJSONL`, `ExtractStatus`; `run` is plan 018. OPEN: --search not in codex exec 0.156.0 help; web-search path unverified on Windows (spike 004) |
-| `Sources/CueCore/Agents/ContextStore.swift` | `windows/src/Cue.Core/Agents/ContextStore.cs` | 011 (seam), 012 | PARTIAL: only the nested `CallContextStore.ActiveCardSummary` value type (plan 011 seam for `PromptTemplates.ResearchWorkerPrompt`); the store itself is plan 012 |
+| `Sources/CueCore/Agents/ContextStore.swift` | `windows/src/Cue.Core/Agents/ContextStore.cs`, `windows/src/Cue.Core/Agents/ContextStore.TextHelpers.cs` | 011, 013, 012 | DONE (note: actor -> sealed partial class over a `SemaphoreSlim`; instance methods return `Task`, names 1:1 without `Async`; `querySignature(for:)` -> `SignatureFor`; static text helpers and entity extraction are in `.TextHelpers.cs`) |
 | `Sources/CueCore/Agents/ManagedProcessRegistry.swift` | — | — | TODO |
 | `Sources/CueCore/Agents/Orchestrator/CallOrchestrator+Briefing.swift` | — | — | TODO |
 | `Sources/CueCore/Agents/Orchestrator/CallOrchestrator+Memory.swift` | — | — | TODO |

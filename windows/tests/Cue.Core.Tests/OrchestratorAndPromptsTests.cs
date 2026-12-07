@@ -1,7 +1,7 @@
 // Ported from Tests/CueCoreTests/OrchestratorAndPromptsTests.swift @ upstream 3c93cab
 // Plan 008 ports the HeuristicSpeechTrigger tests; plan 011 ports the PromptTemplates, PreemptedQuestionFilter and
-// ResearchWorkerOutput tests (the two Tier-0 extractor tests are skipped). CallContextStore and CallOrchestrator
-// tests follow in plans 012 and 019.
+// ResearchWorkerOutput tests (the two Tier-0 extractor tests are skipped); plan 012 ports the CallContextStore tests.
+// CallOrchestrator tests, including the mixed one at Swift line 1942, follow in plan 019.
 
 using Cue.Core.Agents;
 using Cue.Core.Models;
@@ -1152,4 +1152,814 @@ public class OrchestratorAndPromptsTests
         Has(consolidationPrompt, "\"new_vocabulary\"");
         Has(consolidationPrompt, "\"key_links\"");
     }
+
+    // CallContextStore (plan 012). Swift line 1942 needs CallOrchestrator.upsertTipCard and moves whole to plan 019.
+
+    [Fact(DisplayName = "CallContextStore tracks delta cursor, dedupes research queries, and enforces tip cooldown")]
+    public async Task ContextStoreBehavior()
+    {
+        var store = new CallContextStore();
+        await store.AppendFinalSegment(new TranscriptSegment(AudioChannel.RemoteSystem, "Can we revisit the Q4 launch date?"));
+        await store.AppendFinalSegment(new TranscriptSegment(AudioChannel.LocalMic, "Sure, let's check our milestone doc."));
+
+        var first = await store.ConsumeTranscriptDeltaForCoach();
+        Assert.Equal(2, first.Delta.Count);
+        Assert.Empty(first.RecentTail);
+
+        var second = await store.ConsumeTranscriptDeltaForCoach();
+        Assert.Empty(second.Delta);
+
+        var q1 = await store.RegisterResearchQueryIfNew("Q4 launch date milestone doc");
+        var q2 = await store.RegisterResearchQueryIfNew("q4 launch date milestone doc!");
+        Assert.True(q1);
+        Assert.False(q2);
+
+        var tip1 = new TipCard(TipKind.Nudge, "Ask about budget", ["Clarify Q4 budget cap"], priority: TipPriority.Medium);
+        var tip2 = new TipCard(TipKind.Nudge, "Ask about budget!", ["Duplicate"], priority: TipPriority.Medium);
+        var tip3 = new TipCard(TipKind.Answer, "Direct Answer", ["Oct 15"], priority: TipPriority.High);
+
+        Assert.True(await store.ShouldAcceptTip(tip1, minimumCooldownSeconds: 30));
+        Assert.False(await store.ShouldAcceptTip(tip2, minimumCooldownSeconds: 30));
+        Assert.True(await store.ShouldAcceptTip(tip3, minimumCooldownSeconds: 30));
+    }
+
+    [Fact(DisplayName = "CallContextStore blocks semantically overlapping research queries and surfaces in-flight queries")]
+    public async Task SemanticResearchDeduplication()
+    {
+        var store = new CallContextStore();
+        var first = await store.RegisterResearchQueryIfNew("Northwind Q4 budget allocation");
+        var overlap1 = await store.RegisterResearchQueryIfNew("Q4 budget allocation plan");
+        var overlap2 = await store.RegisterResearchQueryIfNew("Northwind Q4 questions and follow-up");
+        var distinct = await store.RegisterResearchQueryIfNew("Enterprise tier SLA response guarantees");
+
+        Assert.True(first);
+        Assert.False(overlap1);
+        Assert.False(overlap2);
+        Assert.True(distinct);
+
+        var wid = Guid.NewGuid();
+        await store.MarkQueryInFlight(wid, "Enterprise tier SLA");
+        var digest = await store.RenderContextDigest();
+        Has(digest, "Research Currently Running");
+        Has(digest, "Enterprise tier SLA");
+    }
+
+    [Fact(DisplayName = "CallContextStore peek/commit/reset prevents losing context on failed or restarted persistent turns")]
+    public async Task ContextStoreCheatSheetAndCursorSafety()
+    {
+        var store = new CallContextStore();
+        var dossier = new CallDossier(
+            meetingTitle: "Quarterly Planning",
+            attendees: ["Jordan Rivera (Northwind)"],
+            keyFacts: ["Beta launch completed", "Next milestone due Friday"]);
+        await store.SetDossier(dossier);
+        var sheet = new CardLink("Financial Model", "https://docs.google.com/spreadsheets/d/example-model/edit");
+        await store.RegisterLinks([sheet]);
+
+        var cheatSheet = await store.RenderEntityCheatSheet();
+        Has(cheatSheet, "Quarterly Planning");
+        Has(cheatSheet, "Jordan Rivera");
+        Has(cheatSheet, "Financial Model");
+
+        // Peek without commit -> second peek still sees the same delta (simulates failed sendTurn)
+        var peek1 = await store.PeekDeltaContextForPersistentCoach();
+        Has(peek1.Text, "Quarterly Planning");
+        var peek2 = await store.PeekDeltaContextForPersistentCoach();
+        Has(peek2.Text, "Quarterly Planning");
+
+        // Commit -> next peek is empty
+        await store.CommitPersistentCoachCursor(peek2.Snapshot);
+        var peek3 = await store.PeekDeltaContextForPersistentCoach();
+        Assert.Empty(peek3.Text);
+
+        // Reset (simulates subprocess restart) -> dossier & links reappear cleanly
+        await store.ResetPersistentCoachCursors();
+        var peekAfterReset = await store.PeekDeltaContextForPersistentCoach();
+        Has(peekAfterReset.Text, "Quarterly Planning");
+        Has(peekAfterReset.Text, "Financial Model");
+
+        // Transcript cursor rollback check
+        await store.AppendFinalSegment(new TranscriptSegment(AudioChannel.RemoteSystem, "Let's check pricing."));
+        var prev = await store.CurrentCoachedSegmentCount();
+        var consumed = await store.ConsumeTranscriptDeltaForCoach();
+        Assert.Single(consumed.Delta);
+        await store.RollbackTranscriptCursor(to: prev);
+        var replayed = await store.ConsumeTranscriptDeltaForCoach();
+        Assert.Single(replayed.Delta);
+    }
+
+    [Fact(DisplayName = "CallContextStore enforces memory bounds with eviction-safe monotonic transcript and finding cursors")]
+    public async Task ContextStoreEvictionSafeCursorsAndBounds()
+    {
+        var store = new CallContextStore();
+
+        // 1. Fill segments to capacity and consume
+        for (var idx = 1; idx <= CallContextStore.MaxStoredSegments; idx++)
+        {
+            await store.AppendFinalSegment(new TranscriptSegment(AudioChannel.RemoteSystem, $"Segment {idx}"));
+        }
+        Assert.Equal(CallContextStore.MaxStoredSegments, (await store.AllSegments()).Count);
+        var initialBatch = await store.ConsumeTranscriptDeltaForCoach();
+        Assert.Equal(CallContextStore.MaxStoredSegments, initialBatch.Delta.Count);
+        var cursorBeforeOverflow = await store.CurrentCoachedSegmentCount();
+        Assert.Equal(CallContextStore.MaxStoredSegments, cursorBeforeOverflow);
+
+        // Append 12 more segments to force eviction of oldest 12
+        for (var idx = 1; idx <= 12; idx++)
+        {
+            await store.AppendFinalSegment(new TranscriptSegment(AudioChannel.LocalMic, $"Overflow {idx}"));
+        }
+        Assert.Equal(CallContextStore.MaxStoredSegments, (await store.AllSegments()).Count);
+        Assert.Equal("Segment 13", (await store.AllSegments())[0].Text);
+        Assert.Equal(CallContextStore.MaxStoredSegments, await store.CurrentCoachedSegmentCount());
+
+        var postOverflowDelta = await store.ConsumeTranscriptDeltaForCoach();
+        Assert.Equal(12, postOverflowDelta.Delta.Count);
+        Assert.Equal("Overflow 1", postOverflowDelta.Delta[0].Text);
+        Assert.Equal("Overflow 12", postOverflowDelta.Delta[^1].Text);
+        Assert.Equal(CallContextStore.MaxStoredSegments + 12, await store.CurrentCoachedSegmentCount());
+
+        // Rollback using monotonic cursor after eviction replays only the 12 overflow segments
+        await store.RollbackTranscriptCursor(to: cursorBeforeOverflow);
+        var replayed = await store.ConsumeTranscriptDeltaForCoach();
+        Assert.Equal(12, replayed.Delta.Count);
+        Assert.Equal("Overflow 1", replayed.Delta[0].Text);
+
+        // 2. Findings cap + eviction-safe monotonic persistent-coach finding cursor
+        for (var idx = 1; idx <= CallContextStore.MaxStoredFindings; idx++)
+        {
+            await store.AddFinding(new ResearchFinding($"Topic {idx}", $"Fact {idx}"));
+        }
+        var firstPeek = await store.PeekDeltaContextForPersistentCoach();
+        Assert.Equal(CallContextStore.MaxStoredFindings, firstPeek.Snapshot.FindingCount);
+        await store.CommitPersistentCoachCursor(firstPeek.Snapshot);
+        Assert.Empty((await store.PeekDeltaContextForPersistentCoach()).Text);
+
+        // Add 5 more findings (evicts Topic 1...5)
+        for (var idx = 1; idx <= 5; idx++)
+        {
+            var num = CallContextStore.MaxStoredFindings + idx;
+            await store.AddFinding(new ResearchFinding($"Topic {num}", $"Fact {num}"));
+        }
+        Assert.Equal(CallContextStore.MaxStoredFindings, (await store.AllFindings()).Count);
+        var overflowPeek = await store.PeekDeltaContextForPersistentCoach();
+        Assert.Equal(CallContextStore.MaxStoredFindings + 5, overflowPeek.Snapshot.FindingCount);
+        Has(overflowPeek.Text, $"Topic {CallContextStore.MaxStoredFindings + 1}");
+        Has(overflowPeek.Text, $"Topic {CallContextStore.MaxStoredFindings + 5}");
+        Lacks(overflowPeek.Text, "Topic 6:");
+        await store.CommitPersistentCoachCursor(overflowPeek.Snapshot);
+        Assert.Empty((await store.PeekDeltaContextForPersistentCoach()).Text);
+
+        // 3. Referenced links cap
+        var manyLinks = Enumerable.Range(1, CallContextStore.MaxReferencedLinks + 15)
+            .Select(idx => new CardLink($"Doc {idx}", $"https://example.com/docs/{idx}"))
+            .ToList();
+        var addedLinks = await store.RegisterLinks(manyLinks);
+        Assert.Equal(CallContextStore.MaxReferencedLinks, addedLinks.Count);
+        Assert.Equal(CallContextStore.MaxReferencedLinks, (await store.AllReferencedLinks()).Count);
+
+        // 4. Shown tip keys FIFO eviction cap
+        for (var idx = 0; idx < CallContextStore.MaxShownTipKeys + 5; idx++)
+        {
+            var tip = new TipCard(TipKind.Answer, $"Unique Tip {idx}", ["Detail"], priority: TipPriority.High);
+            Assert.True(await store.ShouldAcceptTip(tip, minimumCooldownSeconds: 0));
+        }
+        // Oldest key was evicted FIFO so it can be accepted again, whereas newest key is still deduped
+        var oldestAgain = new TipCard(TipKind.Answer, "Unique Tip 0", ["Detail"], priority: TipPriority.High);
+        var newestDup = new TipCard(
+            TipKind.Answer,
+            $"Unique Tip {CallContextStore.MaxShownTipKeys + 4}",
+            ["Detail"],
+            priority: TipPriority.High);
+        Assert.False(await store.ShouldAcceptTip(newestDup, minimumCooldownSeconds: 0));
+        Assert.True(await store.ShouldAcceptTip(oldestAgain, minimumCooldownSeconds: 0));
+
+        // 5. Dispatched queries FIFO cap
+        for (var idx = 0; idx < CallContextStore.MaxDispatchedQueries + 5; idx++)
+        {
+            Assert.True(await store.RegisterResearchQueryIfNew($"distincttoken{idx} alpha{idx}"));
+        }
+        Assert.True(await store.RegisterResearchQueryIfNew("distincttoken0 alpha0"));
+        Assert.False(await store.RegisterResearchQueryIfNew(
+            $"distincttoken{CallContextStore.MaxDispatchedQueries + 4} alpha{CallContextStore.MaxDispatchedQueries + 4}"));
+    }
+
+    [Fact(DisplayName = "CallContextStore deduplicates phonetic/entity variants while preserving distinct subtopics, orgs, and people")]
+    public async Task EntityAndPhoneticResearchDeduplication()
+    {
+        // 1. Phonetic / edit-distance surname variants collapse
+        Assert.True(CallContextStore.AreQueriesOverlapping("Who is Jordan Millar?", "Jordan Miller background"));
+        Assert.True(CallContextStore.AreQueriesOverlapping("Who is Elena Vance?", "Vanse Ventures"));
+        Assert.True(CallContextStore.AreQueriesOverlapping("Who is Jordan Miller?", "jordan millar background"));
+
+        var phoneticStore = new CallContextStore();
+        Assert.True(await phoneticStore.RegisterResearchQueryIfNew("Who is Jordan Millar?"));
+        Assert.False(await phoneticStore.RegisterResearchQueryIfNew("Jordan Miller background"));
+        Assert.True(await phoneticStore.RegisterResearchQueryIfNew("Who is Elena Vance?"));
+        Assert.False(await phoneticStore.RegisterResearchQueryIfNew("Vanse Ventures"));
+
+        // In-flight query overlap check catches phonetic variants before completion
+        var inFlightID = Guid.NewGuid();
+        await phoneticStore.MarkQueryInFlight(inFlightID, "Who is Priya Keller?");
+        Assert.True(await phoneticStore.HasOverlappingResearchQuery("Kellar background"));
+        await phoneticStore.MarkQueryFinished(inFlightID);
+        Assert.False(await phoneticStore.HasOverlappingResearchQuery("Kellar background"));
+
+        // 2. Distinct subtopics on the same company stay separate
+        var subtopicStore = new CallContextStore();
+        Assert.True(await subtopicStore.RegisterResearchQueryIfNew("Acme revenue"));
+        Assert.True(await subtopicStore.RegisterResearchQueryIfNew("Acme investors"));
+        Assert.True(await subtopicStore.RegisterResearchQueryIfNew("Acme customer count"));
+        Assert.False(CallContextStore.AreQueriesOverlapping("Acme revenue", "Acme investors"));
+        Assert.False(CallContextStore.AreQueriesOverlapping("Acme revenue", "Acme customer count"));
+        Assert.False(CallContextStore.AreQueriesOverlapping("Acme investors", "Acme customer count"));
+
+        // 3. Distinct orgs sharing a generic suffix and distinct people sharing a first name stay separate
+        var distinctStore = new CallContextStore();
+        Assert.True(await distinctStore.RegisterResearchQueryIfNew("Apex Capital"));
+        Assert.True(await distinctStore.RegisterResearchQueryIfNew("Beacon Capital"));
+        Assert.False(CallContextStore.AreQueriesOverlapping("Apex Capital", "Beacon Capital"));
+
+        Assert.True(await distinctStore.RegisterResearchQueryIfNew("Sam Chen"));
+        Assert.True(await distinctStore.RegisterResearchQueryIfNew("Sam Rivera"));
+        Assert.False(CallContextStore.AreQueriesOverlapping("Sam Chen", "Sam Rivera"));
+
+        // 4. Multi-entity queries with 2+ matching entities collapse cleanly
+        var multiEntityStore = new CallContextStore();
+        Assert.True(await multiEntityStore.RegisterResearchQueryIfNew("Acme Northwind partnership terms"));
+        Assert.False(await multiEntityStore.RegisterResearchQueryIfNew("Northwind and Acme integration timeline"));
+        Assert.True(CallContextStore.AreQueriesOverlapping(
+            "Jordan Miller Elena Vance intro",
+            "Jordan Millar and Elena Vanse meeting history"));
+    }
+
+    [Fact(DisplayName = "CallContextStore.isSingleChannelMicOnly detects mic-only room audio and resets cleanly")]
+    public async Task SingleChannelRoomAudioDetection()
+    {
+        var store = new CallContextStore();
+
+        // False with 0 through 5 local segments
+        Assert.False(await store.IsSingleChannelMicOnly());
+        var segmentIDs = new List<Guid>();
+        for (var idx = 1; idx <= 5; idx++)
+        {
+            var segment = new TranscriptSegment(AudioChannel.LocalMic, $"Local utterance {idx}");
+            segmentIDs.Add(segment.Id);
+            await store.AppendFinalSegment(segment);
+            Assert.False(await store.IsSingleChannelMicOnly());
+        }
+
+        // True once 6 local-only segments are recorded
+        var sixth = new TranscriptSegment(AudioChannel.LocalMic, "Local utterance 6");
+        await store.AppendFinalSegment(sixth);
+        Assert.True(await store.IsSingleChannelMicOnly());
+
+        // Removing a local segment drops back below threshold
+        await store.RemoveSegment(sixth.Id);
+        Assert.False(await store.IsSingleChannelMicOnly());
+
+        // Re-adding reaches threshold again
+        await store.AppendFinalSegment(new TranscriptSegment(AudioChannel.LocalMic, "Local utterance 7"));
+        Assert.True(await store.IsSingleChannelMicOnly());
+
+        // Flips false as soon as 1 remoteSystem segment is appended
+        await store.AppendFinalSegment(new TranscriptSegment(AudioChannel.RemoteSystem, "Remote reply"));
+        Assert.False(await store.IsSingleChannelMicOnly());
+
+        // Resets cleanly on reset()
+        await store.Reset();
+        Assert.False(await store.IsSingleChannelMicOnly());
+        for (var idx = 1; idx <= 6; idx++)
+        {
+            await store.AppendFinalSegment(new TranscriptSegment(AudioChannel.LocalMic, $"Fresh session {idx}"));
+        }
+        Assert.True(await store.IsSingleChannelMicOnly());
+    }
+
+    [Fact(DisplayName = "CallContextStore renders bounded scoped digests and tracks monotonic substantiveSegmentCount")]
+    public async Task ScopedContextDigestsAndPreemptorActivityCounter()
+    {
+        var store = new CallContextStore();
+
+        // 1. Empty header when no dossier is set
+        Assert.Empty(await store.RenderCompactCallHeader());
+
+        // 2. renderCompactCallHeader() stays 1-2 lines and <= 220 chars even for oversized dossier fields
+        var dossier = new CallDossier(
+            meetingTitle: "Quarterly Strategic Partnership Review and Multi-Region Enterprise Rollout Planning Session for Fiscal Year 2026",
+            attendees:
+            [
+                "Jordan Lee (Managing Partner, Northwind Ventures)",
+                "Priya Nair (VP Product, Northwind Ventures)",
+                "Holly Patel (Principal, Northwind Ventures)",
+                "Devon Brooks (General Counsel, Apex Holdings)",
+                "Morgan Reyes (Chief Architect, Beacon Systems)",
+                "Taylor Kim (Director of Operations, Orion Cloud)",
+            ],
+            summary: "Reviewing enterprise rollout milestones, regional compliance posture, and annual renewal terms with Northwind.",
+            keyFacts:
+            [
+                "Annual renewal closes October 31 with 18% expansion target",
+                "EU region SOC 2 Type II audit completed last quarter",
+                "Pilot cohort reached 94% weekly active usage",
+                "Fourth fact should not bloat the compact top-3 header",
+            ]);
+        await store.SetDossier(dossier);
+
+        var compactHeader = await store.RenderCompactCallHeader();
+        Assert.NotEmpty(compactHeader);
+        Assert.True(CharacterCount(compactHeader) <= 220);
+        Assert.True(compactHeader.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length <= 2);
+        Has(compactHeader, "Meeting:");
+        Has(compactHeader, "Attendees:");
+
+        // 3. Populate 25 large findings (including 2 specifically relevant to "Apex SLA pricing") + 40 transcript lines
+        for (var idx = 1; idx <= 25; idx++)
+        {
+            var isRelevant = idx is 3 or 7;
+            var query = isRelevant
+                ? $"Apex SLA pricing tier {idx}"
+                : $"Unrelated logistics benchmark topic {idx}";
+            var summary = isRelevant
+                ? $"Apex enterprise SLA guarantees 99.95% uptime with annual pricing at $48k for tier {idx}. " + Repeat("Extra detail about contract clause. ", 12)
+                : $"Background operations note {idx} covering warehouse shipping schedules and regional inventory turnover. " + Repeat("Verbose filler detail for size test. ", 15);
+            await store.AddFinding(new ResearchFinding(query, summary));
+        }
+
+        for (var idx = 1; idx <= 40; idx++)
+        {
+            var channel = idx % 2 == 0 ? AudioChannel.RemoteSystem : AudioChannel.LocalMic;
+            var text = $"Transcript segment {idx} discussing quarterly enterprise roadmap milestones, compliance checks, and renewal assumptions in detail.";
+            await store.AppendFinalSegment(new TranscriptSegment(channel, text));
+        }
+
+        // 4. renderWorkerContextDigest prioritizes query-overlapping findings over newer unrelated ones and stays compact
+        var workerDigest = await store.RenderWorkerContextDigest(
+            forQuery: "Apex SLA pricing guarantees",
+            maxRecentLines: 8,
+            maxFindings: 4);
+        Has(workerDigest, "## Call Header");
+        Has(workerDigest, "## Relevant Prior Findings");
+        Has(workerDigest, "## Recent Transcript");
+        Has(workerDigest, "Apex SLA pricing tier 3");
+        Has(workerDigest, "Apex SLA pricing tier 7");
+        Lacks(workerDigest, "Unrelated logistics benchmark topic 1:");
+        Assert.True(CharacterCount(workerDigest) < 3_000);
+
+        // 5. renderPreemptorContextDigest strictly enforces maxTotalChars (default 4,200 and tight custom cap)
+        var preemptorDefaultDigest = await store.RenderPreemptorContextDigest(
+            maxRecentLines: 18,
+            maxFindings: 8,
+            maxTotalChars: 4_200);
+        Assert.NotEmpty(preemptorDefaultDigest);
+        Assert.True(CharacterCount(preemptorDefaultDigest) <= 4_200);
+        Has(preemptorDefaultDigest, "Transcript segment 40");
+
+        var preemptorTightDigest = await store.RenderPreemptorContextDigest(
+            maxRecentLines: 18,
+            maxFindings: 8,
+            maxTotalChars: 1_200);
+        Assert.NotEmpty(preemptorTightDigest);
+        Assert.True(CharacterCount(preemptorTightDigest) <= 1_200);
+        Has(preemptorTightDigest, "Transcript segment 40");
+
+        // 6. substantiveSegmentCount() increments monotonically and resets cleanly on reset()
+        Assert.Equal(40, await store.SubstantiveSegmentCount());
+        await store.AppendFinalSegment(new TranscriptSegment(AudioChannel.RemoteSystem, "Segment 41"));
+        Assert.Equal(41, await store.SubstantiveSegmentCount());
+
+        await store.Reset();
+        Assert.Equal(0, await store.SubstantiveSegmentCount());
+        Assert.Empty(await store.RenderCompactCallHeader());
+        await store.AppendFinalSegment(new TranscriptSegment(AudioChannel.LocalMic, "Fresh session line 1"));
+        Assert.Equal(1, await store.SubstantiveSegmentCount());
+    }
+
+    [Fact(DisplayName = "CallContextStore Living Topic Registry normalizes keys, registers/updates/removes cards, matches deterministically, and renders index")]
+    public async Task ContextStoreLivingTopicRegistry()
+    {
+        // 1. normalizeTopicKey: kebab-case, leading stop-prefix stripping, and 48-char cap
+        Assert.Equal("acme-corp-pricing-tiers", CallContextStore.NormalizeTopicKey("Acme Corp Pricing Tiers"));
+        Assert.Equal("clouddb-sla", CallContextStore.NormalizeTopicKey("What is the CloudDB SLA?"));
+        Assert.Equal("alice-chen", CallContextStore.NormalizeTopicKey("Who is Alice Chen?!"));
+        Assert.Equal("enterprise-plan", CallContextStore.NormalizeTopicKey("  The  An  Enterprise   Plan  "));
+        Assert.Equal("", CallContextStore.NormalizeTopicKey("   ---   "));
+
+        var overlong = CallContextStore.NormalizeTopicKey(
+            "enterprise-multi-region-replication-architecture-and-disaster-recovery-plan");
+        Assert.True(CharacterCount(overlong) <= 48);
+        Assert.False(overlong.EndsWith('-'));
+
+        var store = new CallContextStore();
+
+        // Empty registry behavior
+        Assert.Empty(await store.RenderActiveCardsIndex());
+        Assert.Null(await store.ActiveCard(matchingShortID: "C1", topicKey: "acme-pricing", query: "Acme pricing"));
+
+        // 2. registerOrUpdateActiveCard assigns sequential short IDs (C1, C2) and falls back to title slug
+        var pricingID = Guid.NewGuid();
+        var pricingCard = new TipCard(
+            id: pricingID,
+            kind: TipKind.Research,
+            title: "Acme Corp Enterprise Pricing",
+            bullets: ["Base enterprise tier starts at $48k/yr.", "Volume discounts begin at 100 seats."],
+            detail: "Pulled from Acme pricing sheet.",
+            sources: ["Acme Pricing Sheet"],
+            links: [new CardLink("Pricing Sheet", "https://docs.google.com/spreadsheets/d/acme-pricing/edit", LinkKind.GoogleSheet)],
+            topicKey: "Acme Pricing",
+            revision: 1);
+        var shortID1 = await store.RegisterOrUpdateActiveCard(pricingCard);
+        Assert.Equal("C1", shortID1);
+
+        var slaID = Guid.NewGuid();
+        var slaCard = new TipCard(
+            id: slaID,
+            kind: TipKind.Research,
+            title: "CloudDB Uptime SLA",
+            bullets:
+            [
+                "99.95% monthly uptime commitment.",
+                "4-hour critical incident response.",
+                "Multi-region failover included in Enterprise.",
+                "Fourth bullet excluded from 3-bullet index preview.",
+            ],
+            topicKey: null,
+            revision: 1);
+        var shortID2 = await store.RegisterOrUpdateActiveCard(slaCard);
+        Assert.Equal("C2", shortID2);
+
+        // 3. activeCard deterministic matching order: shortID (case-insensitive & bracketed), exact normalized topicKey, exact normalized title, miss
+        var byShortID = await store.ActiveCard(matchingShortID: "c1", topicKey: null, query: null);
+        Assert.Equal(pricingID, byShortID?.CardID);
+        Assert.Equal("C1", byShortID?.ShortID);
+        Assert.Equal("acme-pricing", byShortID?.TopicKey);
+
+        var byBracketedShortID = await store.ActiveCard(matchingShortID: "[C2]", topicKey: null, query: null);
+        Assert.Equal(slaID, byBracketedShortID?.CardID);
+        Assert.Equal("clouddb-uptime-sla", byBracketedShortID?.TopicKey);
+
+        // "null" / "none" shortID falls through cleanly to normalized topicKey match
+        var byTopicKey = await store.ActiveCard(matchingShortID: "null", topicKey: "The Acme Pricing!", query: null);
+        Assert.Equal(pricingID, byTopicKey?.CardID);
+
+        // Exact normalized title match hits without fuzzy collisions; partial/fuzzy query does NOT match
+        var byExactTitle = await store.ActiveCard(matchingShortID: null, topicKey: null, query: "What is the CloudDB Uptime SLA?");
+        Assert.Equal(slaID, byExactTitle?.CardID);
+        var byFuzzyOnly = await store.ActiveCard(matchingShortID: null, topicKey: null, query: "CloudDB uptime SLA guarantees");
+        Assert.Null(byFuzzyOnly);
+
+        // Unrelated query/topic/shortID misses cleanly
+        var miss = await store.ActiveCard(matchingShortID: "C99", topicKey: "office-catering", query: "Quarterly catering budget");
+        Assert.Null(miss);
+
+        // 4. Updating existing card preserves its shortID and refreshes metadata/revision
+        var updatedPricing = new TipCard(
+            id: pricingID,
+            kind: TipKind.Research,
+            title: "Acme Corp Enterprise Pricing & Discounts",
+            bullets: ["Base enterprise tier starts at $48k/yr.", "Multi-year deals add 15% discount."],
+            topicKey: "acme-pricing",
+            revision: 2);
+        var retainedShortID = await store.RegisterOrUpdateActiveCard(updatedPricing);
+        Assert.Equal("C1", retainedShortID);
+        var fetchedUpdated = await store.ActiveCard(matchingShortID: "C1", topicKey: null, query: null);
+        Assert.Equal(2, fetchedUpdated?.Revision);
+        Assert.Equal("Acme Corp Enterprise Pricing & Discounts", fetchedUpdated?.Title);
+
+        // 5. renderActiveCardsIndex formats [shortID vN], topics, titles, and up to 3 bullets; respects maxCards
+        var index = await store.RenderActiveCardsIndex();
+        Has(index, "ACTIVE_CARDS");
+        Has(index, """[C1 v2] topic="acme-pricing" """.TrimEnd());
+        Has(index, """[C2 v1] topic="clouddb-uptime-sla" """.TrimEnd());
+        Has(index, "Multi-year deals add 15% discount.");
+        Has(index, "Multi-region failover included in Enterprise.");
+        Lacks(index, "Fourth bullet excluded from 3-bullet index preview.");
+
+        var singleCardIndex = await store.RenderActiveCardsIndex(maxCards: 1);
+        Has(singleCardIndex, "[C1 v2]"); // C1 was most recently updated
+        Lacks(singleCardIndex, "[C2 v1]");
+        Assert.Empty(await store.RenderActiveCardsIndex(maxCards: 0));
+
+        // 6. removeActiveCard removes card from registry and index
+        await store.RemoveActiveCard(pricingID);
+        Assert.Null(await store.ActiveCard(matchingShortID: "C1", topicKey: "acme-pricing", query: "Acme pricing"));
+        var indexAfterRemove = await store.RenderActiveCardsIndex();
+        Lacks(indexAfterRemove, "[C1");
+        Has(indexAfterRemove, "[C2 v1]");
+
+        // 7. reset() clears registry and resets sequential short IDs back to C1
+        await store.Reset();
+        Assert.Empty(await store.RenderActiveCardsIndex());
+        var freshCard = new TipCard(TipKind.Research, "CloudDB Benchmarks", ["12ms p99 latency."]);
+        Assert.Equal("C1", await store.RegisterOrUpdateActiveCard(freshCard));
+    }
+
+    [Fact(DisplayName = "CallContextStore renders [C1 vN] 3-bullet active cards index and EXISTING_CARDS compact directory")]
+    public async Task V131ActiveCardsIndexAndCompactDirectory()
+    {
+        var store = new CallContextStore();
+        Assert.Empty(await store.RenderActiveCardsIndex());
+        Assert.Empty(await store.RenderCompactCardDirectory());
+
+        var card1 = new TipCard(
+            kind: TipKind.Research,
+            title: "Northwind Health",
+            bullets:
+            [
+                "Bullet one for Northwind.",
+                "Bullet two for Northwind.",
+                "Bullet three for Northwind.",
+                "Bullet four should be omitted from index.",
+            ],
+            topicKey: "northwind-health-competitor",
+            revision: 3);
+        var card2 = new TipCard(
+            kind: TipKind.Research,
+            title: "Contoso Health",
+            bullets: ["Series B competitor in regional clinics."],
+            topicKey: "contoso-health-competitor",
+            revision: 1);
+        var id1 = await store.RegisterOrUpdateActiveCard(card1);
+        var id2 = await store.RegisterOrUpdateActiveCard(card2);
+        Assert.Equal("C1", id1);
+        Assert.Equal("C2", id2);
+
+        // renderActiveCardsIndex() shows [C1 vN] revision and up to 3 bullets
+        var index = await store.RenderActiveCardsIndex();
+        Has(index, "ACTIVE_CARDS");
+        Has(index, """[C1 v3] topic="northwind-health-competitor" | "Northwind Health" """.TrimEnd());
+        Has(index, """[C2 v1] topic="contoso-health-competitor" | "Contoso Health" """.TrimEnd());
+        Has(index, "Bullet one for Northwind.");
+        Has(index, "Bullet two for Northwind.");
+        Has(index, "Bullet three for Northwind.");
+        Lacks(index, "Bullet four should be omitted from index.");
+
+        // renderCompactCardDirectory() outputs EXISTING_CARDS directory and respects maxCards
+        var directory = await store.RenderCompactCardDirectory();
+        Has(directory, "EXISTING_CARDS");
+        Has(directory, "\"update_card_id\"");
+        Has(directory, """[C1] "Northwind Health" (topic="northwind-health-competitor")""");
+        Has(directory, """[C2] "Contoso Health" (topic="contoso-health-competitor")""");
+        Lacks(directory, "Bullet one for Northwind.");
+
+        var cappedDirectory = await store.RenderCompactCardDirectory(maxCards: 1);
+        Lacks(cappedDirectory, "[C1]");
+        Has(cappedDirectory, "[C2]");
+        Assert.Empty(await store.RenderCompactCardDirectory(maxCards: 0));
+    }
+
+    [Fact(DisplayName = "CallContextStore hydrates cross-call memory, dedupes lazy entities, tracks persistent coach revision cursor, and bounds digests")]
+    public async Task ContextStoreMemoryHydrationCursorsAndDigests()
+    {
+        var store = new CallContextStore();
+
+        // 1. Empty memory leaves digests and persistent delta untouched
+        Assert.Empty(await store.RenderedMemoryContext());
+        Assert.Empty(await store.LoadedMemoryEntityKeys());
+        var emptyPeek = await store.PeekDeltaContextForPersistentCoach();
+        Assert.Empty(emptyPeek.Text);
+        Assert.Equal(0, emptyPeek.Snapshot.MemoryRevision);
+        Lacks(await store.RenderContextDigest(), "Cross-Call Memory");
+        Lacks(await store.RenderWorkerContextDigest(forQuery: "Apex pricing"), "Cross-Call Memory");
+        Lacks(await store.RenderPreemptorContextDigest(), "Cross-Call Memory");
+
+        // 2. Hydrate hot memory + initial entity blocks (with case-variant duplicate & empty entry)
+        var hotMemory = Lf("""
+            # Hot Memory
+            ## User Snapshot
+            - Building Cue, a real-time macOS call copilot.
+            ## Coaching Preferences
+            - Prefer concise metrics cards over generic nudges.
+            ## Objections & Answers
+            - Q: How do you handle privacy? A: Local-first Markdown files with read-only live tools.
+            """);
+        var priyaBlock = Lf("""
+            ## Priya Nair (people/priya-nair)
+            - VP Product at Northwind Ventures; last_call: 2026-11-10
+            - Open commitment: Alex to send SOC 2 audit summary.
+            """);
+        var apexBlock = Lf("""
+            ## Apex Corp (orgs/apex-corp)
+            - Enterprise SLA guarantees 99.95% uptime at $48k/yr.
+            - Link: Apex Rate Card (https://docs.example.com/apex-rates)
+            """);
+
+        await store.SetMemoryContext(
+            hotMemory,
+            [
+                ("people/priya-nair", priyaBlock),
+                ("People/Priya-Nair", "Duplicate should be ignored"),
+                ("   ", "Blank key ignored"),
+                ("orgs/apex-corp", apexBlock),
+            ]);
+
+        Assert.True((await store.LoadedMemoryEntityKeys()).SetEquals(["people/priya-nair", "orgs/apex-corp"]));
+        var renderedFull = await store.RenderedMemoryContext();
+        Has(renderedFull, "Building Cue");
+        Has(renderedFull, "Priya Nair");
+        Has(renderedFull, "Apex Corp");
+        Lacks(renderedFull, "Duplicate should be ignored");
+
+        // Calling setMemoryContext with identical content must NOT bump memoryRevision
+        var peekInitial = await store.PeekDeltaContextForPersistentCoach();
+        Assert.Equal(1, peekInitial.Snapshot.MemoryRevision);
+        Has(peekInitial.Text, "## Prior Memory Context");
+        Has(peekInitial.Text, "<CUE_MEMORY>");
+        Has(peekInitial.Text, "Priya Nair");
+        Has(peekInitial.Text, "</CUE_MEMORY>");
+
+        // Uncommitted peek replays the same delta (failed-turn safety)
+        var peekRetry = await store.PeekDeltaContextForPersistentCoach();
+        Has(peekRetry.Text, "## Prior Memory Context");
+        Assert.Equal(1, peekRetry.Snapshot.MemoryRevision);
+
+        // Commit advances lastSentMemoryRevision -> next peek is empty
+        await store.CommitPersistentCoachCursor(peekRetry.Snapshot);
+        Assert.Empty((await store.PeekDeltaContextForPersistentCoach()).Text);
+
+        // Re-setting identical memory stays silent
+        await store.SetMemoryContext(
+            hotMemory,
+            [
+                ("people/priya-nair", priyaBlock),
+                ("orgs/apex-corp", apexBlock),
+            ]);
+        Assert.Empty((await store.PeekDeltaContextForPersistentCoach()).Text);
+
+        // 3. Lazy mid-call entity hydration dedupes existing keys and delivers new entity once
+        var dupAdded = await store.AppendMemoryEntityIfNew("PEOPLE/PRIYA-NAIR", "Duplicate");
+        Assert.False(dupAdded);
+        Assert.Empty((await store.PeekDeltaContextForPersistentCoach()).Text);
+
+        const string jordanBlock = "## Jordan Miller (people/jordan-miller)\n- Managing Partner at Beacon Capital; prefers 2-bullet updates.";
+        var addedJordan = await store.AppendMemoryEntityIfNew("people/jordan-miller", jordanBlock);
+        Assert.True(addedJordan);
+        Assert.Contains("people/jordan-miller", await store.LoadedMemoryEntityKeys());
+
+        var peekLazy = await store.PeekDeltaContextForPersistentCoach();
+        Assert.Equal(2, peekLazy.Snapshot.MemoryRevision);
+        Has(peekLazy.Text, "## Prior Memory Context");
+        Has(peekLazy.Text, "Jordan Miller");
+        await store.CommitPersistentCoachCursor(peekLazy.Snapshot);
+        Assert.Empty((await store.PeekDeltaContextForPersistentCoach()).Text);
+
+        // resetPersistentCoachCursors() replays memory cleanly after subprocess restart
+        await store.ResetPersistentCoachCursors();
+        var peekAfterRestart = await store.PeekDeltaContextForPersistentCoach();
+        Has(peekAfterRestart.Text, "## Prior Memory Context");
+        Has(peekAfterRestart.Text, "Jordan Miller");
+        await store.CommitPersistentCoachCursor(peekAfterRestart.Snapshot);
+
+        // 4. renderContextDigest includes Cross-Call Memory wrapped in <CUE_MEMORY>
+        var fullDigest = await store.RenderContextDigest();
+        Has(fullDigest, "## Cross-Call Memory");
+        Has(fullDigest, "<CUE_MEMORY>");
+        Has(fullDigest, "Building Cue");
+
+        // 5. renderWorkerContextDigest prioritizes query-matching entity blocks over unrelated ones
+        var paddedNoise = Repeat("Unrelated historical detail about quarterly logistics schedules. ", 14);
+        await store.SetMemoryContext(
+            "Hot Snapshot: Cue copilot for macOS.",
+            [
+                ("orgs/unrelated-one", $"## Unrelated One\n{paddedNoise}"),
+                ("orgs/unrelated-two", $"## Unrelated Two\n{paddedNoise}"),
+                ("orgs/apex-corp", "## Apex Corp\nCached SLA: 99.95% uptime, $48k/yr, https://docs.example.com/apex-rates"),
+            ]);
+        var workerDigest = await store.RenderWorkerContextDigest(
+            forQuery: "Apex Corp SLA pricing",
+            maxRecentLines: 6,
+            maxFindings: 4);
+        Has(workerDigest, "## Cross-Call Memory");
+        Has(workerDigest, "<CUE_MEMORY>");
+        Has(workerDigest, "Apex Corp");
+        Has(workerDigest, "99.95% uptime");
+        Has(workerDigest, "Hot Snapshot: Cue copilot");
+
+        // 6. renderPreemptorContextDigest includes memory within default cap and sheds memory before recent transcript on tight caps
+        await store.SetDossier(new CallDossier(meetingTitle: "Apex Renewal", attendees: ["Priya Nair (Northwind)"]));
+        for (var idx = 1; idx <= 12; idx++)
+        {
+            await store.AppendFinalSegment(new TranscriptSegment(
+                idx % 2 == 0 ? AudioChannel.RemoteSystem : AudioChannel.LocalMic,
+                $"Conversation turn {idx} reviewing enterprise deployment timeline and pricing terms."));
+        }
+        var preemptorDefault = await store.RenderPreemptorContextDigest(
+            maxRecentLines: 12,
+            maxFindings: 4,
+            maxTotalChars: 4_200);
+        Assert.True(CharacterCount(preemptorDefault) <= 4_200);
+        Has(preemptorDefault, "## Cross-Call Memory");
+        Has(preemptorDefault, "<CUE_MEMORY>");
+        Has(preemptorDefault, "Conversation turn 12");
+
+        var preemptorTight = await store.RenderPreemptorContextDigest(
+            maxRecentLines: 12,
+            maxFindings: 4,
+            maxTotalChars: 650);
+        Assert.True(CharacterCount(preemptorTight) <= 650);
+        Has(preemptorTight, "Conversation turn 12");
+        Lacks(preemptorTight, "## Cross-Call Memory");
+
+        // 7. maxMemoryEntityBlocks cap and renderedMemoryContext maxChars bound
+        for (var idx = 1; idx <= CallContextStore.MaxMemoryEntityBlocks + 4; idx++)
+        {
+            _ = await store.AppendMemoryEntityIfNew($"topics/topic-{idx}", $"Topic {idx} durable summary.");
+        }
+        Assert.Equal(CallContextStore.MaxMemoryEntityBlocks, (await store.LoadedMemoryEntityKeys()).Count);
+        var boundedRendered = await store.RenderedMemoryContext(maxChars: 250);
+        Assert.True(CharacterCount(boundedRendered) <= 250);
+        Assert.NotEmpty(boundedRendered);
+
+        // 8. reset() clears all memory state
+        await store.Reset();
+        Assert.Empty(await store.RenderedMemoryContext());
+        Assert.Empty(await store.LoadedMemoryEntityKeys());
+        Assert.Empty((await store.PeekDeltaContextForPersistentCoach()).Text);
+    }
+
+    [Fact(DisplayName = "ContextStore disambiguates queries introducing a new entity and tracks overlapping in-flight queries for retry")]
+    public async Task ContextStoreNewEntityAndInFlightDedupe()
+    {
+        // 1. Follow-up query adding a brand-new entity ("Northwind") must NOT be dropped as an overlap of a vague query
+        Assert.False(CallContextStore.AreQueriesOverlapping(
+            "Northwind company Jordan Miller founder what does",
+            "Jordan Miller background role company"));
+        // Same single entity with generic lookup terms still overlaps
+        Assert.True(CallContextStore.AreQueriesOverlapping(
+            "Jordan Miller bio and company",
+            "Jordan Miller background role company"));
+
+        // 2. Overlapping in-flight query tracking enables waiting and retrying if the first worker returns found=false
+        var store = new CallContextStore();
+        var firstID = Guid.NewGuid();
+        const string firstQuery = "Jordan Miller background role company";
+        Assert.True(await store.RegisterResearchQueryIfNew(firstQuery));
+        await store.MarkQueryInFlight(firstID, firstQuery);
+
+        const string secondQuery = "Jordan Miller bio and role";
+        Assert.Equal(firstID, await store.OverlappingInFlightQueryID(secondQuery));
+
+        // Simulate first worker finishing with found=false -> unregisters + marks finished
+        await store.UnregisterResearchQuery(firstQuery);
+        await store.MarkQueryFinished(firstID);
+
+        Assert.Null(await store.OverlappingInFlightQueryID(secondQuery));
+        Assert.True(await store.RegisterResearchQueryIfNew(secondQuery));
+    }
+
+    [Fact(DisplayName = "CallContextStore serializes concurrent writers without lost updates")]
+    public async Task CallContextStoreSerializesConcurrentWriters()
+    {
+        const int writers = 50;
+        const int segmentsPerWriter = 20;
+        var store = new CallContextStore();
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var tasks = Enumerable.Range(0, writers)
+            .Select(writer => Task.Run(async () =>
+            {
+                await start.Task;
+                var consumed = new List<Guid>();
+                for (var i = 0; i < segmentsPerWriter; i++)
+                {
+                    var channel = writer % 2 == 0 ? AudioChannel.LocalMic : AudioChannel.RemoteSystem;
+                    await store.AppendFinalSegment(new TranscriptSegment(channel, $"writer {writer} line {i}"));
+                    consumed.AddRange((await store.ConsumeTranscriptDeltaForCoach()).Delta.Select(s => s.Id));
+                }
+                var own = await store.RegisterResearchQueryIfNew($"distincttoken{writer} alpha{writer}");
+                var shared = await store.RegisterResearchQueryIfNew("shared sla response guarantees");
+                return (Own: own, Shared: shared, Consumed: consumed);
+            }))
+            .ToList();
+        start.SetResult();
+        var results = await Task.WhenAll(tasks);
+
+        const int total = writers * segmentsPerWriter;
+        var segments = await store.AllSegments();
+        Assert.Equal(total, segments.Count);
+        Assert.Equal(total, await store.SubstantiveSegmentCount());
+        Assert.Equal(total, await store.CurrentCoachedSegmentCount());
+
+        // Every segment was handed to exactly one coach delta.
+        var delivered = results.SelectMany(r => r.Consumed).ToList();
+        Assert.Equal(total, delivered.Count);
+        Assert.True(delivered.ToHashSet().SetEquals(segments.Select(s => s.Id)));
+
+        Assert.All(results, r => Assert.True(r.Own));
+        Assert.Single(results, r => r.Shared);
+        Assert.Empty((await store.ConsumeTranscriptDeltaForCoach()).Delta);
+    }
+
+    [Fact(DisplayName = "ResearchFinding round-trips with Swift Codable field names")]
+    public void ResearchFindingRoundTrip()
+    {
+        var finding = new ResearchFinding("q", "fact", ["a", "b"], DateTimeOffset.UnixEpoch);
+
+        var json = CueJson.Serialize(finding);
+
+        Has(json, "\"factSummary\":\"fact\"");
+        Assert.Equal(finding, CueJson.Deserialize<ResearchFinding>(json));
+    }
+
+    private static string Repeat(string text, int count) => string.Concat(Enumerable.Repeat(text, count));
 }

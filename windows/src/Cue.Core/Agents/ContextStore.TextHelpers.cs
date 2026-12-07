@@ -1,8 +1,7 @@
 // Ported from Sources/CueCore/Agents/ContextStore.swift @ upstream 3c93cab
-// Windows: partial port (plan 013 seam). Only the static, stateless text helpers that MarkdownMemoryStore calls
-// (semanticTokens, extractEntityKeys, levenshteinDistance, areEntityTokensMatching) and their private dependencies
-// are ported here. Plan 012 ports the rest of CallContextStore into ContextStore.cs as another part of this
-// partial class and must not duplicate these members (see "Carry-over from plan 013" in plans/012).
+// Windows: second part of CallContextStore (ported early by plan 013 for MarkdownMemoryStore): the static, stateless
+// text helpers (semanticTokens, extractEntityKeys, levenshteinDistance, areEntityTokensMatching), their word sets
+// and entity extraction. The store itself is ContextStore.cs.
 
 using System.Text;
 using Cue.Core.Models;
