@@ -45,6 +45,14 @@
 - Fake it in tests with `AudioFrameChannel.CreateBounded()` (capacity 200, DropOldest), the same channel shape production uses.
 - The remote-silence warning fires after 5 s of zeros, including zero-filled gaps, so it fires whenever no other app plays audio. This matches the macOS tap.
 
+## Carry-over from plan 017 (binding)
+
+- Wake presence seam: `CallEndMonitor`'s default `wakeOSAbsentChecker` answers "not absent". Composition must pass `(key, dedicated) => CallEndMonitor.DefaultWakeOSAbsentCheck(inspector.CaptureSnapshot().Processes, key, dedicated)` using `WindowsAudioProcessInspector`.
+- Build the detector as `new CallDetector(new WindowsAudioProcessInspector(log), systemEvents: new WindowsSystemEvents(log), log: log)`; dispose all three. Forward `OnMonitoringSnapshot`, `OnTrackedAppTerminated`, `OnSystemWillSleep`, `OnSystemDidWake` to the monitor, and `OnLateBoundFamily` to `BindTrackedFamily`. `Start()` must be running for system events to be observed.
+- Detector and monitor callbacks arrive on thread-pool threads while a shared lock is held (`CallMonitoringGate`, the stand-in for `@MainActor`). Hand work off (post, never synchronously send); do not block on another thread that calls into either class.
+- Meeting name: `WindowTitleReader.ReadTitles(detectedCall.Pid)` after detection only. Never log titles unredacted.
+- `CallOrchestrator` tests from `CallEndIntegrationTests.swift` go into the existing `windows/tests/Cue.Core.Tests/CallEndIntegrationTests.cs`; `StubAudioProcessInspector` and `MutableClock` are in `CallDetectorTestDoubles.cs`.
+
 ## Why this matters
 
 `CallOrchestrator` is the brain: session lifecycle, the coach/research/brief/preempt/post-call pipeline,

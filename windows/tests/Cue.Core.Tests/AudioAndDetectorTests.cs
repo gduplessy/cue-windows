@@ -1,5 +1,6 @@
 // Ported from Tests/CueCoreTests/AudioAndDetectorTests.swift @ upstream 3c93cab
-// Plan 008 ports the TranscriptCleaner tests; the ring buffer, AEC and CallDetector tests follow in plans 015-017.
+// Plan 008 ports the TranscriptCleaner tests, plan 015 the ring buffer, plan 017 CallDetector; AEC follows in plan 016.
+// Windows: CallDetector fixtures use the Windows exe name of each app family; family keys are unchanged.
 
 using Cue.Core.Audio;
 using Cue.Core.Models;
@@ -269,5 +270,279 @@ public partial class AudioAndDetectorTests
             IsHeadphones: false);
         Assert.False(headphonesRoute.ShouldEnableAEC);
         Assert.True(speakerRoute.ShouldEnableAEC);
+    }
+
+    [Fact(DisplayName = "CallDetector ignores Whisper dictation with idle Signal, ignores 1-way voice notes, and detects real calls")]
+    public void PerProcessCallDetection()
+    {
+        // 1. Dictating with Whisper while Signal sits idle in background -> MUST NOT trigger
+        AudioProcessSnapshot[] whisperAndIdleSignal =
+        [
+            new(101, "com.superwhisper.mac", IsRunningInput: true, IsRunningOutput: false),
+            new(102, "signal.exe", IsRunningInput: false, IsRunningOutput: false),
+        ];
+        Assert.Null(CallDetector.EvaluateActiveCall(whisperAndIdleSignal, cameraHot: false));
+
+        // 2. One-way voice note in Signal (input only, no output, no camera) -> MUST NOT trigger
+        AudioProcessSnapshot[] signalVoiceNote = [new(102, "signal.exe", true, false)];
+        Assert.Null(CallDetector.EvaluateActiveCall(signalVoiceNote, cameraHot: false));
+
+        // 3. Real duplex Signal call (input + output) -> MUST detect Signal (not blocked by "whisper" filter!)
+        AudioProcessSnapshot[] signalCall = [new(102, "signal.exe", true, true)];
+        Assert.Equal("Signal", CallDetector.EvaluateActiveCall(signalCall, cameraHot: false)?.AppName);
+
+        // 4. Browser web call split across sibling processes (one Chrome input + one Chrome output)
+        AudioProcessSnapshot[] chromeWebCall =
+        [
+            new(201, "chrome.exe", true, false),
+            new(202, "chrome.exe", false, true),
+        ];
+        Assert.Equal("Chrome (Web Call)", CallDetector.EvaluateActiveCall(chromeWebCall, cameraHot: false)?.AppName);
+
+        // 5. Dedicated Zoom call helper -> detects Zoom on input alone
+        AudioProcessSnapshot[] zoomCall = [new(301, "cpthost.exe", true, false)];
+        Assert.Equal("Zoom", CallDetector.EvaluateActiveCall(zoomCall, cameraHot: false)?.AppName);
+
+        // 6. Cue itself must always be ignored
+        AudioProcessSnapshot[] ownApp = [new(401, "cue.exe", true, true)];
+        Assert.Null(CallDetector.EvaluateActiveCall(ownApp, cameraHot: true));
+    }
+
+    [Fact(DisplayName = "CallDetector supports resetDebounceState(), camera-assisted duplex detection, and session suppression")]
+    public void CallDetectorResetDebounceAndCameraAssistedDuplex()
+    {
+        // Windows: Core has no live inspector, so the Swift `CallDetector()` takes a stub.
+        using var detector = new CallDetector(new StubAudioProcessInspector());
+        Assert.Null(detector.DetectedCall);
+        Assert.False(detector.IsMonitoring);
+
+        // Calling ResetDebounceState(), SetCueSessionActive, DismissCurrentDetection() and Stop() safely resets state
+        detector.ResetDebounceState();
+        Assert.Null(detector.DetectedCall);
+
+        detector.SetCueSessionActive(true);
+        Assert.Null(detector.DetectedCall);
+        detector.SetCueSessionActive(false);
+        detector.DismissCurrentDetection();
+        detector.Stop();
+        Assert.False(detector.IsMonitoring);
+        Assert.Null(detector.DetectedCall);
+
+        // Duplex messaging app with active input + active camera (even before remote audio arrives) triggers detection
+        AudioProcessSnapshot[] slackVideoCall = [new(501, "slack.exe", true, false)];
+        Assert.Null(CallDetector.EvaluateActiveCall(slackVideoCall, cameraHot: false));
+        Assert.Equal("Slack", CallDetector.EvaluateActiveCall(slackVideoCall, cameraHot: true)?.AppName);
+
+        // Recording utilities (OBS) are ignored even when camera is active
+        AudioProcessSnapshot[] obsRecording = [new(502, "com.obsproject.obs-studio", true, true)];
+        Assert.Null(CallDetector.EvaluateActiveCall(obsRecording, cameraHot: true));
+    }
+
+    [Fact(DisplayName = "CallDetector activeMonitoring emits snapshots, clears stale activeCallKey across mode transitions, and supports late-binding")]
+    public async Task CallDetectorActiveMonitoringModesAndLateBinding()
+    {
+        var clock = new MutableClock(DateTimeOffset.FromUnixTimeSeconds(1_700_000_000));
+        var stub = new StubAudioProcessInspector();
+        using var detector = new CallDetector(stub, pollIntervalSeconds: 2.0, nowProvider: () => clock.Now);
+
+        List<DetectedCall> detectedCalls = [];
+        List<ActiveCallMonitoringSnapshot> monitoringSnapshots = [];
+        detector.OnCallDetected = detectedCalls.Add;
+        detector.OnMonitoringSnapshot = monitoringSnapshots.Add;
+
+        AudioProcessSnapshot[] zoomActive =
+        [
+            new(901, "zoom.exe", true, true),
+            new(999, "cue.exe", true, true),
+        ];
+        stub.Snapshot = new AudioInspectionSnapshot(zoomActive, CameraHot: true);
+
+        // Idle discovery requires 2 consecutive polls to trigger
+        await detector.PollOnceAsync();
+        Assert.Empty(detectedCalls);
+        await detector.PollOnceAsync();
+        Assert.Single(detectedCalls);
+        Assert.Equal("us.zoom.xos", detectedCalls[0].BundleID);
+        Assert.Equal("us.zoom.xos", detector.DetectedCall?.BundleID);
+
+        // Entering activeMonitoring keeps polling alive, clears detectedCall & stale activeCallKey, and emits snapshots
+        detector.SetMode(new CallDetectorMode.ActiveMonitoring("us.zoom.xos"));
+        Assert.Null(detector.DetectedCall);
+        Assert.Equal(new CallDetectorMode.ActiveMonitoring("us.zoom.xos"), detector.Mode);
+
+        await detector.PollOnceAsync();
+        Assert.Single(detectedCalls); // Must not fire call-start discovery while activeMonitoring
+        Assert.Single(monitoringSnapshots);
+        Assert.Equal("us.zoom.xos", monitoringSnapshots[0].TrackedFamilyKey);
+        Assert.Equal("Zoom", monitoringSnapshots[0].TrackedFamilyName);
+        Assert.True(monitoringSnapshots[0].TrackedFamilyIsDedicated);
+        Assert.True(monitoringSnapshots[0].TrackedAnyInput);
+        Assert.True(monitoringSnapshots[0].TrackedAnyOutput);
+        Assert.True(monitoringSnapshots[0].CameraHot);
+        Assert.Null(monitoringSnapshots[0].OtherActiveCall);
+        Assert.False(monitoringSnapshots[0].IsCoreAudioError);
+
+        // Transient inspection + camera errors surface cleanly in the monitoring snapshot
+        stub.Snapshot = new AudioInspectionSnapshot(Processes: null, CameraHot: null);
+        await detector.PollOnceAsync();
+        Assert.Equal(2, monitoringSnapshots.Count);
+        Assert.True(monitoringSnapshots[1].IsCoreAudioError);
+        Assert.Null(monitoringSnapshots[1].CameraHot);
+
+        // Manual session (trackedFamilyKey == null) sees Chrome in otherActiveCall, then late-binds it
+        detector.SetMode(new CallDetectorMode.ActiveMonitoring(null));
+        AudioProcessSnapshot[] chromeActive =
+        [
+            new(701, "chrome.exe", true, false),
+            new(702, "chrome.exe", false, true),
+        ];
+        stub.Snapshot = new AudioInspectionSnapshot(chromeActive, CameraHot: false);
+        await detector.PollOnceAsync();
+        Assert.Null(monitoringSnapshots[^1].TrackedFamilyKey);
+        Assert.Equal("com.google.Chrome", monitoringSnapshots[^1].OtherActiveCall?.BundleID);
+
+        detector.BindTrackedFamily("chrome.exe");
+        Assert.Equal(new CallDetectorMode.ActiveMonitoring("com.google.Chrome"), detector.Mode);
+        await detector.PollOnceAsync();
+        Assert.Equal("com.google.Chrome", monitoringSnapshots[^1].TrackedFamilyKey);
+        Assert.False(monitoringSnapshots[^1].TrackedFamilyIsDedicated);
+        Assert.True(monitoringSnapshots[^1].TrackedAnyInput);
+        Assert.True(monitoringSnapshots[^1].TrackedAnyOutput);
+        Assert.Null(monitoringSnapshots[^1].OtherActiveCall);
+
+        // Switching back to idleDiscovery clears stale activeCallKey so Zoom can be re-detected immediately
+        detector.SetMode(new CallDetectorMode.IdleDiscovery());
+        stub.Snapshot = new AudioInspectionSnapshot(zoomActive, CameraHot: true);
+        await detector.PollOnceAsync();
+        await detector.PollOnceAsync();
+        Assert.Equal(2, detectedCalls.Count);
+        Assert.Equal("us.zoom.xos", detectedCalls[^1].BundleID);
+    }
+
+    [Fact(DisplayName = "CallDetector emits tracked app termination (ignoring helpers) and sleep/wake duration callbacks")]
+    public void CallDetectorTerminationAndSleepWakeCallbacks()
+    {
+        var clock = new MutableClock(DateTimeOffset.FromUnixTimeSeconds(1_700_000_000));
+        using var detector = new CallDetector(new StubAudioProcessInspector(), pollIntervalSeconds: 2.0, nowProvider: () => clock.Now);
+
+        List<string> terminatedFamilies = [];
+        List<DateTimeOffset> sleepDates = [];
+        List<(DateTimeOffset At, double Duration)> wakeEvents = [];
+        detector.OnTrackedAppTerminated = terminatedFamilies.Add;
+        detector.OnSystemWillSleep = sleepDates.Add;
+        detector.OnSystemDidWake = (at, duration) => wakeEvents.Add((at, duration));
+
+        detector.SetMode(new CallDetectorMode.ActiveMonitoring("us.zoom.xos"));
+
+        // Helper termination and unrelated app termination must be ignored
+        detector.HandleApplicationTerminated("cpthost.exe");
+        detector.HandleApplicationTerminated("com.spotify.client");
+        Assert.Empty(terminatedFamilies);
+
+        // Main tracked app termination triggers callback with canonical family key
+        detector.HandleApplicationTerminated("zoom.exe");
+        Assert.Equal(["us.zoom.xos"], terminatedFamilies);
+
+        // The new Teams exe matches the canonical Teams family key
+        detector.SetMode(new CallDetectorMode.ActiveMonitoring("com.microsoft.teams"));
+        detector.HandleApplicationTerminated("com.microsoft.teams2.helper");
+        Assert.Equal(["us.zoom.xos"], terminatedFamilies);
+        detector.HandleApplicationTerminated("ms-teams.exe");
+        Assert.Equal(["us.zoom.xos", "com.microsoft.teams"], terminatedFamilies);
+
+        // Chrome PWA wrapper must NOT fire main Chrome termination
+        detector.SetMode(new CallDetectorMode.ActiveMonitoring("com.google.Chrome"));
+        detector.HandleApplicationTerminated("com.google.Chrome.app.abcdef123456");
+        Assert.Equal(["us.zoom.xos", "com.microsoft.teams"], terminatedFamilies);
+        detector.HandleApplicationTerminated("chrome.exe");
+        Assert.Equal(["us.zoom.xos", "com.microsoft.teams", "com.google.Chrome"], terminatedFamilies);
+
+        // Sleep and wake pass exact timestamps and elapsed sleep duration
+        var sleepTime = clock.Now;
+        detector.HandleSystemSleep();
+        Assert.Equal([sleepTime], sleepDates);
+
+        clock.Advance(42.5);
+        var wakeTime = clock.Now;
+        detector.HandleSystemWake();
+        Assert.Single(wakeEvents);
+        Assert.Equal(wakeTime, wakeEvents[0].At);
+        Assert.True(Math.Abs(wakeEvents[0].Duration - 42.5) < 0.001);
+    }
+
+    [Fact(DisplayName = "CallDetector.setMode(.idleDiscovery, preserveActiveCallKey:) suppresses re-banner while same call stays active, clears after exit, and still detects another app")]
+    public async Task CallDetectorPreserveActiveCallKeySuppressesRepeatBanner()
+    {
+        var stub = new StubAudioProcessInspector();
+        using var detector = new CallDetector(stub, pollIntervalSeconds: 60.0);
+
+        List<DetectedCall> detected = [];
+        detector.OnCallDetected = detected.Add;
+
+        stub.Snapshot = new AudioInspectionSnapshot([new(101, "zoom.exe", true, true)], CameraHot: true);
+
+        // User ends session manually while Zoom is still active -> preserve activeCallKey
+        detector.SetMode(new CallDetectorMode.ActiveMonitoring("us.zoom.xos"));
+        detector.SetMode(new CallDetectorMode.IdleDiscovery(), preserveActiveCallKey: "us.zoom.xos");
+
+        // Multiple polls while Zoom stays open MUST NOT re-fire OnCallDetected!
+        await detector.PollOnceAsync();
+        await detector.PollOnceAsync();
+        await detector.PollOnceAsync();
+        Assert.Empty(detected);
+
+        // Switching to a different app (Chrome Meet) while Zoom stops detects immediately after 2 polls
+        var activeChrome = new AudioInspectionSnapshot([new(202, "chrome.exe", true, true)], CameraHot: false);
+        stub.Snapshot = activeChrome;
+        await detector.PollOnceAsync();
+        await detector.PollOnceAsync();
+        Assert.Single(detected);
+        Assert.Equal("com.google.Chrome", detected[0].BundleID);
+
+        // After Chrome ends (2 idle polls), a brand-new Chrome call IS detected cleanly
+        detector.SetMode(new CallDetectorMode.IdleDiscovery(), preserveActiveCallKey: "com.google.Chrome");
+        stub.Snapshot = new AudioInspectionSnapshot([], CameraHot: false);
+        await detector.PollOnceAsync();
+        await detector.PollOnceAsync();
+
+        stub.Snapshot = activeChrome;
+        await detector.PollOnceAsync();
+        await detector.PollOnceAsync();
+        Assert.Equal(2, detected.Count);
+    }
+
+    [Fact(DisplayName = "CallDetector preserves prior camera state on transient CMIO nil error in idleDiscovery and toggles start/stop cleanly")]
+    public async Task CallDetectorCameraNilPreservationAndStartStopToggle()
+    {
+        var stub = new StubAudioProcessInspector();
+        using var detector = new CallDetector(stub, pollIntervalSeconds: 60.0);
+
+        List<DetectedCall> detected = [];
+        detector.OnCallDetected = detected.Add;
+
+        // Poll 1: Slack input-only + cameraHot == true -> pending poll #1
+        AudioProcessSnapshot[] slackVideo = [new(601, "slack.exe", true, false)];
+        stub.Snapshot = new AudioInspectionSnapshot(slackVideo, CameraHot: true);
+        await detector.PollOnceAsync();
+        Assert.Empty(detected);
+
+        // Poll 2: Transient camera error (null) preserves lastKnownCameraHot == true -> triggers detection
+        stub.Snapshot = new AudioInspectionSnapshot(slackVideo, CameraHot: null);
+        await detector.PollOnceAsync();
+        Assert.Single(detected);
+        Assert.Equal("Slack", detected[0].AppName);
+
+        // Verify start/stop/start toggling and IsRunning state
+        Assert.False(detector.IsRunning);
+        detector.Start();
+        Assert.True(detector.IsRunning);
+        Assert.True(detector.IsMonitoring);
+        detector.Stop();
+        Assert.False(detector.IsRunning);
+        Assert.False(detector.IsMonitoring);
+        detector.Start();
+        Assert.True(detector.IsRunning);
+        detector.Stop();
+        Assert.False(detector.IsRunning);
     }
 }

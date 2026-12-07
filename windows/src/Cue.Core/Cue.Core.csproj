@@ -5,4 +5,8 @@
     <IsTrimmable>true</IsTrimmable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Cue.Core.Tests" />
+  </ItemGroup>
+
 </Project>
