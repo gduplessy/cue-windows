@@ -8,6 +8,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Cue.Core.Agents;
+using Cue.Core.Calendar;
 using Cue.Core.Models;
 
 namespace Cue.Core.Memory;
@@ -614,11 +615,7 @@ public sealed partial class MarkdownMemoryStore
     /// Hydrates hot memory (<c>MEMORY.md</c>), learned vocabulary (<c>vocabulary.md</c>), and top matching
     /// entity files (people/orgs/topics) at call start using Calendar attendees, emails, domains, and call title.
     /// </summary>
-    /// <remarks>
-    /// Windows: takes the plan-013 seam <see cref="MemoryCalendarMeeting"/> instead of Swift's
-    /// <c>CalendarMeetingContext</c> (plan 011); plan 019 adds an overload that maps the real type (see "Carry-over from plan 013" in plans/019).
-    /// </remarks>
-    public MemoryHydrationResult HydrateForCallStart(MemoryCalendarMeeting? calendarMeeting = null, string callLabel = "")
+    public MemoryHydrationResult HydrateForCallStart(CalendarMeetingContext? calendarMeeting = null, string callLabel = "")
     {
         ArgumentNullException.ThrowIfNull(callLabel);
         lock (_gate)
@@ -1933,28 +1930,3 @@ public sealed partial class MarkdownMemoryStore
         return $"{fact} (per {label})";
     }
 }
-
-/// <summary>
-/// Windows: plan-013 seam for Swift's <c>CalendarMeetingContext</c> (plan 011). Carries only the members
-/// <see cref="MarkdownMemoryStore.HydrateForCallStart"/> reads: title, notes, and the external (non-current-user) attendees.
-/// </summary>
-public sealed record MemoryCalendarMeeting
-{
-    public MemoryCalendarMeeting(string title, string? notes = null, EquatableArray<MemoryCalendarAttendee> externalAttendees = default)
-    {
-        ArgumentNullException.ThrowIfNull(title);
-        Title = title;
-        Notes = notes;
-        ExternalAttendees = externalAttendees;
-    }
-
-    public string Title { get; init; }
-
-    public string? Notes { get; init; }
-
-    /// <summary>Swift <c>CalendarMeetingContext.externalAttendees</c>: attendees where <c>isCurrentUser == false</c>.</summary>
-    public EquatableArray<MemoryCalendarAttendee> ExternalAttendees { get; init; }
-}
-
-/// <summary>Windows: plan-013 seam for the two <c>CalendarAttendee</c> fields the memory store reads.</summary>
-public sealed record MemoryCalendarAttendee(string Name, string? Email = null);
