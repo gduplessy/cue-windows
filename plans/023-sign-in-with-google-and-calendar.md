@@ -146,3 +146,9 @@ DPAPI store tests, loopback receiver tests, mapping fixture tests (≥ 8), vocab
 
 - Refresh tokens can be revoked by the user in their Google account; the `NeedsReconnect` path must stay quiet during calls.
 - If Microsoft Graph is added later, implement it behind the same `IAccountProvider`/`ICalendarProvider` interfaces.
+
+## Carry-over from plan 021 (binding)
+
+- Register the real provider in `Composition/CompositionRoot.cs` in place of `NullCalendarProvider`.
+- Update the "Calendar and account" row in `Readiness/ReadinessService.cs` and the "Calendar sign-in is not
+  available yet" text under "Calendar context" in `Settings/SettingsWindow.xaml`.

@@ -30,6 +30,7 @@ public sealed class TrayIcon : INotifier, IDisposable
     private WindowsSettingsStore? _windows;
     private TrayCommands? _commands;
     private Action? _notificationClick;
+    private bool _disposed;
 
     public TrayIcon()
     {
@@ -77,7 +78,15 @@ public sealed class TrayIcon : INotifier, IDisposable
 
     public void SetStatus(string status) => _icon.ToolTipText = status;
 
-    public void Dispose() => _icon.Dispose();
+    /// <summary>UI thread only. A repeated call (the service provider's) does nothing.</summary>
+    public void Dispose()
+    {
+        if (!_disposed)
+        {
+            _disposed = true;
+            _icon.Dispose();
+        }
+    }
 
     private void Rebuild()
     {

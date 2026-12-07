@@ -98,6 +98,8 @@ public partial class App : Application, IDisposable
         _controller?.Dispose();
         _services?.GetService<CallOrchestrator>()?.Dispose();
         ManagedProcessRegistry.Shared.TerminateAll();
+        // WPF objects must be released on this thread, before the provider is disposed off it.
+        _tray?.Dispose();
         if (_services is { } services)
         {
             // The speech engine is async-disposable only; its teardown must not hang the exit.
