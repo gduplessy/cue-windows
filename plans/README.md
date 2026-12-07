@@ -15,7 +15,7 @@ before starting, honor its STOP conditions, and update your row when done.
 | 004 | Spike: Claude/Codex CLI on Windows | 0 | P1 | M | 001 | DONE (GO, 2026-12-07; `windows/spikes/CliSpike/FINDINGS.md`) |
 | 005 | Spike: speech-to-text engine and model | 0 | P1 | M | 001 (ran without 002 recordings) | DONE (2026-12-07; default Zipformer 2023-06-21 + hotwords, HQ two-pass Parakeet; `windows/spikes/SttSpike/FINDINGS.md`; real-call validation open) |
 | 006 | Spike: call-detection signals | 0 | P1 | M | 001 | DONE (GO, 2026-12-07; `windows/spikes/DetectionSpike/FINDINGS.md`; operator scenarios open) |
-| 007 | Port data models and settings store | 1 | P1 | L | 001 | TODO |
+| 007 | Port data models and settings store | 1 | P1 | L | 001 | DONE (2026-12-07; 19 pass, 1 skipped pending 011; ISettingsStoreLog seam for 008) |
 | 008 | Port logger and text heuristics | 1 | P1 | M | 007 | TODO |
 | 009 | Port call-end state machine | 1 | P1 | M | 008 | TODO |
 | 010 | Port agent launch specs and parsers (+ Windows prompt delivery) | 1 | P1 | M | 004, 008 | TODO |

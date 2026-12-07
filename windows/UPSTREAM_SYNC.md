@@ -71,8 +71,8 @@ Status values: `TODO`, `IN PROGRESS`, `DONE`, `SKIPPED` (with reason). Each port
 | `Sources/CueCore/Memory/MarkdownMemoryStore.swift` | — | — | TODO |
 | `Sources/CueCore/Memory/MemoryModels.swift` | `windows/src/Cue.Core/Memory/MemoryModels.cs` | 007 | DONE |
 | `Sources/CueCore/Models/CallModels.swift` | `windows/src/Cue.Core/Models/CallModels.cs` | 007 | DONE |
-| `Sources/CueCore/Models/SettingsStore.swift` | `windows/src/Cue.Core/Models/SettingsStore.cs` | 007 | DONE |
-| `Sources/CueCore/Models/VisualModels.swift` | `windows/src/Cue.Core/Models/VisualModels.cs` | 007 | DONE |
+| `Sources/CueCore/Models/SettingsStore.swift` | `windows/src/Cue.Core/Models/SettingsStore.cs` | 007 | DONE (note: CueLogger calls go through `ISettingsStoreLog` until plan 008 wires the logger) |
+| `Sources/CueCore/Models/VisualModels.swift` | `windows/src/Cue.Core/Models/VisualModels.cs` | 007 | DONE (note: test `PersistenceAndSecurityTests.swift:66` CardVisual decoding is skipped until plan 011 ports `PromptTemplates`; interim `LenientCardVisual` test covers it) |
 | `Sources/CueCore/Persistence/CallExporter.swift` | — | — | TODO |
 | `Sources/CueCore/Transcription/AppleSpeechEngine.swift` | — | — | TODO |
 | `Sources/CueCore/Transcription/TranscriptCleaner.swift` | — | — | TODO |

@@ -55,6 +55,7 @@ public sealed class SettingsStore : INotifyPropertyChanged
             }
             catch (JsonException error)
             {
+                // Windows: replaced CueLogger call with ISettingsStoreLog until plan 008
                 _log?.LogWarning(
                     "settings",
                     $"Corrupted settings JSON ({data.Length} bytes): {error.Message}. Backing up to {CorruptedBackupKey} and resetting to defaults.");
@@ -66,6 +67,7 @@ public sealed class SettingsStore : INotifyPropertyChanged
         }
         else if (storage.HasNonDataValue)
         {
+            // Windows: replaced CueLogger call with ISettingsStoreLog until plan 008
             _log?.LogWarning("settings", $"Unexpected non-Data value stored at {StorageKey}; resetting to defaults.");
             DidRecoverFromCorruption = true;
             _settings = AppSettings.Default;
@@ -75,6 +77,7 @@ public sealed class SettingsStore : INotifyPropertyChanged
         {
             _settings = AppSettings.Default;
         }
+        // Windows: replaced CueLogger call with ISettingsStoreLog until plan 008
         _log?.SetLLMTraceEnabled(_settings.LogLLMPrompts);
     }
 
@@ -94,6 +97,7 @@ public sealed class SettingsStore : INotifyPropertyChanged
                 return;
             }
             _settings = value;
+            // Windows: replaced CueLogger call with ISettingsStoreLog until plan 008
             _log?.SetLLMTraceEnabled(value.LogLLMPrompts);
             Save();
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Settings)));
@@ -172,6 +176,7 @@ public sealed class SettingsStore : INotifyPropertyChanged
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
+            // Windows: replaced CueLogger call with ISettingsStoreLog until plan 008
             _log?.LogError("settings", $"Failed to persist settings: {error.Message}");
         }
     }
