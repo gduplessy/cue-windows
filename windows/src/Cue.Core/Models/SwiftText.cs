@@ -2,6 +2,7 @@
 // (grapheme-cluster counts, CharacterSet trimming) that .NET does not provide directly.
 
 using System.Globalization;
+using System.Text;
 
 namespace Cue.Core.Models;
 
@@ -50,6 +51,32 @@ internal static class SwiftText
     {
         var category = char.GetUnicodeCategory(c);
         return category is UnicodeCategory.UppercaseLetter or UnicodeCategory.TitlecaseLetter;
+    }
+
+    /// <summary>Swift <c>CharacterSet.alphanumerics</c> (general categories L*, M* and N*) for a Unicode scalar.</summary>
+    public static bool IsAlphanumeric(Rune scalar)
+    {
+        var category = Rune.GetUnicodeCategory(scalar);
+        return Rune.IsLetter(scalar)
+            || Rune.IsNumber(scalar)
+            || category is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark;
+    }
+
+    /// <summary>Swift <c>CharacterSet.nonBaseCharacters</c> (general categories M*) for a Unicode scalar.</summary>
+    public static bool IsNonBaseCharacter(Rune scalar) =>
+        Rune.GetUnicodeCategory(scalar) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark;
+
+    /// <summary>Swift <c>CharacterSet.decimalDigits</c> (general category Nd): whether any scalar of <paramref name="text"/> is a decimal digit.</summary>
+    public static bool ContainsDecimalDigit(string text)
+    {
+        foreach (var scalar in text.EnumerateRunes())
+        {
+            if (Rune.IsDigit(scalar))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static string Trim(string text, Func<char, bool> shouldTrim)

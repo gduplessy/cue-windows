@@ -27,6 +27,11 @@ public static class CuePaths
         () => Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
 
     /// <summary>
+    /// Cue's log folder (macOS <c>~/Library/Logs/Cue</c>). Defaults to <c>%LOCALAPPDATA%\Cue\Logs</c>.
+    /// </summary>
+    public static Func<string> Logs { get; set; } = () => Path.Combine(LocalAppData(), "Cue", "Logs");
+
+    /// <summary>
     /// The user's full name. Defaults to the account name; <c>Cue.Platform.Windows</c>
     /// overrides it with the display name.
     /// </summary>
