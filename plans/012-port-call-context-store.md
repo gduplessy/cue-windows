@@ -21,6 +21,18 @@
 - **Category**: migration
 - **Planned at**: commit `ed90b84`, 2026-12-06
 
+## Carry-over from plan 011 (binding)
+
+- Plan 011 created `windows/src/Cue.Core/Agents/ContextStore.cs` as a **seam**: `public sealed partial class CallContextStore` that holds only the nested `ActiveCardSummary` record struct, because `PromptTemplates.ResearchWorkerPrompt(existingCard:)` takes it.
+- In this plan:
+  - Port the rest of `CallContextStore` into that same file. Keep `ActiveCardSummary` as it is: tests in `OrchestratorAndPromptsTests` already construct it. You may drop `partial`.
+  - Replace the file's "SEAM from plan 011" header comment with the normal port header.
+  - Set the `ContextStore.swift` row in `windows/UPSTREAM_SYNC.md` from PARTIAL to DONE.
+- Other things already in place from plan 011:
+  - `SwiftTimeZone` (internal, `Models/SwiftTimeZone.cs`).
+  - `PromptTemplates.CueMemoryBlock`.
+  - The JSON DTOs, registered in `CueJsonContext`.
+
 ## Why this matters
 
 `CallContextStore` is the shared state of a live call: the transcript delta cursor, research query

@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Cue.Core.Agents;
 using Cue.Core.Memory;
 
 namespace Cue.Core.Models;
@@ -74,4 +75,13 @@ public static class CueJson
 [JsonSerializable(typeof(MemoryObjectionAnswer))]
 [JsonSerializable(typeof(MemoryPatch))]
 [JsonSerializable(typeof(MemoryFeedbackSignals))]
+[JsonSerializable(typeof(CoachTurnOutput))]
+[JsonSerializable(typeof(CardLinkPayload))]
+[JsonSerializable(typeof(CoachTipPayload))]
+[JsonSerializable(typeof(ResearchRequestPayload))]
+[JsonSerializable(typeof(ResearchWorkerOutput))]
+[JsonSerializable(typeof(PreemptorOutput))]
+[JsonSerializable(typeof(PreemptQuestionPayload))]
+[JsonSerializable(typeof(DossierOutput))]
+[JsonSerializable(typeof(PostCallSummaryOutput))]
 internal sealed partial class CueJsonContext : JsonSerializerContext;
