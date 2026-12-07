@@ -23,6 +23,11 @@ jobs:
     name: Build, Test & Format (Windows)
     runs-on: windows-latest
     timeout-minutes: 30
+    # global.json lives in windows/ and is only honored when dotnet runs from there.
+    # Without this the runner's newest SDK (and its newer analyzers) is used.
+    defaults:
+      run:
+        working-directory: windows
 
     steps:
       - name: Checkout repository
@@ -33,11 +38,14 @@ jobs:
         with:
           global-json-file: windows/global.json
 
+      - name: Show SDK
+        run: dotnet --version
+
       - name: Build
-        run: dotnet build windows/Cue.sln -c Release
+        run: dotnet build Cue.sln -c Release
 
       - name: Test
-        run: dotnet test windows/Cue.sln -c Release --no-build --filter "Category!=Device"
+        run: dotnet test Cue.sln -c Release --no-build --filter "Category!=Device"
 
       - name: Format check
-        run: dotnet format windows/Cue.sln --verify-no-changes
+        run: dotnet format Cue.sln --verify-no-changes
