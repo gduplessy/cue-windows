@@ -1,0 +1,14 @@
+<!doctype html>
+<!-- Plan 006 self-test: synthetic "web call": microphone open (getUserMedia) + remote-audio playback
+     for ?s=N seconds, then "hang up" (tracks stopped, audio closed; tab stays open). No data leaves the page. -->
+<html><body><h1>DetectionSpike fake call</h1><script>
+const s = Number(new URLSearchParams(location.search).get('s') || 15);
+(async () => {
+  const mic = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const ctx = new AudioContext();
+  const osc = ctx.createOscillator(); const g = ctx.createGain(); g.gain.value = 0.03;
+  osc.connect(g).connect(ctx.destination); osc.start();
+  document.title = 'DetectionSpike fake call (in call)';
+  setTimeout(() => { mic.getTracks().forEach(t => t.stop()); osc.stop(); ctx.close(); document.title = 'DetectionSpike fake call (hung up)'; }, s * 1000);
+})().catch(e => { document.title = 'DetectionSpike fake call ERROR ' + e.name; });
+</script></body></html>
