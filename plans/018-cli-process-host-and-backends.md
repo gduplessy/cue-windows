@@ -182,3 +182,13 @@ Fake-launcher unit tests (timeouts, caps, cancellation, recycle, temp-file clean
 - The scrub list is based on variables observed under Claude Code 2.1.299. When a new Claude Code release adds session variables, extend `ClaudeScrubOverrides` and its test.
 - Hidden flags can disappear without a version bump; the readiness probe, not the version string, is the source of truth.
 - Open from spike 004: behaviour of the Bash tool with Git for Windows genuinely uninstalled (needs a clean VM; plan 025).
+
+## Carry-over from plan 010 (binding)
+
+- `ClaudeCLIBackend` and `CodexCLIBackend` are declared `public sealed partial class` in Cue.Core (statics only). Add the `IAgentBackend` implementation as another partial part in Cue.Core, or wrap them from Cue.Platform.Windows; do not redeclare the statics.
+- `IAgentBackend.RunAsync(AgentRunRequest, Action<string>? onStatus, CancellationToken)` is the port of Swift `run`. `AgentBackendError` is an exception hierarchy (`AgentBackendError.CliNotFound`, `.ProcessLaunchFailed`, `.NonZeroExit`, `.TimedOut`, `.EmptyOutput`).
+- Launch Claude with `WindowsPromptDelivery.Apply(ClaudeCLIBackend.BuildLaunchSpec(...), tempDir)` and Codex with `WindowsPromptDelivery.ApplyCodex(CodexCLIBackend.BuildArguments(request)...)`. Write `LaunchPlan.StdinPayload` as UTF-8 without BOM, then close stdin for one-shots. Delete `LaunchPlan.TempFiles` after `system/init` (persistent) or on exit (one-shot). Merge `LaunchPlan.Env` over the scrubbed parent environment.
+- The adapter keeps `--tools ""` as a real empty argv entry; your command-line quoting must emit it as `""`.
+- Persistent turns: use `WindowsPromptDelivery.UserTurnLine(content)` for every turn (one serializer).
+- `CodexCLIBackend.ExtractStatus` is `internal`; call it from Cue.Core or make it public if the backend lives in Cue.Platform.Windows.
+- OPEN: `codex exec --search` is not in `codex exec --help` 0.156.0; the flag is still emitted as upstream does. Verify before enabling Codex web search.
