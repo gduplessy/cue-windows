@@ -9,7 +9,7 @@ before starting, honor its STOP conditions, and update your row when done.
 
 | Plan | Title | Phase | Priority | Effort | Depends on | Status |
 |------|-------|-------|----------|--------|------------|--------|
-| 001 | Scaffold `windows/` solution, CI, sync ledger | 0 | P1 | S | — | TODO |
+| 001 | Scaffold `windows/` solution, CI, sync ledger | 0 | P1 | S | — | DONE (2026-12-07) |
 | 002 | Spike: dual-channel capture (mic + process loopback) | 0 | P1 | M | 001 | DONE (GO, 2026-12-07; `windows/spikes/AudioCaptureSpike/FINDINGS.md`; operator rows 2–7 open) |
 | 003 | Spike: stealth HUD capture exclusion | 0 | P1 | S | 001 | DONE (GO, 2026-12-07; `windows/spikes/StealthSpike/FINDINGS.md`; operator R1–R4 open) |
 | 004 | Spike: Claude/Codex CLI on Windows | 0 | P1 | M | 001 | DONE (GO, 2026-12-07; `windows/spikes/CliSpike/FINDINGS.md`) |
