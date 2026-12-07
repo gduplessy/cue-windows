@@ -21,6 +21,16 @@
 - **Category**: migration
 - **Planned at**: commit `ed90b84`, 2026-12-06
 
+## Carry-over from plan 013 (binding)
+
+- Plan 013 needed four static helpers of `CallContextStore` before this plan runs, so it ported them early as a partial class in `windows/src/Cue.Core/Agents/ContextStore.TextHelpers.cs`: `SemanticTokens`, `ExtractEntityKeys`, `LevenshteinDistance`, `AreEntityTokensMatching` (Swift `ContextStore.swift:1190-1270`), plus their private dependencies (stopword and generic-token sets, `QueryEntity`, `ExtractEntities`, `IsProperNounCased`, `PhoneticEntityKey`).
+- In this plan:
+  - Declare `CallContextStore` in `ContextStore.cs` as `public sealed partial class CallContextStore`.
+  - Do not port those members again. If a test shows one of them is wrong, fix it in `ContextStore.TextHelpers.cs`.
+  - You may move them into `ContextStore.cs` and delete `ContextStore.TextHelpers.cs`, provided `MemoryStoreTests` still pass.
+  - Set the `windows/UPSTREAM_SYNC.md` row for `ContextStore.swift` to list both files.
+- Done criterion: `dotnet test --filter "FullyQualifiedName~MemoryStoreTests"` still 0 failed, and each of the four method names is defined exactly once under `windows/src`.
+
 ## Why this matters
 
 `CallContextStore` is the shared state of a live call: the transcript delta cursor, research query

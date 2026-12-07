@@ -21,6 +21,14 @@
 - **Category**: migration
 - **Planned at**: commit `ed90b84`, 2026-12-06
 
+## Carry-over from plan 013 (binding)
+
+- Plan 013 ran before plan 011's `CalendarMeetingContext` existed. So `MarkdownMemoryStore.HydrateForCallStart` takes a plan-013 seam, `MemoryCalendarMeeting(title, notes, externalAttendees)` with `MemoryCalendarAttendee(Name, Email)`, defined at the end of `windows/src/Cue.Core/Memory/MarkdownMemoryStore.cs`.
+- In this plan, where the orchestrator hydrates memory at call start (Swift passes `CalendarMeetingContext` to `hydrateForCallStart`):
+  - Add an overload `HydrateForCallStart(CalendarMeetingContext? calendarMeeting, string callLabel = "")` that maps `Title`, `Notes`, and `ExternalAttendees` (name and email of the non-current-user attendees) onto the seam.
+  - Either keep the seam as an internal detail, or remove it and switch the store and `MemoryStoreTests.CalendarHydrationMatching` to the real type.
+- Done criterion: the orchestrator passes the real `CalendarMeetingContext`, `MemoryStoreTests` still 0 failed, and `git grep -n "plan-013 seam" windows/` lists only the places you chose to keep.
+
 ## Why this matters
 
 `CallOrchestrator` is the brain: session lifecycle, the coach/research/brief/preempt/post-call pipeline,
