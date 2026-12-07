@@ -32,7 +32,7 @@ Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `wind
 
 ## Known traps
 
-- CI builds Release and has flagged analyzer CA2026 that local Debug builds missed. Never use `JsonDocument.Parse(x).RootElement`; use `JsonElement.Parse(x)`.
+- CI flagged analyzers (CA2026, CA2027) that local builds missed. Likely cause: it ran from the repo root, ignoring `windows/global.json`; the workflow now runs inside `windows/` and prints its SDK version. Still avoid `JsonDocument.Parse(x).RootElement`.
 - The root `.gitignore` rule `*.app/` hides folders ending in `.App`; `windows/.gitignore` un-ignores `src/Cue.App/`.
 - `windows/spikes/` is frozen and outside the solution. Copy code from it, never reference it.
 
