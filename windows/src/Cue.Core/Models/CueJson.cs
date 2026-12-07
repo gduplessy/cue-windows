@@ -80,6 +80,7 @@ public static class CueJson
 [JsonSerializable(typeof(CoachTipPayload))]
 [JsonSerializable(typeof(ResearchRequestPayload))]
 [JsonSerializable(typeof(ResearchWorkerOutput))]
+[JsonSerializable(typeof(ResearchFinding))]
 [JsonSerializable(typeof(PreemptorOutput))]
 [JsonSerializable(typeof(PreemptQuestionPayload))]
 [JsonSerializable(typeof(DossierOutput))]

@@ -21,6 +21,16 @@
 - **Category**: migration
 - **Planned at**: commit `ed90b84`, 2026-12-06
 
+## Carry-over from plan 012 (binding)
+
+- Plan 012 deferred the whole of `OrchestratorAndPromptsTests.swift:1942` (`v131DeterministicCardMatchingAndPreserveExistingContent`): its `CallContextStore.activeCard` assertions are interleaved with `CallOrchestrator.upsertTipCard`. Port it here, all assertions.
+- `CallContextStore` calling shape:
+  - Every instance member is a method returning `Task`/`Task<T>`, including Swift's getters (`AllSegments()`, `CurrentDossier()`). Names match Swift, with no `Async` suffix; await each call.
+  - `ActiveCard(matchingShortID, topicKey, query)` returns `ActiveCardSummary?`; `RollbackTranscriptCursor(to:)` and `PruneSegments(after:)` keep the Swift labels as parameter names.
+  - `SetMemoryContext` takes `(string Key, string Block)` tuples.
+  - `ShouldAcceptTip` reads the wall clock, as Swift does; it does not use the orchestrator's `nowProvider`.
+- Done criterion: the ported test at Swift line 1942 passes.
+
 ## Carry-over from plan 013 (binding)
 
 - Plan 013 ran before plan 011's `CalendarMeetingContext` existed. So `MarkdownMemoryStore.HydrateForCallStart` takes a plan-013 seam, `MemoryCalendarMeeting(title, notes, externalAttendees)` with `MemoryCalendarAttendee(Name, Email)`, defined at the end of `windows/src/Cue.Core/Memory/MarkdownMemoryStore.cs`.
