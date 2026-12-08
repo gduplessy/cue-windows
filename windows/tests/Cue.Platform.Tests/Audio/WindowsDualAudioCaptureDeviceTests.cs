@@ -120,7 +120,8 @@ public class WindowsDualAudioCaptureDeviceTests(ITestOutputHelper output)
         }
 
         proc.Refresh();
-        Assert.InRange(proc.HandleCount, baseline!.Value - 10, baseline.Value + 10);
+        // Only growth is a leak: the runtime closes handles of its own while this loop runs.
+        Assert.InRange(proc.HandleCount, 0, baseline!.Value + 10);
     }
 
     private static async Task<float[]> CaptureRemote(PROCESS_LOOPBACK_MODE mode, TimeSpan duration)

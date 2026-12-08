@@ -33,7 +33,10 @@ before starting, honor its STOP conditions, and update your row when done.
 | 022 | Stealth HUD, cards, link chips, banners | 4 | P1 | L | 003, 021 | DONE (code, 2026-12-07; solution 509 pass + 6 skipped; Device: capture test Hidden in GDI + WGC with Stealth on, Visible with it off (build 26100, readback 0x11), HUD/banner window test passes; launch smoke: HUD up with 0x11 without taking focus; OPERATOR open: manual Step 1 checks and per-app share checks (table below)) |
 | 023 | Sign in with Google + Google Calendar provider | 5 | P1 | M | 011, 019, 021 | BLOCKED: needs OAuth client (code done 2026-12-07 and tested with fakes only: PKCE loopback, DPAPI store, Google Calendar + ICS fallback, Settings and readiness; OPERATOR open: live sign-in, consent screen, a real meeting, sign-out; setup in `windows/RELEASING.md` "Google sign-in client"; extra scope `calendar.calendarlist.readonly` for "Choose calendars"; carry-over for 025) |
 | 024 | Packaging, signing, releases, auto-update | 6 | P2 | M | 014, 021 | DONE (code, 2026-12-07; **signing BLOCKED**: Azure Trusted Signing not provisioned, `SignerPin.Current` null, so no in-app install yet; 2 of 2 Swift updater tests pass; local unsigned install, `Update.exe` update + rollback and uninstall verified; package id `CueWindows`, not `Cue` (data folder); OPERATOR open: workflow never run on GitHub, signed in-app update, arm64; see `windows/RELEASING.md`) |
-| 025 | Security hardening, soak, parity QA | 7 | P2 | M | 022, 023, 024 | TODO |
+| 025 | Security hardening, soak, parity QA | 7 | P2 | M | 022, 023, 024 | BLOCKED: automated part done (2026-12-07); security FAIL S1 (agent tool access, plan 026, owner decision), S2/S3 (plan 027); echo dips under clock drift (028); one fix (stale system prompt files); reports in `windows/QA/`; OPERATOR checklist in `windows/QA/PARITY_REPORT.md` |
+| 026 | Limit tool access of live agents | 7 | P1 | M | 025 | BLOCKED: owner decision |
+| 027 | Untrusted-data rules and Windows prompt wording | 7 | P1 | S | 025 | TODO |
+| 028 | Echo canceller clock drift | 7 | P2 | M | 016, 025 | TODO |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 
