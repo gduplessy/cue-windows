@@ -1,0 +1,104 @@
+{
+  "kind": "calendar#events",
+  "summary": "robin@fabrikam.example",
+  "items": [
+    {
+      "id": "all-day",
+      "status": "confirmed",
+      "summary": "Offsite",
+      "start": { "date": "2026-03-10" },
+      "end": { "date": "2026-03-11" }
+    },
+    {
+      "id": "weekly_20260310T150000Z",
+      "iCalUID": "weekly@google.com",
+      "recurringEventId": "weekly",
+      "status": "confirmed",
+      "summary": "Contoso weekly",
+      "start": { "dateTime": "2026-03-10T11:00:00-04:00", "timeZone": "America/New_York" },
+      "end": { "dateTime": "2026-03-10T11:30:00-04:00", "timeZone": "America/New_York" },
+      "organizer": { "email": "robin@fabrikam.example", "self": true },
+      "attendees": [
+        { "email": "robin@fabrikam.example", "displayName": "Robin Vale", "self": true, "organizer": true, "responseStatus": "accepted" },
+        { "email": "Priya.Nair@contoso.example", "displayName": "Priya Nair", "responseStatus": "needsAction" },
+        { "email": "sam.ortiz@contoso.example", "responseStatus": "tentative" }
+      ]
+    },
+    {
+      "id": "declined",
+      "status": "confirmed",
+      "summary": "Skipped sync",
+      "start": { "dateTime": "2026-03-10T15:00:00Z" },
+      "end": { "dateTime": "2026-03-10T16:00:00Z" },
+      "attendees": [
+        { "email": "robin@fabrikam.example", "self": true, "responseStatus": "declined" },
+        { "email": "lee@contoso.example", "responseStatus": "accepted" }
+      ]
+    },
+    {
+      "id": "no-attendees",
+      "status": "confirmed",
+      "summary": "  ",
+      "start": { "dateTime": "2026-03-10T15:00:00Z" },
+      "end": { "dateTime": "2026-03-10T15:30:00Z" },
+      "organizer": { "email": "robin@fabrikam.example", "self": true }
+    },
+    {
+      "id": "meet",
+      "status": "confirmed",
+      "summary": "Design review",
+      "start": { "dateTime": "2026-03-10T15:00:00Z" },
+      "end": { "dateTime": "2026-03-10T16:00:00Z" },
+      "hangoutLink": "https://meet.google.com/abc-defg-hij",
+      "organizer": { "email": "dana@contoso.example", "displayName": "Dana Wu" }
+    },
+    {
+      "id": "conference-data",
+      "status": "confirmed",
+      "summary": "Vendor call",
+      "start": { "dateTime": "2026-03-10T15:00:00Z" },
+      "end": { "dateTime": "2026-03-10T16:00:00Z" },
+      "conferenceData": {
+        "entryPoints": [
+          { "entryPointType": "phone", "uri": "tel:+1-555-0100" },
+          { "entryPointType": "video", "uri": "https://acme.webex.com/meet/vendor" }
+        ]
+      }
+    },
+    {
+      "id": "zoom-in-location",
+      "status": "confirmed",
+      "summary": "Pricing",
+      "location": " https://contoso.zoom.us/j/000000000 ",
+      "start": { "dateTime": "2026-03-10T15:00:00Z" },
+      "end": { "dateTime": "2026-03-10T16:00:00Z" }
+    },
+    {
+      "id": "teams-in-description",
+      "status": "confirmed",
+      "summary": "Rollout",
+      "description": "<p>Agenda: rollout &amp; dates</p><br><a href=\"https://teams.microsoft.com/l/meetup-join/19%3ameeting\">Click here to join</a>",
+      "start": { "dateTime": "2026-03-10T15:00:00Z" },
+      "end": { "dateTime": "2026-03-10T16:00:00Z" }
+    },
+    {
+      "id": "room",
+      "status": "confirmed",
+      "summary": "Planning",
+      "start": { "dateTime": "2026-03-10T15:00:00Z" },
+      "end": { "dateTime": "2026-03-10T16:00:00Z" },
+      "organizer": { "email": "c_team@group.calendar.google.com", "displayName": "Team calendar" },
+      "attendees": [
+        { "email": "room-4@resource.calendar.google.com", "displayName": "Room 4", "resource": true, "responseStatus": "accepted" },
+        { "email": "kim@contoso.example", "displayName": "Kim Ode", "responseStatus": "declined" }
+      ]
+    },
+    {
+      "id": "cancelled",
+      "status": "cancelled",
+      "summary": "Gone",
+      "start": { "dateTime": "2026-03-10T15:00:00Z" },
+      "end": { "dateTime": "2026-03-10T16:00:00Z" }
+    }
+  ]
+}

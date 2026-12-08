@@ -1,6 +1,7 @@
 // Windows System Readiness (plan 021), the counterpart of the readiness pills in Sources/CueApp/SettingsView.swift.
 // Never reads credentials: the CLI checks are `--version` and flag probes that stop before authentication.
 
+using Cue.Core.Accounts;
 using Cue.Core.Agents;
 using Cue.Core.Models;
 using Cue.Speech;
@@ -26,7 +27,13 @@ public enum ReadinessFix
     MicrophonePrivacy,
     DownloadDefaultModel,
     DownloadHighAccuracyModel,
+    SignInGoogle,
+    ReconnectGoogle,
+    ConnectCalendar,
 }
+
+/// <summary>What the calendar row is computed from.</summary>
+public sealed record CalendarSetup(bool SignInConfigured, AccountState State, bool HasCalendarAccess, bool HasFeed);
 
 public sealed record ReadinessRow(
     string Id,
@@ -41,7 +48,8 @@ public sealed class ReadinessService(
     ICliProbe probe,
     Func<bool> microphoneDenied,
     Func<string, ModelStatus> modelStatus,
-    Func<bool> claudeAuthFailed)
+    Func<bool> claudeAuthFailed,
+    Func<CalendarSetup> calendarSetup)
 {
     public const string ClaudeRow = "claude";
     public const string CodexRow = "codex";
@@ -77,13 +85,44 @@ public sealed class ReadinessService(
                 [ModelManifest.ParakeetId, ModelManifest.SileroVadId],
                 highAccuracy,
                 ReadinessFix.DownloadHighAccuracyModel),
-            new ReadinessRow(
-                CalendarRow,
-                "Calendar and account",
-                ReadinessStatus.Optional,
-                "Not available yet",
-                "Google sign-in and calendar context arrive in a later release."),
+            Calendar(settings.UseAppleCalendar, calendarSetup()),
         ];
+    }
+
+    private static ReadinessRow Calendar(bool enabled, CalendarSetup setup)
+    {
+        static ReadinessRow Row(ReadinessStatus status, string summary, string hint, ReadinessFix fix = ReadinessFix.None) =>
+            new(CalendarRow, "Calendar and account", status, summary, hint, fix);
+
+        if (!enabled)
+        {
+            return Row(ReadinessStatus.Optional, "Turned off", "Turn on Calendar context under General to name calls and brief you on attendees.");
+        }
+        if (setup.HasCalendarAccess)
+        {
+            return Row(ReadinessStatus.Ready, "Google Calendar connected", "Meetings and attendees are read for pre-call briefs.");
+        }
+        // A working address stands in; a broken sign-in still deserves a mention.
+        if (setup.State == AccountState.NeedsReconnect)
+        {
+            return Row(
+                ReadinessStatus.NeedsAttention, "Reconnect Google",
+                setup.HasFeed
+                    ? "Access was revoked or expired. The calendar address is used meanwhile."
+                    : "Access was revoked or expired. Calls work without calendar context.",
+                setup.SignInConfigured ? ReadinessFix.ReconnectGoogle : ReadinessFix.None);
+        }
+        if (setup.HasFeed)
+        {
+            return Row(ReadinessStatus.Ready, "Calendar address", "Events are read from your calendar address.");
+        }
+        if (setup.State == AccountState.SignedIn)
+        {
+            return Row(ReadinessStatus.Optional, "Calendar not allowed", "Allow read-only access to your events.", ReadinessFix.ConnectCalendar);
+        }
+        return setup.SignInConfigured
+            ? Row(ReadinessStatus.Optional, "Not signed in", "Optional: names the call and briefs you on attendees.", ReadinessFix.SignInGoogle)
+            : Row(ReadinessStatus.Optional, "Not set up", "Google sign-in is not set up in this build. A calendar address works without it.");
     }
 
     private ReadinessRow Claude(CliReadinessReport report, bool required)

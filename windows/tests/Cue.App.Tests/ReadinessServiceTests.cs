@@ -1,4 +1,5 @@
 using Cue.App.Readiness;
+using Cue.Core.Accounts;
 using Cue.Core.Agents;
 using Cue.Core.Models;
 using Cue.Speech;
@@ -12,6 +13,7 @@ public sealed class ReadinessServiceTests
     private bool _microphoneDenied;
     private bool _authFailed;
     private ModelState _models = ModelState.Ready;
+    private CalendarSetup _calendar = new(true, AccountState.SignedOut, false, false);
 
     [Fact]
     public async Task MissingClaudeShowsNotFoundWithAHintThenRecovers()
@@ -79,6 +81,28 @@ public sealed class ReadinessServiceTests
         Assert.Equal((ReadinessStatus.NeedsAttention, ReadinessFix.DownloadHighAccuracyModel), (selected.Status, selected.Fix));
     }
 
+    [Theory]
+    [InlineData(true, AccountState.SignedOut, false, false, ReadinessStatus.Optional, ReadinessFix.SignInGoogle)]
+    [InlineData(false, AccountState.SignedOut, false, false, ReadinessStatus.Optional, ReadinessFix.None)]
+    [InlineData(true, AccountState.SignedIn, false, false, ReadinessStatus.Optional, ReadinessFix.ConnectCalendar)]
+    [InlineData(true, AccountState.SignedIn, true, false, ReadinessStatus.Ready, ReadinessFix.None)]
+    [InlineData(true, AccountState.NeedsReconnect, false, true, ReadinessStatus.NeedsAttention, ReadinessFix.ReconnectGoogle)]
+    [InlineData(false, AccountState.SignedOut, false, true, ReadinessStatus.Ready, ReadinessFix.None)]
+    public async Task CalendarRowFollowsTheAccount(
+        bool configured, AccountState state, bool access, bool feed, ReadinessStatus status, ReadinessFix fix)
+    {
+        _calendar = new CalendarSetup(configured, state, access, feed);
+        var row = await Row(ReadinessService.CalendarRow, new AppSettings() with { UseAppleCalendar = true });
+        Assert.Equal((status, fix), (row.Status, row.Fix));
+    }
+
+    [Fact]
+    public async Task CalendarContextTurnedOffAsksForNothing()
+    {
+        var row = await Row(ReadinessService.CalendarRow, new AppSettings() with { UseAppleCalendar = false });
+        Assert.Equal((ReadinessStatus.Optional, "Turned off", ReadinessFix.None), (row.Status, row.Summary, row.Fix));
+    }
+
     private async Task<ReadinessRow> Row(
         string id,
         AppSettings? settings = null,
@@ -89,7 +113,8 @@ public sealed class ReadinessServiceTests
             _cli,
             () => _microphoneDenied,
             _ => new ModelStatus(_models),
-            () => _authFailed);
+            () => _authFailed,
+            () => _calendar);
         var rows = await service.EvaluateAsync(settings ?? new AppSettings(), mode);
         return rows.Single(r => r.Id == id);
     }

@@ -5,6 +5,7 @@ using Cue.App.Hud;
 using Cue.App.Readiness;
 using Cue.App.Services;
 using Cue.App.Settings;
+using Cue.Core.Accounts;
 using Cue.Core.Agents;
 using Cue.Core.Agents.Orchestrator;
 using Cue.Core.Audio;
@@ -13,7 +14,9 @@ using Cue.Core.Logging;
 using Cue.Core.Models;
 using Cue.Core.Transcription;
 using Cue.Platform.Windows.Audio;
+using Cue.Platform.Windows.Calendar;
 using Cue.Platform.Windows.Detection;
+using Cue.Platform.Windows.Google;
 using Cue.Platform.Windows.Processes;
 using Cue.Platform.Windows.Security;
 using Cue.Platform.Windows.Startup;
@@ -79,7 +82,7 @@ public static class CompositionRoot
                 log: log);
         });
 
-        services.AddSingleton<ICalendarProvider>(_ => new NullCalendarProvider());
+        services.AddCueCalendar(log);
         services.AddSingleton(p => new CallOrchestrator(
             p.GetRequiredService<SettingsStore>(),
             p.GetRequiredService<ITranscriptionEngine>(),
@@ -97,9 +100,49 @@ public static class CompositionRoot
             p.GetRequiredService<ICliProbe>(),
             MicrophonePrivacy.IsDenied,
             p.GetRequiredService<ModelManager>().GetStatus,
-            () => p.GetRequiredService<ClaudeAuthState>().Failed));
+            () => p.GetRequiredService<ClaudeAuthState>().Failed,
+            () =>
+            {
+                var account = p.GetRequiredService<ICalendarAccount>();
+                return new CalendarSetup(
+                    account.IsConfigured,
+                    account.CurrentAccount.State,
+                    account.HasCalendarAccess,
+                    p.GetRequiredService<IcsFeed>().Address is not null);
+            }));
 
         return services;
+    }
+
+    /// <summary>Sign in with Google and the calendar sources (plan 023).</summary>
+    private static void AddCueCalendar(this IServiceCollection services, CueLogger log)
+    {
+        services.AddSingleton(_ => new DpapiDataStore(DpapiDataStore.DefaultFolder));
+        services.AddSingleton(p => new GoogleAccountProvider(
+            GoogleOAuthConfig.LoadDefault(log),
+            p.GetRequiredService<DpapiDataStore>(),
+            new GoogleAccountOptions { OpenBrowser = page => ShellOpener.OpenAddress(page.AbsoluteUri) },
+            log));
+        services.AddSingleton<ICalendarAccount>(p => p.GetRequiredService<GoogleAccountProvider>());
+        services.AddSingleton<IAccountProvider>(p => p.GetRequiredService<GoogleAccountProvider>());
+        services.AddSingleton(p => new IcsFeed(p.GetRequiredService<DpapiDataStore>()));
+        services.AddSingleton(p => new GoogleCalendarProvider(p.GetRequiredService<GoogleAccountProvider>(), log));
+        services.AddSingleton(p => new IcsCalendarProvider(
+            p.GetRequiredService<IcsFeed>(),
+            () => p.GetRequiredService<GoogleAccountProvider>().CurrentAccount.Email,
+            log));
+        services.AddSingleton<ICalendarProvider>(p => new SelectedCalendarProvider(
+            p.GetRequiredService<ICalendarAccount>(),
+            p.GetRequiredService<GoogleCalendarProvider>(),
+            p.GetRequiredService<IcsFeed>(),
+            p.GetRequiredService<IcsCalendarProvider>()));
+        // Resolved on the UI thread, which it posts account events to.
+        services.AddSingleton(p => new AccountViewModel(
+            p.GetRequiredService<ICalendarAccount>(),
+            p.GetRequiredService<IcsFeed>(),
+            p.GetRequiredService<SettingsStore>(),
+            log,
+            SynchronizationContext.Current!));
     }
 
     /// <summary>The HUD and the banners (plan 022).</summary>
