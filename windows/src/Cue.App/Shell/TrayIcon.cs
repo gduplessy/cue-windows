@@ -3,9 +3,9 @@
 
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 using Cue.App.Settings;
 using H.NotifyIcon;
+using Microsoft.Win32;
 
 namespace Cue.App.Shell;
 
@@ -34,6 +34,8 @@ public sealed class TrayIcon : IDisposable
     private WindowsSettingsStore? _windows;
     private TrayCommands? _commands;
     private bool _disposed;
+    private TrayState _state = TrayState.Idle;
+    private System.Drawing.Icon? _image;
 
     public TrayIcon()
     {
@@ -41,14 +43,9 @@ public sealed class TrayIcon : IDisposable
         {
             ToolTipText = "Cue",
             ContextMenu = _menu,
-            IconSource = new GeneratedIconSource
-            {
-                Text = "C",
-                Foreground = Brushes.White,
-                Background = new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB)),
-                FontSize = 80,
-            },
         };
+        ApplyImage();
+        SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
     }
 
     public void Attach(CallController controller, WindowsSettingsStore windows, TrayCommands commands)
@@ -63,7 +60,16 @@ public sealed class TrayIcon : IDisposable
         _icon.ForceCreate(enablesEfficiencyMode: false);
     }
 
-    public void SetStatus(string status) => _icon.ToolTipText = status;
+    /// <summary>UI thread only.</summary>
+    public void SetStatus(string status, TrayState state)
+    {
+        _icon.ToolTipText = status;
+        if (_state != state)
+        {
+            _state = state;
+            ApplyImage();
+        }
+    }
 
     /// <summary>UI thread only. A repeated call (the service provider's) does nothing.</summary>
     public void Dispose()
@@ -71,8 +77,32 @@ public sealed class TrayIcon : IDisposable
         if (!_disposed)
         {
             _disposed = true;
+            // A static event: it would otherwise keep this object alive.
+            SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
             _icon.Dispose();
+            _image?.Dispose();
         }
+    }
+
+    private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category == UserPreferenceCategory.General)
+        {
+            // Raised on a system thread; the taskbar theme may have flipped.
+            _icon.Dispatcher.BeginInvoke(ApplyImage);
+        }
+    }
+
+    private void ApplyImage()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+        var previous = _image;
+        _image = TrayIconImage.Load(_state, TrayIconImage.IsTaskbarLight());
+        _icon.Icon = _image;
+        previous?.Dispose();
     }
 
     private void Rebuild()

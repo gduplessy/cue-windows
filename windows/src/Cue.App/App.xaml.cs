@@ -179,9 +179,10 @@ public partial class App : Application, IDisposable
         ApplyHotkeys(windows);
         windows.Changed += () => ApplyHotkeys(windows);
 
-        orchestrator.PropertyChanged += (_, change) => OnOrchestratorChanged(orchestrator, change);
+        orchestrator.PropertyChanged += (_, change) => OnOrchestratorChanged(orchestrator, auth, change);
         auth.Changed += () => Dispatcher.BeginInvoke(() =>
         {
+            UpdateTray(orchestrator, auth);
             if (auth.Failed)
             {
                 services.GetRequiredService<INotifier>().Show("Cue", ClaudeAuthState.Hint);
@@ -287,13 +288,18 @@ public partial class App : Application, IDisposable
         _settingsModel?.SetHotkeyStatuses(statuses);
     }
 
-    private void OnOrchestratorChanged(CallOrchestrator orchestrator, PropertyChangedEventArgs change)
+    private void OnOrchestratorChanged(CallOrchestrator orchestrator, ClaudeAuthState auth, PropertyChangedEventArgs change)
     {
-        if (change.PropertyName == nameof(CallOrchestrator.State))
+        if (change.PropertyName is nameof(CallOrchestrator.State) or nameof(CallOrchestrator.PendingAutoEnd))
         {
-            _tray?.SetStatus(orchestrator.State == CallSessionState.Idle ? "Cue" : $"Cue: {orchestrator.State}");
+            UpdateTray(orchestrator, auth);
         }
     }
+
+    private void UpdateTray(CallOrchestrator orchestrator, ClaudeAuthState auth) =>
+        _tray?.SetStatus(
+            orchestrator.State == CallSessionState.Idle ? "Cue" : $"Cue: {orchestrator.State}",
+            TrayIconImage.StateFor(orchestrator.State, orchestrator.PendingAutoEnd is not null, auth.Failed));
 
     private void ShowHud() => _hud?.Show();
 
