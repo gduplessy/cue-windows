@@ -1,14 +1,13 @@
 # Plan 026: Limit what the pre-call brief and research agents may do
 
-> **Executor instructions**: BLOCKED until the owner picks an option under "Decision". Do not start before that.
-> Follow the steps, run each verification, honor the STOP conditions, update the row in `plans/README.md`.
+> **DONE** (2026-12-07). The owner picked option 1. See "Result" at the end.
 
 ## Status
 
 - **Priority**: P1 (release blocker recommended)
 - **Effort**: M
 - **Risk**: MED (research quality changes)
-- **Depends on**: owner decision
+- **Depends on**: owner decision (option 1, made 2026-12-07)
 - **Category**: security
 - **Planned at**: plan 025, 2026-12-07
 
@@ -51,4 +50,14 @@ the chosen folders; both are refused.
 
 ## Done criteria
 
-- [ ] Argv tests for default and opt-in; refusal Device test passes; `SECURITY_REVIEW.md` S1 updated.
+- [x] Argv tests for default and opt-in; refusal Device test passes; `SECURITY_REVIEW.md` S1 updated.
+
+## Result
+
+- `windows/src/Cue.Core/Agents/WindowsToolPolicy.cs`; settings in `windows-settings.json` (`agentFolders`,
+  `agentAllowShell`, `agentMcpServers`); Settings > General > Assistant; readiness row "Agent tool access".
+- Claude enforces the folder limit (`--restricted`). Codex cannot (`--sandbox read-only` reads the whole disk), so
+  instead of a folder limit it gets no file access unless the shell opt-in is on.
+- `codex exec` rejects `--search` (open since plans 010 and 018): now sent as `-c web_search=live`.
+- Sync Recap is unchanged (user-started; finding S3, plan 027).
+- Not verified: a real call with the restricted agents, and how much research quality drops.

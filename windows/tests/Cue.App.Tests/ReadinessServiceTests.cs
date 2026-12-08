@@ -14,6 +14,7 @@ public sealed class ReadinessServiceTests
     private bool _authFailed;
     private ModelState _models = ModelState.Ready;
     private CalendarSetup _calendar = new(true, AccountState.SignedOut, false, false);
+    private ToolAccessPolicy _toolAccess = ToolAccessPolicy.Locked;
 
     [Fact]
     public async Task MissingClaudeShowsNotFoundWithAHintThenRecovers()
@@ -103,6 +104,21 @@ public sealed class ReadinessServiceTests
         Assert.Equal((ReadinessStatus.Optional, "Turned off", ReadinessFix.None), (row.Status, row.Summary, row.Fix));
     }
 
+    [Fact]
+    public async Task ToolAccessRowNamesWhatTheOwnerOptedInTo()
+    {
+        var locked = await Row(ReadinessService.ToolAccessRow);
+        Assert.Equal((ReadinessStatus.Ready, "Restricted"), (locked.Status, locked.Summary));
+
+        _toolAccess = new ToolAccessPolicy { McpServers = ["notes", "*"] };
+        var mcp = await Row(ReadinessService.ToolAccessRow);
+        Assert.Equal((ReadinessStatus.Optional, "MCP: notes"), (mcp.Status, mcp.Summary));
+
+        _toolAccess = new ToolAccessPolicy { AllowShell = true };
+        var shell = await Row(ReadinessService.ToolAccessRow);
+        Assert.Equal((ReadinessStatus.Optional, "Shell commands allowed"), (shell.Status, shell.Summary));
+    }
+
     private async Task<ReadinessRow> Row(
         string id,
         AppSettings? settings = null,
@@ -114,7 +130,8 @@ public sealed class ReadinessServiceTests
             () => _microphoneDenied,
             _ => new ModelStatus(_models),
             () => _authFailed,
-            () => _calendar);
+            () => _calendar,
+            () => _toolAccess);
         var rows = await service.EvaluateAsync(settings ?? new AppSettings(), mode);
         return rows.Single(r => r.Id == id);
     }

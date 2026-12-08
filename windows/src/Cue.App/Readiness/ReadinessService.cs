@@ -49,7 +49,8 @@ public sealed class ReadinessService(
     Func<bool> microphoneDenied,
     Func<string, ModelStatus> modelStatus,
     Func<bool> claudeAuthFailed,
-    Func<CalendarSetup> calendarSetup)
+    Func<CalendarSetup> calendarSetup,
+    Func<ToolAccessPolicy> toolAccess)
 {
     public const string ClaudeRow = "claude";
     public const string CodexRow = "codex";
@@ -58,6 +59,7 @@ public sealed class ReadinessService(
     public const string SpeechRow = "speech";
     public const string HighAccuracyRow = "speech-high-accuracy";
     public const string CalendarRow = "calendar";
+    public const string ToolAccessRow = "tool-access";
 
     public async Task<IReadOnlyList<ReadinessRow>> EvaluateAsync(
         AppSettings settings,
@@ -86,7 +88,29 @@ public sealed class ReadinessService(
                 highAccuracy,
                 ReadinessFix.DownloadHighAccuracyModel),
             Calendar(settings.UseAppleCalendar, calendarSetup()),
+            ToolAccess(toolAccess()),
         ];
+    }
+
+    private static ReadinessRow ToolAccess(ToolAccessPolicy policy)
+    {
+        const string Title = "Agent tool access";
+        var servers = WindowsToolPolicy.ValidMcpServers(policy.McpServers);
+        var folders = WindowsToolPolicy.ValidFolders(policy.Folders).Count;
+        var folderText = folders == 1 ? "1 readable folder" : $"{folders} readable folders";
+        if (policy.AllowShell)
+        {
+            return new ReadinessRow(
+                ToolAccessRow, Title, ReadinessStatus.Optional, "Shell commands allowed",
+                "Briefing and research can run commands without asking. Turn this off under General > Assistant unless you need it.");
+        }
+        return servers.Count > 0
+            ? new ReadinessRow(
+                ToolAccessRow, Title, ReadinessStatus.Optional, $"MCP: {string.Join(", ", servers)}",
+                $"Every tool of these servers runs without asking. No shell; {folderText} (Claude).")
+            : new ReadinessRow(
+                ToolAccessRow, Title, ReadinessStatus.Ready, "Restricted",
+                $"No shell or MCP servers; {folderText} (Claude). Change under General > Assistant.");
     }
 
     private static ReadinessRow Calendar(bool enabled, CalendarSetup setup)

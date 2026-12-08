@@ -54,7 +54,15 @@
             <ComboBoxItem Content="Hybrid" />
           </ComboBox>
           <TextBlock Style="{StaticResource Caption}"
-                     Text="During briefing and research your CLI agent can run shell commands, read files under your user profile, use your local MCP servers and skills, and (if enabled) search the web. File editing tools are blocked; shell and MCP actions are limited only by the prompt and your own CLI permission rules." />
+                     Text="Briefing and research read text other people control (call speech, calendar invites), so by default your CLI agent gets no shell, no MCP servers and no skills. Claude can read only the folders below; Codex reads no files. Web search follows the setting under During Calls. Sync Recap, which you start yourself, is not limited by these settings. Changes apply from the next call." />
+          <TextBlock Style="{StaticResource Label}" Text="Folders the agent may read (Claude only), one per line" />
+          <TextBox Style="{StaticResource Editor}" Height="58" Text="{Binding AgentFolders}" AutomationProperties.Name="Folders the agent may read" />
+          <Button Content="Add folder…" Click="OnAddAgentFolder" HorizontalAlignment="Left" Margin="0,4,0,0" />
+          <TextBlock Style="{StaticResource Label}" Text="MCP servers the agent may use (Claude only), by name" />
+          <TextBox Text="{Binding AgentMcpServers}" AutomationProperties.Name="MCP servers the agent may use" />
+          <TextBlock Style="{StaticResource Caption}" Text="Warning: every tool of a listed server runs without asking, including ones that write or send. Your configured servers still start; unlisted ones are refused." />
+          <CheckBox Content="Allow shell commands" IsChecked="{Binding AgentAllowShell}" />
+          <TextBlock Style="{StaticResource Caption}" Text="Warning: with a shell, text spoken on a call or written in an invite could steer the agent into running commands that read, change or send anything you can. The folder limit no longer protects you." />
           <Button Content="View System Readiness" Click="OnShowReadiness" HorizontalAlignment="Left" />
 
           <TextBlock Style="{StaticResource Header}" Text="During Calls" />
@@ -173,6 +181,7 @@
                 <Button DockPanel.Dock="Right" Content="Choose…" Tag="WorkingDirectory" Click="OnChooseFolder" Margin="6,0,0,0" />
                 <TextBox IsReadOnly="True" Text="{Binding WorkingDirectory, Mode=OneWay}" />
               </DockPanel>
+              <TextBlock Style="{StaticResource Caption}" Text="Used by Sync Recap, and by briefing and research only when shell commands are allowed." />
               <CheckBox Content="On-device question &amp; topic extractor" IsEnabled="False" IsChecked="False" Margin="0,8,0,0" />
               <TextBlock Style="{StaticResource Caption}" Text="Not available on Windows (macOS Apple Foundation Models only)." />
               <CheckBox Content="Log full LLM prompts &amp; responses" IsChecked="{Binding LogLLMPrompts}" />

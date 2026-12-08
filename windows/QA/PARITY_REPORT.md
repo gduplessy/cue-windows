@@ -3,7 +3,7 @@
 Machine: Windows 11 Pro build 26100, i7-5820K, default audio device WH-1000XM3 (Bluetooth), .NET SDK 10.0.404,
 Claude Code 2.1.339, codex-cli 0.174.0. Companion: [SECURITY_REVIEW.md](SECURITY_REVIEW.md).
 
-**Verdict: not ready to call 1.0.** Open: security S1-S3 (plans 026, 027), echo under clock drift (plan 028), Google
+**Verdict: not ready to call 1.0.** Open: security S2-S3 (plan 027), echo under clock drift (plan 028), Google
 sign-in and code signing (BLOCKED), and the operator checklist below. No synthetic input was sent to the desktop, no
 real call was read or recorded, nothing was tagged or released.
 
@@ -102,7 +102,7 @@ Run from `windows/` on 2026-12-07:
 
 Mark each PASS or FAIL here.
 
-1. **Decide S1** (agent tool access, plan 026). Release blocker.
+1. **Check research quality** with the restricted agents (plan 026) in a real call, and decide which folders to list.
 2. **Speakers:** play remote speech; no "You" lines of the other party; `aec` log shows delay under 240 ms and positive
    ERLE. Switch speakers and headphones mid-call. Leave a real device idle and confirm no text.
 3. **Devices:** sleep/wake, unplug/replug the headset, switch the default device, each during a session.

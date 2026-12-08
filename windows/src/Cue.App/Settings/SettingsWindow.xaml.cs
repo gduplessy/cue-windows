@@ -55,6 +55,15 @@ public partial class SettingsWindow : Window
 
     private void OnShowReadiness(object sender, RoutedEventArgs e) => ShowReadiness();
 
+    private void OnAddAgentFolder(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFolderDialog();
+        if (dialog.ShowDialog(this) == true)
+        {
+            _model.AddAgentFolder(dialog.FolderName);
+        }
+    }
+
     private void OnAbout(object sender, RoutedEventArgs e) => new AboutWindow { Owner = this }.ShowDialog();
 
     private void OnOpenNotices(object sender, RoutedEventArgs e) =>
