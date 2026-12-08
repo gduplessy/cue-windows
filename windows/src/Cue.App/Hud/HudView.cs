@@ -125,6 +125,7 @@ internal sealed class HudView : Border
         _hint.IsHitTestVisible = false;
         _hint.Visibility = Visibility.Collapsed;
 
+        Resources.MergedDictionaries.Add(HudTheme.Resources);
         Background = HudTheme.PanelFill;
         BorderBrush = HudTheme.PanelBorder;
         BorderThickness = new Thickness(0.75);

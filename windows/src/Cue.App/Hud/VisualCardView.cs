@@ -238,6 +238,8 @@ internal static class VisualCardView
             AnimationsSpeed = TimeSpan.Zero,
             // Keeps the mouse wheel scrolling the HUD.
             IsHitTestVisible = false,
+            // The default theme paints a white box behind the chart.
+            Background = System.Windows.Media.Brushes.Transparent,
         };
         System.Windows.Automation.AutomationProperties.SetName(
             view,
