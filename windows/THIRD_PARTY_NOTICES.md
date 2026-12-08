@@ -30,6 +30,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## .NET runtime
+
+The installer bundles the .NET 10 and Windows Desktop (WPF) runtimes, copyright (c) .NET Foundation and
+Contributors / Microsoft Corporation, under the MIT License (https://github.com/dotnet/runtime). The Windows SDK
+projection (`Microsoft.Windows.SDK.NET.dll`, `WinRT.Runtime.dll`) and the Microsoft Visual C++ and Direct3D
+redistributables in that bundle are copyright Microsoft Corporation and remain under Microsoft's terms.
+
 ## NuGet packages
 
 | Package | Version | License | URL |
@@ -40,14 +47,18 @@ SOFTWARE.
 | `CommunityToolkit.Mvvm` | 8.4.2 | MIT | https://github.com/CommunityToolkit/dotnet |
 | `Microsoft.Extensions.DependencyInjection` | 10.0.15 | MIT | https://github.com/dotnet/runtime |
 | `Microsoft.Extensions.DependencyInjection.Abstractions` | 10.0.15 | MIT | https://github.com/dotnet/runtime |
+| `NAudio` (with `NAudio.Core`, `.Midi`, `.Wasapi`, `.WinMM`) | 3.3.0 | MIT | https://github.com/naudio/NAudio |
+| `System.Numerics.Tensors` | 9.0.0 | MIT | https://github.com/dotnet/runtime |
+| `Velopack` (library, installer and updater) | 1.2.161 | MIT | https://github.com/velopack/velopack |
 | `org.k2fsa.sherpa.onnx` (sherpa-onnx managed wrapper and native runtime) | 2.0.3 | Apache-2.0 | https://github.com/k2-fsa/sherpa-onnx |
 | onnxruntime (`onnxruntime.dll`, bundled in the sherpa-onnx runtime package) | 1.28.2 | MIT | https://github.com/microsoft/onnxruntime |
 
-### H.NotifyIcon, CommunityToolkit.Mvvm, Microsoft.Extensions.DependencyInjection
+### H.NotifyIcon, CommunityToolkit.Mvvm, Microsoft.Extensions.DependencyInjection, NAudio, Velopack
 
 Copyright (c) havendv (H.NotifyIcon, H.GeneratedIcons); Copyright (c) .NET Foundation and Contributors
 (CommunityToolkit.Mvvm); Copyright (c) Microsoft Corporation (Microsoft.Extensions.*). Each is licensed under the
 MIT License, whose permission notice and disclaimer are reproduced under "Cue (upstream)" above.
+Copyright (c) Mark Heath and contributors (NAudio); Copyright (c) Velopack Ltd (Velopack); same MIT terms.
 
 ### sherpa-onnx
 

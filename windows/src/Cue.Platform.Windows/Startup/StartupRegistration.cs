@@ -34,6 +34,18 @@ public sealed class StartupRegistration
         }
     }
 
+    /// <summary>Uninstall: removes the value only when it starts a program inside <paramref name="directory"/>.</summary>
+    public void RemoveIfUnder(string directory)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(directory);
+        using var key = Registry.CurrentUser.OpenSubKey(_keyPath, writable: true);
+        var prefix = Path.TrimEndingDirectorySeparator(directory) + Path.DirectorySeparatorChar;
+        if (key?.GetValue(ValueName) is string value && value.TrimStart('"').StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            key.DeleteValue(ValueName, throwOnMissingValue: false);
+        }
+    }
+
     public void SetEnabled(bool enabled)
     {
         using var key = Registry.CurrentUser.CreateSubKey(_keyPath);

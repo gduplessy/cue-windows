@@ -5,12 +5,12 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
-using System.Reflection;
 using System.Security;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Cue.App.Readiness;
 using Cue.App.Services;
+using Cue.App.Updates;
 using Cue.Core.Agents.Orchestrator;
 using Cue.Core.Logging;
 using Cue.Core.Memory;
@@ -47,8 +47,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         ReadinessService readiness,
         ModelManager models,
         SherpaTranscriptionEngine engine,
+        UpdateViewModel updates,
         CueLogger log)
     {
+        Updates = updates;
         _store = store;
         _windows = windows;
         _orchestrator = orchestrator;
@@ -180,11 +182,11 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     public string PostCallSyncPrompt { get => S.PostCallSyncPrompt; set => Update(s => s with { PostCallSyncPrompt = value }); }
 
-    // MARK: - Updates (installer and update checks are plan 024)
+    // MARK: - Updates
 
-    public static string VersionText =>
-        "Cue v" + (typeof(SettingsViewModel).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
-            .InformationalVersion.Split('+')[0] ?? "0.0.0");
+    public static string VersionText => "Cue v" + UpdateIdentity.Version;
+
+    public UpdateViewModel Updates { get; }
 
     public bool AutoCheckForUpdates { get => S.AutoCheckForUpdates; set => Update(s => s with { AutoCheckForUpdates = value }); }
 

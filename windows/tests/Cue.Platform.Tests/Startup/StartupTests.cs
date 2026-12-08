@@ -27,6 +27,19 @@ public sealed class StartupTests : IDisposable
     }
 
     [Fact]
+    public void UninstallRemovesOnlyAValueInsideTheInstallFolder()
+    {
+        var registration = new StartupRegistration(@"C:\Users\a\AppData\Local\CueWindows\current\Cue.App.exe", _scratchKey);
+        registration.SetEnabled(true);
+
+        registration.RemoveIfUnder(@"C:\Users\a\AppData\Local\Cue");
+        Assert.True(registration.IsEnabled);
+
+        registration.RemoveIfUnder(@"C:\Users\a\AppData\Local\CueWindows\");
+        Assert.False(registration.IsEnabled);
+    }
+
+    [Fact]
     public void SecondAcquireSignalsTheFirst()
     {
         var name = @"Local\Cue.Tests." + Guid.NewGuid().ToString("N");

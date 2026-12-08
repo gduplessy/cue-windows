@@ -20,6 +20,8 @@ public sealed record TrayCommands(
     Action OpenLogsFolder,
     Action OpenSettings,
     Action CheckForUpdates,
+    Func<string?> AvailableUpdate,
+    Action About,
     Action Quit);
 
 public sealed class TrayIcon : INotifier, IDisposable
@@ -115,7 +117,8 @@ public sealed class TrayIcon : INotifier, IDisposable
         Add("Open Diagnostic Log (cue.log)", commands.OpenLog);
         Add("Open Logs & Traces Folder", commands.OpenLogsFolder);
         Add("Settings…", commands.OpenSettings);
-        Add("Check for Updates…", commands.CheckForUpdates);
+        Add(commands.AvailableUpdate() ?? "Check for Updates…", commands.CheckForUpdates);
+        Add("About Cue", commands.About);
         _menu.Items.Add(new Separator());
         Add("Quit Cue", commands.Quit);
     }

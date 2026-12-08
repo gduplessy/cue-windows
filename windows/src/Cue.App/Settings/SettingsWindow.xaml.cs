@@ -5,6 +5,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using Cue.App.About;
 using Cue.App.Services;
 using Microsoft.Win32;
 
@@ -12,8 +13,6 @@ namespace Cue.App.Settings;
 
 public partial class SettingsWindow : Window
 {
-    public const string ReleasesPage = "https://github.com/gduplessy/cue-windows/releases";
-
     private readonly SettingsViewModel _model;
 
     public SettingsWindow(SettingsViewModel model)
@@ -43,7 +42,7 @@ public partial class SettingsWindow : Window
 
     private void OnShowReadiness(object sender, RoutedEventArgs e) => ShowReadiness();
 
-    private void OnOpenReleases(object sender, RoutedEventArgs e) => ShellOpener.OpenAddress(ReleasesPage);
+    private void OnAbout(object sender, RoutedEventArgs e) => new AboutWindow { Owner = this }.ShowDialog();
 
     private void OnOpenNotices(object sender, RoutedEventArgs e) =>
         ShellOpener.OpenDocument(Path.Combine(AppContext.BaseDirectory, "THIRD_PARTY_NOTICES.md"));

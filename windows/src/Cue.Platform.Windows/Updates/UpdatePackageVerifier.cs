@@ -17,8 +17,14 @@ public sealed class UpdatePackageVerifier(AuthenticodeVerifier authenticode, Sig
     private const string MainAssembly = "Cue.App.dll";
 
     /// <summary>
+    /// Publishers whose own signature ships inside Cue (the .NET runtime and CommunityToolkit.Mvvm). A new
+    /// dependency signed by anyone else fails the release workflow's package check.
+    /// </summary>
+    private static readonly string[] DependencyPublishers = ["Microsoft Corporation", "Community Toolkit (.NET Foundation)"];
+
+    /// <summary>
     /// Every <c>.exe</c>, <c>.dll</c> and anything else that starts like a program needs a valid signature: by the
-    /// pinned publisher, or by Microsoft for files that are not Cue's own. The signed <c>Cue.App.dll</c> must carry
+    /// pinned publisher, or by a known dependency publisher for files that are not Cue's own. The signed <c>Cue.App.dll</c> must carry
     /// <paramref name="expectedVersion"/>, so an older signed package cannot be offered as a new release.
     /// </summary>
     /// <exception cref="ReleaseUpdaterError">The package must not be installed.</exception>
@@ -92,7 +98,7 @@ public sealed class UpdatePackageVerifier(AuthenticodeVerifier authenticode, Sig
         // Squirrel.exe is Velopack's updater, which the next update runs; it must be ours too.
         var ours = fileName.StartsWith("Cue", StringComparison.OrdinalIgnoreCase)
             || fileName.Equals("Squirrel.exe", StringComparison.OrdinalIgnoreCase);
-        if (!ours && signature.Organization == "Microsoft Corporation")
+        if (!ours && DependencyPublishers.Contains(signature.Organization, StringComparer.Ordinal))
         {
             return;
         }

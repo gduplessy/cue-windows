@@ -32,7 +32,7 @@ before starting, honor its STOP conditions, and update your row when done.
 | 021 | App shell: tray, hotkeys, Settings, System Readiness | 4 | P1 | L | 018, 019, 020 | DONE (code, 2026-12-07; solution 430 pass + 6 skipped; verified by running: readiness rows, settings persistence, single instance, show hotkey, session-end exit 0; OPERATOR open: live end-to-end session and export, tray menu clicks, call notification, other hotkeys; meeting name from window titles deferred to 022) |
 | 022 | Stealth HUD, cards, link chips, banners | 4 | P1 | L | 003, 021 | TODO |
 | 023 | Sign in with Google + Google Calendar provider | 5 | P1 | M | 011, 019, 021 | TODO |
-| 024 | Packaging, signing, releases, auto-update | 6 | P2 | M | 014, 021 | TODO |
+| 024 | Packaging, signing, releases, auto-update | 6 | P2 | M | 014, 021 | DONE (code, 2026-12-07; **signing BLOCKED**: Azure Trusted Signing not provisioned, `SignerPin.Current` null, so no in-app install yet; 2 of 2 Swift updater tests pass; local unsigned install, `Update.exe` update + rollback and uninstall verified; package id `CueWindows`, not `Cue` (data folder); OPERATOR open: workflow never run on GitHub, signed in-app update, arm64; see `windows/RELEASING.md`) |
 | 025 | Security hardening, soak, parity QA | 7 | P2 | M | 022, 023, 024 | TODO |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)

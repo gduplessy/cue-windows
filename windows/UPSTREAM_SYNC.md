@@ -21,7 +21,7 @@ Status values: `TODO`, `IN PROGRESS`, `DONE`, `SKIPPED` (with reason). Each port
 
 | Swift file | C# file | Plan | Status |
 |---|---|---|---|
-| `Sources/CueApp/CueApp.swift` | `windows/src/Cue.App/{App.xaml.cs,CallController.cs,Shell/TrayIcon.cs,Shell/HotkeyWindow.cs,Composition/**}` | 021 | PARTIAL: lifecycle, tray menu, session commands, detector wiring. Windows: menu key equivalents are global hotkeys; call and auto-end banners are notifications and the HUD is a placeholder status window until 022; update check opens the releases page until 024; the Edit/app main menu has no counterpart |
+| `Sources/CueApp/CueApp.swift` | `windows/src/Cue.App/{App.xaml.cs,CallController.cs,Shell/TrayIcon.cs,Shell/HotkeyWindow.cs,Composition/**}` | 021 | PARTIAL: lifecycle, tray menu, session commands, detector wiring. Windows: menu key equivalents are global hotkeys; call and auto-end banners are notifications and the HUD is a placeholder status window until 022; updates and About are `Updates/**` and `About/**` (plan 024; no tray-icon badge for a pending update, the menu item changes instead); the Edit/app main menu has no counterpart |
 | `Sources/CueApp/DemoScreenshotRenderer.swift` | — | — | TODO |
 | `Sources/CueApp/HUD/HUDDossierCardView.swift` | — | — | TODO |
 | `Sources/CueApp/HUD/HUDHeaderView.swift` | — | — | TODO |
@@ -34,7 +34,7 @@ Status values: `TODO`, `IN PROGRESS`, `DONE`, `SKIPPED` (with reason). Each port
 | `Sources/CueApp/HUD/HUDView.swift` | — | — | TODO |
 | `Sources/CueApp/HUDPanel.swift` | — | — | TODO |
 | `Sources/CueApp/LinkChipsView.swift` | — | — | TODO |
-| `Sources/CueApp/SettingsView.swift` | `windows/src/Cue.App/Settings/**`, `windows/src/Cue.App/Readiness/ReadinessService.cs` | 021 | DONE (note: `useAppleCalendar` relabelled "Calendar context"; on-device extractor shown disabled; readiness is its own tab; Windows-only settings live in `windows-settings.json`; update status controls wait for 024) |
+| `Sources/CueApp/SettingsView.swift` | `windows/src/Cue.App/Settings/**`, `windows/src/Cue.App/Readiness/ReadinessService.cs` | 021 | DONE (note: `useAppleCalendar` relabelled "Calendar context"; on-device extractor shown disabled; readiness is its own tab; Windows-only settings live in `windows-settings.json`; update controls bind to `Updates/UpdateViewModel.cs`) |
 | `Sources/CueApp/VisualCardView.swift` | — | — | TODO |
 | `Sources/CueCore/Agents/AgentBackend.swift` | `windows/src/Cue.Core/Agents/{AgentBackend,CliEnvironment,SubprocessRunner}.cs`, `windows/src/Cue.Platform.Windows/Processes/**` | 010, 018 | DONE. `CLIEnvironment`: PORTED + Windows additions: env scrub, hidden-flag probes (`enrichedEnvironment` not ported; lookup is `ICliLocator`). `SubprocessRunner` runs over `IProcessLauncher` (one kill-on-close Job Object per CLI); `ManagedPipeHandle` has no counterpart. Adds `AgentBackendError.TurnFailed`. OPEN: behaviour with Git for Windows genuinely uninstalled unverified (plan 025); npm shims that target a `.exe` instead of a JS entry are not unwrapped |
 | `Sources/CueCore/Agents/Claude/ClaudeCLIBackend.swift` | `windows/src/Cue.Core/Agents/Claude/ClaudeCLIBackend.cs` | 018 | DONE (note: prompts off argv, env scrub, `is_error` results throw `TurnFailed`) |
@@ -77,7 +77,7 @@ Status values: `TODO`, `IN PROGRESS`, `DONE`, `SKIPPED` (with reason). Each port
 | `Sources/CueCore/Transcription/AppleSpeechEngine.swift` | `windows/src/Cue.Speech/SherpaTranscriptionEngine.cs` | 020 | REPLACED (sherpa-onnx; same channel, partial/final, live-vocabulary and stop semantics) |
 | `Sources/CueCore/Transcription/TranscriptCleaner.swift` | `windows/src/Cue.Core/Transcription/TranscriptCleaner.cs` | 008 | DONE (note: NFC + `ToLowerInvariant`, as Swift; Swift full case mapping vs .NET simple case mapping differs only for rare characters) |
 | `Sources/CueCore/Transcription/TranscriptionEngine.swift` | `windows/src/Cue.Core/Transcription/TranscriptionEngine.cs` | 015 | REPLACED (Windows impl; note: `ITranscriptionEngine` contract over `ChannelReader<AudioFrame>`) |
-| `Sources/CueCore/Updates/ReleaseUpdater.swift` | `windows/src/Cue.Core/Updates/ReleaseVersioning.cs` | 014, 024 | PARTIAL: `SemanticVersion`, `GitHubReleaseInfo`, `UpdateState`, `ReleaseUpdaterError`, `parseRelease` (adds `assetPattern`), `isTrustedDownloadURL`, `parseSHA256Checksums`, `sha256Hex`. Not ported: checking, download, install, codesign and bundle swap (plan 024) |
+| `Sources/CueCore/Updates/ReleaseUpdater.swift` | `windows/src/Cue.Core/Updates/{ReleaseVersioning,ReleaseUpdater}.cs`, `windows/src/Cue.Platform.Windows/Updates/**`, `windows/src/Cue.App/Updates/**` | 014, 024 | DONE (note: repository is the port's own, tags are `win-v*`; redirects followed by hand; `SHA256SUMS.txt` mandatory; codesign + TeamIdentifier -> WinVerifyTrust on every program file + `SignerPin` (null until signing exists, so no in-app install yet); bundle swap -> Velopack; redirect rules and download live in `ReleaseUpdater.cs`) |
 
 ## Call detection: manual verification (plan 017)
 

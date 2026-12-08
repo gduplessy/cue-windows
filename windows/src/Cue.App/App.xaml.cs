@@ -5,10 +5,12 @@ using System.ComponentModel;
 using System.IO;
 using System.Windows;
 using System.Windows.Threading;
+using Cue.App.About;
 using Cue.App.Composition;
 using Cue.App.Services;
 using Cue.App.Settings;
 using Cue.App.Shell;
+using Cue.App.Updates;
 using Cue.Core.Agents;
 using Cue.Core.Agents.Orchestrator;
 using Cue.Core.Audio;
@@ -63,7 +65,7 @@ public partial class App : Application, IDisposable
         AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
         log.Info("app", "Starting Cue");
 
-        var services = new ServiceCollection().AddCue(log);
+        var services = new ServiceCollection().AddCue(log).AddCueUpdates(e.Args);
         services.AddSingleton<TrayIcon>();
         services.AddSingleton<INotifier>(p => p.GetRequiredService<TrayIcon>());
         services.AddSingleton<SettingsViewModel>();
@@ -146,7 +148,13 @@ public partial class App : Application, IDisposable
             OpenLog: () => OpenDiagnosticLog(log),
             OpenLogsFolder: () => ShellOpener.OpenFolder(log.LogsDirectoryPath),
             OpenSettings: () => ShowSettings(readiness: false),
-            CheckForUpdates: () => ShellOpener.OpenAddress(SettingsWindow.ReleasesPage),
+            CheckForUpdates: () =>
+            {
+                ShowSettings(readiness: false);
+                services.GetRequiredService<UpdateViewModel>().CheckNowCommand.Execute(null);
+            },
+            AvailableUpdate: () => services.GetRequiredService<UpdateViewModel>().AvailableTitle,
+            About: () => new AboutWindow().Show(),
             Quit: () => Shutdown(0)));
 
         _hotkeys = new HotkeyWindow(OnHotkey);
@@ -165,6 +173,13 @@ public partial class App : Application, IDisposable
         _controller.Start();
         _instance?.Listen(() => Dispatcher.BeginInvoke(ShowHud));
         _ = LoadSpeechAsync(services.GetRequiredService<SherpaTranscriptionEngine>(), log);
+        // Upstream checks only when running as the packaged app.
+        if (VelopackUpdateInstaller.IsInstalled)
+        {
+            _ = services.GetRequiredService<UpdateViewModel>().CheckInBackgroundAsync(
+                () => settings.Settings.AutoCheckForUpdates,
+                title => _tray.Show("Cue", title, () => ShowSettings(readiness: false)));
+        }
 
         if (!windows.Current.FirstRunCompleted)
         {

@@ -124,3 +124,13 @@ This plan is the test plan; new automated tests are added for any bug fixed duri
   needs the owner's approval. The spike harness picked the fp32 Zipformer decoder; the app ships the pinned int8
   decoder and always decodes with `modified_beam_search`, so measure with `SherpaTranscriptionEngine`.
 - Soak: long idle remote audio (digital zeros) must yield no text; check on real hardware too.
+
+## Carry-over from plan 024 (binding)
+
+- Code signing is BLOCKED: `SignerPin.Current` is null and Azure Trusted Signing is not configured, so the parity
+  item "Signed auto-update `win-v1.0.0` → `win-v1.0.1` with rollback" cannot pass until the owner does
+  `windows/RELEASING.md` "One-time setup" and "Pin the signer". Work through its "Operator checks (open)".
+- Never exercised: `.github/workflows/windows-release.yml` on GitHub, signing through vpk (including whether it
+  keeps existing Microsoft signatures), the in-app download-verify-apply-relaunch path, and arm64 on arm64.
+- Security review must also cover the updater: `ReleaseUpdater.cs`, `Cue.Platform.Windows/Updates/**`. Known
+  limits: non-program files in a package are protected by checksum only; rollback is manual (`Update.exe apply`).
