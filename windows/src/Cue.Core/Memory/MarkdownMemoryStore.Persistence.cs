@@ -10,8 +10,9 @@ namespace Cue.Core.Memory;
 
 public sealed partial class MarkdownMemoryStore
 {
-    private const int WriteAttempts = 3;
-    private static readonly TimeSpan WriteRetryDelay = TimeSpan.FromMilliseconds(100);
+    private const int WriteAttempts = 8;
+    private const int FirstRetryDelayMilliseconds = 20;
+    private const int MaxRetryDelayMilliseconds = 400;
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     private void EnsureDirectoriesExist()
@@ -55,8 +56,9 @@ public sealed partial class MarkdownMemoryStore
     /// <summary>
     /// Swift <c>Data.write(to:options: .atomic)</c>. Windows: writes a temp file in the same directory, then swaps it in
     /// with <see cref="File.Replace(string, string, string?, bool)"/> (or <see cref="File.Move(string, string, bool)"/> when
-    /// the target does not exist yet), retrying up to 3 times 100 ms apart on <see cref="IOException"/> so transient
-    /// sharing violations from OneDrive or antivirus scanners do not lose a memory update.
+    /// the target does not exist yet), trying up to 8 times over about 1.4 s with a
+    /// growing delay, so transient sharing violations from OneDrive or antivirus scanners do not lose a memory update.
+    /// The delays differ so that retries do not keep landing on a reader that returns at a fixed rhythm.
     /// </summary>
     internal static void WriteBytesAtomic(string path, byte[] data)
     {
@@ -80,9 +82,9 @@ public sealed partial class MarkdownMemoryStore
                     }
                     return;
                 }
-                catch (IOException) when (attempt < WriteAttempts)
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && attempt < WriteAttempts)
                 {
-                    Thread.Sleep(WriteRetryDelay);
+                    Thread.Sleep(Math.Min(FirstRetryDelayMilliseconds << (attempt - 1), MaxRetryDelayMilliseconds));
                 }
             }
         }

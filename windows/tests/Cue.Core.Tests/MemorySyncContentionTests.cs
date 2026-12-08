@@ -12,6 +12,25 @@ public sealed class MemorySyncContentionTests : IDisposable
     public void Dispose() => Directory.Delete(_vault, recursive: true);
 
     [Fact]
+    public async Task AWriteWaitsOutAReaderThatHoldsTheFileForHalfASecond()
+    {
+        var path = Path.Combine(_vault, "note.md");
+        await File.WriteAllTextAsync(path, "old");
+        var handle = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var release = Task.Run(async () =>
+        {
+            await Task.Delay(500);
+            await handle.DisposeAsync();
+        });
+
+        MarkdownMemoryStore.WriteBytesAtomic(path, "new"u8.ToArray());
+
+        await release;
+        Assert.Equal("new", await File.ReadAllTextAsync(path));
+        Assert.Empty(Directory.GetFiles(_vault, "*.tmp"));
+    }
+
+    [Fact]
     public async Task TwentyUpdatesSurviveAReaderThatHoldsFiles()
     {
         var store = new MarkdownMemoryStore(_vault);
