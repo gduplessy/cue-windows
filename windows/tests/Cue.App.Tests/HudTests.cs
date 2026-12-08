@@ -266,6 +266,9 @@ public sealed class HudTests : IDisposable
                 new DetectedCall("Teams", "ms-teams.exe", 1, cameraActive: true, micActive: true), () => { }, () => { });
             banners.Show("Call notes saved", "Click to open the folder.");
             Sta.Pump();
+            Assert.True(
+                StealthWindow.Bounds(banners.Notice!.Handle).Bottom <= StealthWindow.Bounds(banners.Prompt!.Handle).Y,
+                "Banners overlap.");
 
             AssertRecipe(window);
             AssertRecipe(banners.Prompt!);

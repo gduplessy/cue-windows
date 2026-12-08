@@ -287,7 +287,12 @@ public partial class App : Application, IDisposable
         if (_settingsWindow is null)
         {
             _settingsWindow = new SettingsWindow(_settingsModel!);
-            _settingsWindow.Closed += (_, _) => _settingsWindow = null;
+            _settingsWindow.Closed += (_, _) =>
+            {
+                _settingsWindow = null;
+                // A model or CLI may have been set up there.
+                _hud?.RefreshSetup();
+            };
         }
         if (readiness)
         {

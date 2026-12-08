@@ -163,6 +163,11 @@ internal sealed class BannerController : INotifier, IDisposable
         var window = _prompt ??= Create("banner");
         _promptKind = kind;
         window.Content = content;
+        // A notice already on screen moves up, out of the way.
+        if (_notice is not null)
+        {
+            _notice.Offset = BannerHeight + Gap;
+        }
         Present(window, 0);
     }
 

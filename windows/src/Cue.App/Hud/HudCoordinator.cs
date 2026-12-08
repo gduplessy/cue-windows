@@ -97,10 +97,13 @@ internal sealed class HudCoordinator : IDisposable
         window.ShowWithoutActivating();
         if (!wasVisible)
         {
-            _ = RefreshReadinessAsync();
+            RefreshSetup();
             VisibilityChanged?.Invoke();
         }
     }
+
+    /// <summary>Re-runs System Readiness for the setup card.</summary>
+    public void RefreshSetup() => _ = RefreshReadinessAsync();
 
     public void Hide()
     {
@@ -205,6 +208,10 @@ internal sealed class HudCoordinator : IDisposable
         if (e.PropertyName == nameof(CallOrchestrator.State))
         {
             _ = RefreshMeetingTitleAsync();
+            if (_orchestrator.State == CallSessionState.Idle)
+            {
+                RefreshSetup();
+            }
         }
     }
 
