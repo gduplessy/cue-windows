@@ -17,7 +17,7 @@ public sealed class MemorySyncContentionTests : IDisposable
         var store = new MarkdownMemoryStore(_vault);
         store.EnsureVaultInitialized("Alex", "Founder");
         using var stop = new CancellationTokenSource();
-        var holds = 0;
+        var holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var reader = Task.Run(async () =>
         {
             while (!stop.IsCancellationRequested)
@@ -27,7 +27,7 @@ public sealed class MemorySyncContentionTests : IDisposable
                     try
                     {
                         using var handle = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-                        holds++;
+                        holding.TrySetResult();
                         await Task.Delay(30);
                     }
                     catch (IOException)
@@ -42,6 +42,9 @@ public sealed class MemorySyncContentionTests : IDisposable
             }
         });
 
+        // The updates are quick enough to finish before the reader starts, so wait until it holds a file.
+        await holding.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
         for (var update = 1; update <= 20; update++)
         {
             store.ApplyPatch(new MemoryPatch(entities: new[]
@@ -54,7 +57,6 @@ public sealed class MemorySyncContentionTests : IDisposable
         await stop.CancelAsync();
         await reader;
 
-        Assert.True(holds > 0, "the reader never got a handle");
         var note = File.ReadAllText(Path.Combine(_vault, "orgs", "northwind-health.md"));
         Assert.NotNull(MarkdownMemoryStore.ParseFrontmatter(note).Frontmatter);
         Assert.Contains("Fact number 20", note, StringComparison.Ordinal);
