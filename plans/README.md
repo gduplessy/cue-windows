@@ -35,7 +35,7 @@ before starting, honor its STOP conditions, and update your row when done.
 | 024 | Packaging, signing, releases, auto-update | 6 | P2 | M | 014, 021 | DONE (code, 2026-12-07; **signing BLOCKED**: Azure Trusted Signing not provisioned, `SignerPin.Current` null, so no in-app install yet; 2 of 2 Swift updater tests pass; local unsigned install, `Update.exe` update + rollback and uninstall verified; package id `CueWindows`, not `Cue` (data folder); OPERATOR open: workflow never run on GitHub, signed in-app update, arm64; see `windows/RELEASING.md`) |
 | 025 | Security hardening, soak, parity QA | 7 | P2 | M | 022, 023, 024 | BLOCKED: automated part done (2026-12-07); security FAIL S1 (agent tool access, plan 026, owner decision), S2/S3 (plan 027); echo dips under clock drift (028); one fix (stale system prompt files); reports in `windows/QA/`; OPERATOR checklist in `windows/QA/PARITY_REPORT.md` |
 | 026 | Limit tool access of live agents | 7 | P1 | M | 025 | BLOCKED: owner decision |
-| 027 | Untrusted-data rules and Windows prompt wording | 7 | P1 | S | 025 | TODO |
+| 027 | Untrusted-data rules and Windows prompt wording | 7 | P1 | S | 025 | DONE (2026-12-07; guardrail rule, in-HUD Sync Recap confirmation once per call report, no "Apple Calendar" in prompts; +2 App tests; OPERATOR open: confirmation seen in the running app; no injection attempted; follow-up: `<CALENDAR_EVENT>` closing tag in invite text is not escaped; two intermittent tests seen: `MemorySyncContentionTests`, `CommandLineLimitThrows206`) |
 | 028 | Echo canceller clock drift | 7 | P2 | M | 016, 025 | TODO |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)

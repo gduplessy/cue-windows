@@ -11,8 +11,8 @@ this review rates it high.
 | # | Item | Verdict |
 |---|---|---|
 | S1 | Tool access of the pre-call brief and research agents | **FAIL (high)**: [plan 026](../../plans/026-limit-live-agent-tool-access.md) |
-| S2 | Calendar text treated as data | **FAIL**: [plan 027](../../plans/027-untrusted-data-rules-and-windows-prompt-wording.md) |
-| S3 | Sync Recap (write-capable agent) | **FAIL**: plan 027 |
+| S2 | Calendar text treated as data | FIXED (prompt rule; no injection tested): [plan 027](../../plans/027-untrusted-data-rules-and-windows-prompt-wording.md) |
+| S3 | Sync Recap (write-capable agent) | FIXED (prompt rule and confirmation; no injection tested): plan 027 |
 | S4 | Memory vault path guards | PASS |
 | S5 | Link opening | PASS |
 | S6 | Prompt and transcript text off argv | PASS |
@@ -46,13 +46,20 @@ Recommendation (plan 026, option 1): no shell and no `mcp__*` by default; file r
 picks; shell and named MCP servers as explicit opt-ins. Removing only the shell leaves `Read` + `WebFetch` as an
 exfiltration path, so the folder limit matters. **Nothing was changed.**
 
-## S2. Calendar text (FAIL)
+## S2. Calendar text (FIXED by plan 027)
+
+Update: both guardrails now carry `PromptTemplates.UntrustedDataRule`. This is an instruction to the model, not an
+enforcement. Still open: `FormattedPromptBlock` does not escape a `</CALENDAR_EVENT>` inside invite text, so an invite
+can close the block early. The finding as reviewed follows.
 
 `SafetyGuardrail(readOnly: true)` rule 1 covers `<LIVE_TRANSCRIPT>` only. `CalendarModels.FormattedPromptBlock` puts
 the event title, location, link and up to 600 characters of notes inside `<CALENDAR_EVENT>` with no data-only rule,
 and that block goes to the tools-on brief. Memory (`<CUE_MEMORY>`) does carry such a rule.
 
-## S3. Sync Recap (FAIL)
+## S3. Sync Recap (FIXED by plan 027)
+
+Update: the write guardrail carries the same rule, and the HUD asks for confirmation before the first sync of each call
+report. The agent's tool access is unchanged. The finding as reviewed follows.
 
 `CallOrchestrator.PostCall.cs`: user-clicked, `readOnly: false`, local and cloud MCP, user skills. The agent is told to
 read the saved report, which quotes the call. Its guardrail has no rule that the report is data.
