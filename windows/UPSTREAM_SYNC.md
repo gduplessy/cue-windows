@@ -21,21 +21,21 @@ Status values: `TODO`, `IN PROGRESS`, `DONE`, `SKIPPED` (with reason). Each port
 
 | Swift file | C# file | Plan | Status |
 |---|---|---|---|
-| `Sources/CueApp/CueApp.swift` | `windows/src/Cue.App/{App.xaml.cs,CallController.cs,Shell/TrayIcon.cs,Shell/HotkeyWindow.cs,Composition/**}` | 021 | PARTIAL: lifecycle, tray menu, session commands, detector wiring. Windows: menu key equivalents are global hotkeys; call and auto-end banners are notifications and the HUD is a placeholder status window until 022; update check opens the releases page until 024; the Edit/app main menu has no counterpart |
+| `Sources/CueApp/CueApp.swift` | `windows/src/Cue.App/{App.xaml.cs,CallController.cs,Shell/TrayIcon.cs,Shell/HotkeyWindow.cs,Composition/**,Banners/**}` | 021 | PARTIAL: lifecycle, tray menu, session commands, detector wiring. Windows: menu key equivalents are global hotkeys; call and auto-end banners are stealth windows (`Banners/BannerController.cs`, 022), bottom-right near the tray; update check opens the releases page until 024; the Edit/app main menu has no counterpart |
 | `Sources/CueApp/DemoScreenshotRenderer.swift` | — | — | TODO |
-| `Sources/CueApp/HUD/HUDDossierCardView.swift` | — | — | TODO |
-| `Sources/CueApp/HUD/HUDHeaderView.swift` | — | — | TODO |
-| `Sources/CueApp/HUD/HUDIdleView.swift` | — | — | TODO |
-| `Sources/CueApp/HUD/HUDPostCallView.swift` | — | — | TODO |
-| `Sources/CueApp/HUD/HUDPreemptedQuestionsView.swift` | — | — | TODO |
-| `Sources/CueApp/HUD/HUDTheme.swift` | — | — | TODO |
-| `Sources/CueApp/HUD/HUDTipCardView.swift` | — | — | TODO |
-| `Sources/CueApp/HUD/HUDTranscriptDrawerView.swift` | — | — | TODO |
-| `Sources/CueApp/HUD/HUDView.swift` | — | — | TODO |
-| `Sources/CueApp/HUDPanel.swift` | — | — | TODO |
-| `Sources/CueApp/LinkChipsView.swift` | — | — | TODO |
+| `Sources/CueApp/HUD/HUDDossierCardView.swift` | `windows/src/Cue.App/Hud/HudTipCardView.cs` | 022 | DONE (one card layout shared with tip cards) |
+| `Sources/CueApp/HUD/HUDHeaderView.swift` | `windows/src/Cue.App/Hud/HudHeaderView.cs` | 022 | DONE (Stealth button reflects the affinity readback) |
+| `Sources/CueApp/HUD/HUDIdleView.swift` | `windows/src/Cue.App/Hud/HudIdleView.cs` | 022 | DONE (setup card from System Readiness) |
+| `Sources/CueApp/HUD/HUDPostCallView.swift` | `windows/src/Cue.App/Hud/HudPostCallView.cs` | 022 | DONE |
+| `Sources/CueApp/HUD/HUDPreemptedQuestionsView.swift` | `windows/src/Cue.App/Hud/HudPreemptedQuestionsView.cs` | 022 | DONE |
+| `Sources/CueApp/HUD/HUDTheme.swift` | `windows/src/Cue.App/Theme/{HudTheme.xaml,HudTheme.cs}`, `windows/src/Cue.App/Hud/{HudUi.cs,HudFormat.cs}` | 022 | DONE (no tooltips: popups escape Stealth) |
+| `Sources/CueApp/HUD/HUDTipCardView.swift` | `windows/src/Cue.App/Hud/{HudTipCardView.cs,HudStrips.cs}` | 022 | DONE |
+| `Sources/CueApp/HUD/HUDTranscriptDrawerView.swift` | `windows/src/Cue.App/Hud/HudTranscriptDrawerView.cs` | 022 | DONE (lines not selectable) |
+| `Sources/CueApp/HUD/HUDView.swift` | `windows/src/Cue.App/Hud/{HudView.cs,HudCoordinator.cs,HudStrips.cs,HudSlot.cs}` | 022 | DONE |
+| `Sources/CueApp/HUDPanel.swift` | `windows/src/Cue.App/Hud/{HudWindow.cs,StealthHostWindow.cs,HudPlacementStore.cs}`, `windows/src/Cue.Platform.Windows/Windowing/**` | 022 | DONE (header drag; position saved per monitor arrangement; not resizable) |
+| `Sources/CueApp/LinkChipsView.swift` | `windows/src/Cue.App/Hud/LinkChipsView.cs`, `windows/src/Cue.Platform.Windows/Shell/LinkLauncher.cs` | 022 | DONE (no Option-click; opens web and mail, reveals files, copies the rest) |
 | `Sources/CueApp/SettingsView.swift` | `windows/src/Cue.App/Settings/**`, `windows/src/Cue.App/Readiness/ReadinessService.cs` | 021 | DONE (note: `useAppleCalendar` relabelled "Calendar context"; on-device extractor shown disabled; readiness is its own tab; Windows-only settings live in `windows-settings.json`; update status controls wait for 024) |
-| `Sources/CueApp/VisualCardView.swift` | — | — | TODO |
+| `Sources/CueApp/VisualCardView.swift` | `windows/src/Cue.App/Hud/VisualCardView.cs` | 022 | DONE (LiveCharts2; no chart tooltips) |
 | `Sources/CueCore/Agents/AgentBackend.swift` | `windows/src/Cue.Core/Agents/{AgentBackend,CliEnvironment,SubprocessRunner}.cs`, `windows/src/Cue.Platform.Windows/Processes/**` | 010, 018 | DONE. `CLIEnvironment`: PORTED + Windows additions: env scrub, hidden-flag probes (`enrichedEnvironment` not ported; lookup is `ICliLocator`). `SubprocessRunner` runs over `IProcessLauncher` (one kill-on-close Job Object per CLI); `ManagedPipeHandle` has no counterpart. Adds `AgentBackendError.TurnFailed`. OPEN: behaviour with Git for Windows genuinely uninstalled unverified (plan 025); npm shims that target a `.exe` instead of a JS entry are not unwrapped |
 | `Sources/CueCore/Agents/Claude/ClaudeCLIBackend.swift` | `windows/src/Cue.Core/Agents/Claude/ClaudeCLIBackend.cs` | 018 | DONE (note: prompts off argv, env scrub, `is_error` results throw `TurnFailed`) |
 | `Sources/CueCore/Agents/Claude/ClaudeCLILaunchSpec.swift` | `windows/src/Cue.Core/Agents/Claude/ClaudeCLILaunchSpec.cs` | 010 | DONE (byte-for-byte argv; Windows prompt delivery is the separate adapter `windows/src/Cue.Core/Agents/WindowsPromptDelivery.cs`: system prompts to `--system-prompt-file`/`--append-system-prompt-file`, one-shot prompt to stream-json stdin, `PowerShell` after `Bash`. Any new free-text flag upstream needs a rule there) |

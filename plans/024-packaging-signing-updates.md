@@ -141,3 +141,10 @@ Signer verification tests, 2 ported updater tests, manual install → update `wi
   that path stable across updates (or rewrite the value) and delete it on uninstall.
 - `THIRD_PARTY_NOTICES.md` is copied next to the executable; keep it in the package. NAudio is not listed in it.
 - `--data-root <dir>` is a QA switch that redirects settings, logs, models and notes.
+
+## Carry-over from plan 022 (binding)
+
+- Plan 022 added native libraries to `Cue.App` (`libSkiaSharp.dll`, `libHarfBuzzSharp.dll`, `glfw3.dll` for each RID
+  the packages carry). Publish and sign only what win-x64 needs, check that a published build draws a chart card, and
+  ship the Skia, HarfBuzz and GLFW license files (`windows/THIRD_PARTY_NOTICES.md`).
+

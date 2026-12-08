@@ -124,3 +124,20 @@ This plan is the test plan; new automated tests are added for any bug fixed duri
   needs the owner's approval. The spike harness picked the fp32 Zipformer decoder; the app ships the pinned int8
   decoder and always decodes with `modified_beam_search`, so measure with `SherpaTranscriptionEngine`.
 - Soak: long idle remote audio (digital zeros) must yield no text; check on real hardware too.
+
+## Carry-over from plan 022 (binding)
+
+- Run the "Plan 022 operator checks" table in `plans/README.md`. A HUD visible in any app with Stealth on and
+  readback `0x11` is a release blocker: stop and report.
+- Popups are separate windows that display affinity does not cover. The HUD and banners create none; keep it so in
+  any change (no `ToolTip`, `ContextMenu`, `ComboBox`, chart tooltips). Check with a screen capture, not by reading code.
+- Not covered by Stealth, by design of 022: the Settings window, the tray menu and its tooltip, and the text-service
+  windows Windows may show while typing in the Ask box (IME candidates, touch keyboard). Decide whether the Stealth
+  copy or the product needs to change.
+- Soak: watch memory and CPU with a long transcript and many card updates (sections are rebuilt when their values
+  change, and charts are recreated with their card).
+- Parity gaps against upstream, to accept or fix: HUD is not resizable; transcript text is not selectable; no pulse or
+  hover animations; no per-line copy; meeting title only for sessions started from a detected call with exactly one
+  window title; the auto-end banner replaces a pending call-detected banner without restoring it.
+- `QA`: Debug builds have a tray item "Debug: Inject Demo Cards".
+

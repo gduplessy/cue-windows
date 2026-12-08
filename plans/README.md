@@ -30,7 +30,7 @@ before starting, honor its STOP conditions, and update your row when done.
 | 019 | Port `CallOrchestrator` + headless harness | 2 | P1 | L | 011–015, 017, 018 | DONE (2026-12-07; 21 of 21 ported tests pass + 5 Windows tests; solution 390 pass + 6 skipped; harness exits 0 with stubs, and with real Claude and Codex logins with tools off; no `IQuestionExtractor` on Windows; app wiring in 021 carry-over; OPEN: Codex coach turns ~17-19 s, UPPERCASE transcript recasing, briefing/research with tools on not exercised, CI step not yet run on GitHub) |
 | 020 | Speech engine (sherpa-onnx) + model download | 3 | P1 | M | 005, 015 | DONE (2026-12-07; CI: +24 hermetic Platform tests, solution 344 pass + 4 skipped; Device: 10/10 model tests pass on Win 11 Pro 26100 (two-channel RTF 0.14-0.23 default, 0.36-0.41 high accuracy); real-call gate: pending operator recordings; dithers input (beam search hallucinates on digital zeros); seams for 019, 021, 024, 025; OPEN: non-ASCII model path needs the 021 manifest; spike numbers used the fp32 decoder, plan pins int8) |
 | 021 | App shell: tray, hotkeys, Settings, System Readiness | 4 | P1 | L | 018, 019, 020 | DONE (code, 2026-12-07; solution 430 pass + 6 skipped; verified by running: readiness rows, settings persistence, single instance, show hotkey, session-end exit 0; OPERATOR open: live end-to-end session and export, tray menu clicks, call notification, other hotkeys; meeting name from window titles deferred to 022) |
-| 022 | Stealth HUD, cards, link chips, banners | 4 | P1 | L | 003, 021 | TODO |
+| 022 | Stealth HUD, cards, link chips, banners | 4 | P1 | L | 003, 021 | DONE (code, 2026-12-07; solution 485 pass + 6 skipped; Device: capture test Hidden in GDI + WGC with Stealth on, Visible with it off (build 26100, readback 0x11), HUD/banner window test passes; launch smoke: HUD up with 0x11 without taking focus; OPERATOR open: manual Step 1 checks and per-app share checks (table below)) |
 | 023 | Sign in with Google + Google Calendar provider | 5 | P1 | M | 011, 019, 021 | TODO |
 | 024 | Packaging, signing, releases, auto-update | 6 | P2 | M | 014, 021 | TODO |
 | 025 | Security hardening, soak, parity QA | 7 | P2 | M | 022, 023, 024 | TODO |
@@ -51,6 +51,26 @@ The automated parts of every spike passed. These manual checks are still open. E
 | 003 | HUD hidden in Zoom, Teams, Meet (Chrome and Edge), Slack, Discord, OBS, RDP; stays above a PowerPoint slideshow | 022 | `StealthSpike/FINDINGS.md` "OPERATOR repro steps" R1–R4 |
 | 005 | WER and name recall on 3 real calls (≥5 min each) recorded with the spike 002 tool | 020 (default model choice) | `SttSpike/FINDINGS.md` "OPERATOR: real-call validation" |
 | 006 | Teams, Zoom, Meet (Chrome and Edge), Slack, Discord calls; dictation and Sound Recorder denylist; Zoom waiting room | 017 | `DetectionSpike/FINDINGS.md` "Scenarios" |
+### Plan 022 operator checks (production HUD)
+
+Run with Stealth ON, then OFF as a control. None of these has been run.
+
+| Check | Status |
+|---|---|
+| Win+Shift+S region snip over the HUD and a banner shows what is behind, no black box | UNVERIFIED |
+| Typing in another app continues while clicking the HUD body and header buttons; drag by the header | UNVERIFIED |
+| HUD and banners absent from Alt+Tab and the taskbar | UNVERIFIED |
+| Ask box: click, type, Enter; the previous app is foreground again; Escape does the same | UNVERIFIED |
+| Zoom whole-screen share, each capture mode (R1) | UNVERIFIED |
+| Teams (new) screen share (R1) | UNVERIFIED |
+| Google Meet in Chrome and in Edge, entire screen (R1) | UNVERIFIED |
+| Slack huddle and Discord Go Live (R1) | UNVERIFIED |
+| OBS Display Capture, WGC and DXGI methods (R2) | UNVERIFIED |
+| RDP: HUD inside the session, and on the console seen from the client (R3) | UNVERIFIED |
+| PowerPoint slideshow: HUD stays above, clicking it keeps slideshow keyboard focus (R4) | UNVERIFIED |
+| Monitor unplug and DPI change move the HUD back on screen | UNVERIFIED |
+| Real call: detected banner, auto-end banner with HUD hidden, notes-saved banner, headset hands-free hint, meeting title in the header | UNVERIFIED |
+
 ## Milestones (what you can see working after each group)
 
 - **After 001–006**: green CI on an empty solution; written go/no-go for every risky Windows API (`windows/spikes/*/FINDINGS.md`).
