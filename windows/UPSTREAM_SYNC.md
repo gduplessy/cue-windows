@@ -15,6 +15,10 @@ Never add `maccman/cue` as a push remote. Fetch it by URL only, for the diff:
 3. Port each delta into the matching C# file and port or update the matching tests.
 4. Update the rows below, then set "Last ported upstream commit" to the new upstream SHA.
 
+## README
+
+`README.md` is the Windows fork's own. Upstream's README is kept in `README.macos.md` (with a short note on top). When upstream changes its README, apply the change to `README.macos.md` and keep our `README.md`.
+
 ## Files
 
 Status values: `TODO`, `IN PROGRESS`, `DONE`, `SKIPPED` (with reason). Each porting plan fills in the C# file and sets Status.
