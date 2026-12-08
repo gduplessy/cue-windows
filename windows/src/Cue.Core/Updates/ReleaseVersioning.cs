@@ -1,6 +1,6 @@
 // Ported from Sources/CueCore/Updates/ReleaseUpdater.swift @ upstream 3c93cab
-// PARTIAL: the pure parts only (versions, models, errors, release/checksum parsing and verification).
-// Update checking, download and install are Windows-specific and belong to plan 024.
+// The pure parts: versions, models, errors, release/checksum parsing and verification. Checking and downloading
+// are in ReleaseUpdater.cs (plan 024); installing is Windows-specific (Cue.App/Updates).
 
 using System.Globalization;
 using System.IO.Enumeration;
@@ -301,13 +301,9 @@ public abstract class ReleaseUpdaterError : Exception
 
 // MARK: - ReleaseUpdater
 
-/// <summary>GitHub Releases parsing and verification helpers. Plan 024 adds the updater itself to this class.</summary>
+/// <summary>GitHub Releases parsing and verification helpers; the updater itself is in ReleaseUpdater.cs.</summary>
 public sealed partial class ReleaseUpdater
 {
-    private ReleaseUpdater()
-    {
-    }
-
     public static IReadOnlySet<string> TrustedDownloadHosts { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
         "github.com",
@@ -315,6 +311,8 @@ public sealed partial class ReleaseUpdater
         "release-assets.githubusercontent.com",
         "codeload.github.com",
     };
+
+    public const string WindowsTagPrefix = "win-";
 
     // MARK: - Pure Testable Static Helpers
 
@@ -348,7 +346,9 @@ public sealed partial class ReleaseUpdater
             throw new ReleaseUpdaterError.DraftOrPrereleaseIgnored();
         }
 
-        var version = SemanticVersion.From(tagName) ?? throw new ReleaseUpdaterError.InvalidVersionTag(tagName);
+        // Windows: releases are tagged "win-v1.2.3" so they never trigger the macOS workflow.
+        var versionText = tagName.StartsWith(WindowsTagPrefix, StringComparison.Ordinal) ? tagName[WindowsTagPrefix.Length..] : tagName;
+        var version = SemanticVersion.From(versionText) ?? throw new ReleaseUpdaterError.InvalidVersionTag(tagName);
         if (version.IsPrerelease)
         {
             throw new ReleaseUpdaterError.DraftOrPrereleaseIgnored();

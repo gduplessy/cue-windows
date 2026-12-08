@@ -18,6 +18,8 @@ public sealed record TrayCommands(
     Action OpenLogsFolder,
     Action OpenSettings,
     Action CheckForUpdates,
+    Func<string?> AvailableUpdate,
+    Action About,
     Action Quit)
 {
     /// <summary>Debug builds only: fills the HUD with sample cards.</summary>
@@ -100,7 +102,8 @@ public sealed class TrayIcon : IDisposable
         Add("Open Diagnostic Log (cue.log)", commands.OpenLog);
         Add("Open Logs & Traces Folder", commands.OpenLogsFolder);
         Add("Settings…", commands.OpenSettings);
-        Add("Check for Updates…", commands.CheckForUpdates);
+        Add(commands.AvailableUpdate() ?? "Check for Updates…", commands.CheckForUpdates);
+        Add("About Cue", commands.About);
         if (commands.InjectDemoCards is { } inject)
         {
             Add("Debug: Inject Demo Cards", inject);

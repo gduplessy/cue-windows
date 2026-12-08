@@ -15,6 +15,7 @@
 
   <ItemGroup>
     <AdditionalFiles Include="Processes\NativeMethods.txt" />
+    <AdditionalFiles Include="Updates\NativeMethods.txt" />
     <InternalsVisibleTo Include="Cue.Platform.Tests" />
     <ProjectReference Include="..\Cue.Core\Cue.Core.csproj" />
   </ItemGroup>

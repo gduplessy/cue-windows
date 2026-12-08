@@ -28,6 +28,7 @@ Tests that need real audio devices are tagged `[Trait("Category","Device")]` and
 - `src/Cue.App`: WPF app (tray, HUD, settings)
 - `tests/`: xUnit tests (`Cue.Core.Tests`, `Cue.Platform.Tests`)
 - `spikes/`: Phase 0 experiments, isolated from the shared build settings and not part of `Cue.sln`
+- `RELEASING.md`: how Windows releases are built, signed and updated
 - `UPSTREAM_SYNC.md`: upstream port ledger; `THIRD_PARTY_NOTICES.md`: licenses
 
 Design and plans: `docs/WINDOWS_PORT_PLAN.md` and `plans/README.md`.
