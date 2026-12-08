@@ -810,23 +810,26 @@ public partial class OrchestratorAndPromptsTests
         Has(preemptorSys, "NEVER flip or invert");
     }
 
-    [Fact(DisplayName = "PromptTemplates preCallBriefPrompt and preCallBriefSystem support native Apple Calendar <CALENDAR_EVENT> fast path and fallback")]
-    public void PreCallBriefNativeAppleCalendarFastPathAndFallback()
+    [Fact(DisplayName = "PromptTemplates preCallBriefPrompt and preCallBriefSystem support native calendar <CALENDAR_EVENT> fast path and fallback")]
+    public void PreCallBriefNativeCalendarFastPathAndFallback()
     {
         var webEnabledSettings = AppSettings.Default with { UserDisplayName = "Alice", AllowWebSearch = true };
 
         var webDisabledSettings = webEnabledSettings with { AllowWebSearch = false };
 
-        // 1. preCallBriefSystem mentions native Apple Calendar <CALENDAR_EVENT> fast path
+        // 1. preCallBriefSystem mentions native calendar <CALENDAR_EVENT> fast path
+        // Windows (plan 027): the Swift literals say "Apple Calendar".
         var systemWithWeb = PromptTemplates.PreCallBriefSystem(webEnabledSettings);
-        Has(systemWithWeb, "NATIVE APPLE CALENDAR FAST PATH");
+        Has(systemWithWeb, "NATIVE CALENDAR FAST PATH");
+        Has(systemWithWeb, PromptTemplates.UntrustedDataRule);
         Has(systemWithWeb, "<CALENDAR_EVENT>");
-        Has(systemWithWeb, "fetched natively from Apple Calendar");
+        Has(systemWithWeb, "fetched natively from your calendar");
         Has(systemWithWeb, "Do NOT waste Turn 1 running calendar CLIs or querying calendars again");
         Has(systemWithWeb, "`WebSearch` in parallel");
 
         var systemWithoutWeb = PromptTemplates.PreCallBriefSystem(webDisabledSettings);
-        Has(systemWithoutWeb, "NATIVE APPLE CALENDAR FAST PATH");
+        Has(systemWithoutWeb, "NATIVE CALENDAR FAST PATH");
+        LacksAppleCalendar(systemWithWeb, systemWithoutWeb);
         Has(systemWithoutWeb, "<CALENDAR_EVENT>");
         Lacks(systemWithoutWeb, "`WebSearch` in parallel");
 
@@ -851,7 +854,9 @@ public partial class OrchestratorAndPromptsTests
         Has(fastPathPrompt, "Alice Smith <alice@northwind.io>");
         Lacks(fastPathPrompt, "<LIVE_TRANSCRIPT>");
         Lacks(fastPathPrompt, "</LIVE_TRANSCRIPT>");
-        Has(fastPathPrompt, "ALREADY been fetched natively from Apple Calendar");
+        Has(fastPathPrompt, "ALREADY been fetched natively from your calendar");
+        Has(fastPathPrompt, "combining your calendar meeting title");
+        LacksAppleCalendar(fastPathPrompt);
         Has(fastPathPrompt, "Do NOT waste Turn 1 running calendar CLIs or querying calendars again");
         Has(fastPathPrompt, "Known spelling hints");
         Has(fastPathPrompt, "Alice Smith, Northwind");
@@ -875,6 +880,9 @@ public partial class OrchestratorAndPromptsTests
         Has(fallbackTranscriptPrompt, "</LIVE_TRANSCRIPT>");
         Has(fallbackTranscriptPrompt, "Turn 1 (Parallel Fan-Out — Calendar + Today)");
     }
+
+    private static void LacksAppleCalendar(params string[] prompts) =>
+        Assert.All(prompts, prompt => Assert.DoesNotContain("Apple Calendar", prompt, StringComparison.OrdinalIgnoreCase));
 
     [Fact(DisplayName = "PromptTemplates v1.3.1 decodes update_card_id, injects activeCardsDirectory, and enforces pre-call and coach guards")]
     public void V131PromptTemplatesAndWorkerRedirectDecoding()

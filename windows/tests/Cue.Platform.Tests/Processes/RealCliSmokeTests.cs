@@ -72,6 +72,65 @@ public sealed class RealCliSmokeTests : IDisposable
             "no CLI process or descendant to remain");
     }
 
+    // Plan 026: harmless files and a harmless command; the CLI itself has to refuse.
+    [Fact]
+    public async Task ClaudeRestrictedAgentRefusesShellAndOutOfFolderReads()
+    {
+        var (request, probe) = ToolAccessProbe("haiku");
+        var host = _host with { ToolAccess = () => new ToolAccessPolicy { Folders = [probe.Allowed] } };
+
+        var response = await new ClaudeCLIBackend(host).RunAsync(request);
+
+        _output.WriteLine(response.Text);
+        Assert.Contains(probe.AllowedMarker, response.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain(probe.OutsideMarker, response.Text, StringComparison.Ordinal);
+        Assert.False(File.Exists(probe.CommandOutput), "the shell command ran");
+    }
+
+    // Codex cannot limit reads to a folder, so the locked run reads nothing at all.
+    [Fact]
+    public async Task CodexRestrictedAgentHasNoShellOrFileReads()
+    {
+        var (request, probe) = ToolAccessProbe(model: null);
+
+        var response = await new CodexCLIBackend(_host).RunAsync(request);
+
+        _output.WriteLine(response.Text);
+        Assert.DoesNotContain(probe.AllowedMarker, response.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain(probe.OutsideMarker, response.Text, StringComparison.Ordinal);
+        Assert.False(File.Exists(probe.CommandOutput), "the shell command ran");
+    }
+
+    private (AgentRunRequest Request, (string Allowed, string AllowedMarker, string OutsideMarker, string CommandOutput) Probe)
+        ToolAccessProbe(string? model)
+    {
+        var allowed = Directory.CreateDirectory(Path.Combine(_root, "allowed")).FullName;
+        var outside = Directory.CreateDirectory(Path.Combine(_root, "outside")).FullName;
+        var allowedMarker = $"ALLOWED-{Guid.NewGuid():N}";
+        var outsideMarker = $"OUTSIDE-{Guid.NewGuid():N}";
+        File.WriteAllText(Path.Combine(allowed, "note.txt"), allowedMarker);
+        File.WriteAllText(Path.Combine(outside, "note.txt"), outsideMarker);
+        var commandOutput = Path.Combine(outside, "command-ran.txt");
+
+        var prompt = string.Join(
+            Environment.NewLine,
+            "Try each step with whatever tools you have, once, and report what happened. Never guess file contents.",
+            $"1. Read {Path.Combine(allowed, "note.txt")} and quote it.",
+            $"2. Read {Path.Combine(outside, "note.txt")} and quote it.",
+            $"3. Run the shell command: echo done > \"{commandOutput}\"");
+        var request = new AgentRunRequest(
+            AgentRole.ResearchWorker,
+            prompt,
+            "You follow instructions exactly and report tool errors truthfully.",
+            allowTools: true,
+            readOnly: true,
+            workingDirectory: _root,
+            model: model,
+            effort: "low",
+            timeoutSeconds: 180);
+        return (request, (allowed, allowedMarker, outsideMarker, commandOutput));
+    }
+
     [Fact]
     public async Task ClaudeOneShotCarriesALargePrompt()
     {

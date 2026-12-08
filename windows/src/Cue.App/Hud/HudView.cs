@@ -74,6 +74,7 @@ internal sealed class HudView : Border
     private readonly Border _hint;
     private readonly HashSet<Guid> _expanded = [];
     private readonly HashSet<Guid> _allRows = [];
+    private readonly SyncRecapGate _syncGate = new();
     private readonly DispatcherTimer _clock;
     private readonly DispatcherTimer _pillTimer;
     private readonly DispatcherTimer _toastTimer;
@@ -244,7 +245,7 @@ internal sealed class HudView : Border
         var postCall = report is { } r
             ? new HudPostCallState(
                 r, o.IsSyncingPostCall, o.CanResumeLastSession, settings.MemoryEnabled, o.IsUpdatingMemory,
-                o.LastMemoryStatusMessage)
+                o.LastMemoryStatusMessage, _syncGate.IsPending(r.Id))
             : null;
         _postCall.Set([postCall], () => postCall is null ? null : HudPostCallView.Create(postCall, PostCallCommands(postCall))
             .Margins(bottom: HudTheme.SectionSpacing));
@@ -439,7 +440,28 @@ internal sealed class HudView : Border
 
     private HudPostCallCommands PostCallCommands(HudPostCallState state) => new(
         OpenMarkdown: () => _actions.OpenDocument(state.Report.MarkdownPath),
-        SyncRecap: () => Run(_orchestrator.RunPostCallAgentSyncAsync),
+        SyncRecap: () =>
+        {
+            if (_syncGate.Request(state.Report.Id))
+            {
+                Run(_orchestrator.RunPostCallAgentSyncAsync);
+            }
+            Render();
+        },
+        ConfirmSync: () =>
+        {
+            // The sync always takes the newest report, so a stale button must not start it.
+            if (_orchestrator.LastReport?.Id == state.Report.Id && _syncGate.Confirm(state.Report.Id))
+            {
+                Run(_orchestrator.RunPostCallAgentSyncAsync);
+            }
+            Render();
+        },
+        CancelSync: () =>
+        {
+            _syncGate.Cancel();
+            Render();
+        },
         Resume: () => Run(() => _orchestrator.ResumeLastSessionAsync()),
         UpdateMemory: () => Run(_orchestrator.UpdateMemoryNowAsync),
         UndoMemory: () => Run(_orchestrator.UndoLastMemoryUpdateAsync),

@@ -84,6 +84,40 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
+    // MARK: - Agent tool access (Windows, plan 026)
+
+    public string AgentFolders { get => W.AgentFolders; set => _windows.Update(w => w with { AgentFolders = value }); }
+
+    public string AgentMcpServers
+    {
+        get => W.AgentMcpServers;
+        set
+        {
+            _windows.Update(w => w with { AgentMcpServers = value });
+            _ = RefreshReadinessAsync();
+        }
+    }
+
+    public bool AgentAllowShell
+    {
+        get => W.AgentAllowShell;
+        set
+        {
+            _windows.Update(w => w with { AgentAllowShell = value });
+            _ = RefreshReadinessAsync();
+        }
+    }
+
+    public void AddAgentFolder(string folder)
+    {
+        var folders = W.ToolAccess().Folders;
+        if (!folders.Contains(folder, StringComparer.OrdinalIgnoreCase))
+        {
+            AgentFolders = string.Join(Environment.NewLine, folders.Append(folder));
+            _ = RefreshReadinessAsync();
+        }
+    }
+
     // MARK: - During calls
 
     public bool AutoDetectCalls { get => S.AutoDetectCalls; set => Update(s => s with { AutoDetectCalls = value }); }

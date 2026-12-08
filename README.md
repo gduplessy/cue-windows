@@ -27,7 +27,7 @@
 
 ---
 
-Cue listens to both sides of your call, transcribes the speech on your PC, and runs a multi-agent pipeline through the **Claude Code** (`claude`) or **OpenAI Codex** (`codex`) CLI you already pay for. Because research goes through your own CLI, there are no built-in SaaS integrations: Cue can use the skills, MCP servers, notes, documents and repositories you already have set up.
+Cue listens to both sides of your call, transcribes the speech on your PC, and runs a multi-agent pipeline through the **Claude Code** (`claude`) or **OpenAI Codex** (`codex`) CLI you already pay for. Because research goes through your own CLI, there are no built-in SaaS integrations: you choose which folders and MCP servers from your own setup the agent may use.
 
 The Windows version is a rewrite in C# (.NET 10 and WPF). The original Swift sources stay in the repository, unchanged, as the behavioral reference.
 
@@ -53,7 +53,7 @@ The Windows version is a rewrite in C# (.NET 10 and WPF). The original Swift sou
 | Code signing and in-app update install | Blocked until a signing certificate is set up |
 | Sign in with Google and Google Calendar | Built against test doubles; live sign-in needs a Google OAuth client |
 | Calendar from a private ICS address (no sign-in) | Built; not tried with a real feed |
-| Security hardening, long-run testing, parity review | Reviewed; **one high-severity issue open** (agent tool access, see [security review](windows/QA/SECURITY_REVIEW.md)); long-run and live checks open |
+| Security hardening, long-run testing, parity review | Reviewed; the security findings are addressed ([security review](windows/QA/SECURITY_REVIEW.md)); echo drift, real-CLI long run and live checks open |
 
 Per-plan detail, including every open check, is in [plans/README.md](plans/README.md).
 
@@ -165,7 +165,7 @@ Read this before using Cue on a real call.
 - **Audio stays on your PC.** Cue transcribes locally and does not upload audio.
 - **Transcripts do leave your PC.** Text from the call, plus context such as your notes, is sent to the model provider behind your CLI.
 - **No telemetry.** Cue has no analytics, usage tracking or automatic crash reports.
-- **Agents can use tools during a call.** For briefing and research, your CLI agent can run shell commands, read files under your user profile, use your local MCP servers and skills, and search the web if you allow it. With Claude Code, file editing tools are blocked, but **shell and MCP actions are limited only by the prompt and your own CLI permission rules.** Codex runs with its read-only sandbox during live calls. The other side of a call is untrusted input, so check your permission rules first.
+- **What agents may do during a call is limited by default.** Briefing and research read text other people control, so your CLI agent gets no shell, no MCP servers and no skills. Claude Code can read only folders you list in Settings and search the web if you allow it; Codex reads no files. Shell commands and named MCP servers are opt-ins under **Settings > General > Assistant**, and each one widens what a hostile caller or invite could do. Sync Recap, which you start yourself, is not limited this way.
 - **Process cleanup.** Every CLI process Cue starts is placed in a Windows Job Object and closed with the session.
 - **Know the law where you are.** Recording or transcribing a call can require the consent of everyone on it.
 
@@ -185,6 +185,7 @@ Read this before using Cue on a real call.
 | Calendar | macOS Calendar | Google Calendar or a private ICS address |
 | Process cleanup | Process registry | Process registry plus Job Objects |
 | Prompt delivery to CLIs | Command-line arguments | Files and standard input, to fit Windows limits |
+| Agent tool access in briefing and research | Shell, file reads, MCP servers and skills | Off by default; listed folders (Claude) and opt-ins |
 | Updates | Verified auto-update | Checks for updates; installing waits for code signing |
 | Releases | Signed `.dmg` and `.zip` | None yet |
 

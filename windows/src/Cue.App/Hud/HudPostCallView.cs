@@ -1,4 +1,5 @@
 // Ported from Sources/CueApp/HUD/HUDPostCallView.swift @ upstream 3c93cab.
+// Windows (plan 027): Sync Recap asks for confirmation inside the HUD (no popup window).
 
 using System.Windows;
 using System.Windows.Controls;
@@ -14,18 +15,61 @@ internal sealed record HudPostCallState(
     bool CanResume,
     bool MemoryEnabled,
     bool IsUpdatingMemory,
-    string? MemoryStatus);
+    string? MemoryStatus,
+    bool ConfirmingSync = false);
 
 internal sealed record HudPostCallCommands(
     Action OpenMarkdown,
     Action SyncRecap,
+    Action ConfirmSync,
+    Action CancelSync,
     Action Resume,
     Action UpdateMemory,
     Action UndoMemory,
     Action OpenMemoryFolder);
 
+/// <summary>
+/// Windows (plan 027, security finding S3): the first Sync Recap of a call report needs a second click.
+/// A retry for the same report runs at once.
+/// </summary>
+internal sealed class SyncRecapGate
+{
+    private Guid? _pending;
+    private Guid? _confirmed;
+
+    public bool IsPending(Guid report) => _pending == report;
+
+    /// <summary>True when the sync may run now; otherwise the confirmation is now pending.</summary>
+    public bool Request(Guid report)
+    {
+        if (_confirmed == report)
+        {
+            return true;
+        }
+        _pending = report;
+        return false;
+    }
+
+    /// <summary>True only for the report whose confirmation is showing.</summary>
+    public bool Confirm(Guid report)
+    {
+        if (_pending != report)
+        {
+            return false;
+        }
+        _pending = null;
+        _confirmed = report;
+        return true;
+    }
+
+    public void Cancel() => _pending = null;
+}
+
 internal static class HudPostCallView
 {
+    internal const string SyncConfirmationText =
+        "Sync Recap can write through your connectors: your agent may create or change records with your MCP tools and skills, using this call's saved report.";
+
     public static FrameworkElement Create(HudPostCallState state, HudPostCallCommands commands)
     {
         var report = state.Report;
@@ -57,6 +101,7 @@ internal static class HudPostCallView
             report.Summary.Length == 0 ? null : HudUi.Text(report.Summary, 11.5, HudTheme.Secondary),
             ActionItems(report),
             MemoryStatus(state, commands),
+            Confirming(state) ? SyncConfirmation(commands) : null,
             Buttons(state, commands),
             !state.IsUpdatingMemory && !report.MemoryUpdated && !report.MemoryUndone
                 && !string.IsNullOrWhiteSpace(state.MemoryStatus)
@@ -95,23 +140,39 @@ internal static class HudPostCallView
         return HudUi.Box(column, HudTheme.Tint(HudTheme.White, 0.04), padding: new Thickness(8));
     }
 
+    private static bool Confirming(HudPostCallState state) =>
+        state.ConfirmingSync && !state.IsSyncing && !state.Report.SyncedWithAgent;
+
+    private static Border SyncConfirmation(HudPostCallCommands commands) => Strip(
+        HudUi.Column(
+            6,
+            HudUi.Text(SyncConfirmationText, 11),
+            HudUi.Row(
+                6,
+                HudUi.PillButton("Run Sync Recap", commands.ConfirmSync, HudTheme.Accent, 0.86),
+                HudUi.PillButton("Cancel", commands.CancelSync, HudTheme.White, 0.10))),
+        HudTheme.Amber);
+
     private static WrapPanel Buttons(HudPostCallState state, HudPostCallCommands commands)
     {
         var report = state.Report;
-        var buttons = new List<FrameworkElement>
+        var buttons = new List<FrameworkElement>();
+        if (report.SyncedWithAgent)
         {
-            report.SyncedWithAgent
-                ? HudUi.Row(
-                    4,
-                    HudUi.Icon(HudIcons.CheckCircle, 11, HudTheme.Tint(HudTheme.Green)),
-                    HudUi.Text("Recap Synced", 11, HudTheme.Tint(HudTheme.Green), FontWeights.Medium))
-                : HudUi.PillButton(
-                    state.IsSyncing ? "Syncing Recap…" : "Sync Recap",
-                    commands.SyncRecap,
-                    HudTheme.Accent,
-                    0.86,
-                    enabled: !state.IsSyncing),
-        };
+            buttons.Add(HudUi.Row(
+                4,
+                HudUi.Icon(HudIcons.CheckCircle, 11, HudTheme.Tint(HudTheme.Green)),
+                HudUi.Text("Recap Synced", 11, HudTheme.Tint(HudTheme.Green), FontWeights.Medium)));
+        }
+        else if (!Confirming(state))
+        {
+            buttons.Add(HudUi.PillButton(
+                state.IsSyncing ? "Syncing Recap…" : "Sync Recap",
+                commands.SyncRecap,
+                HudTheme.Accent,
+                0.86,
+                enabled: !state.IsSyncing));
+        }
         if (state.CanResume)
         {
             buttons.Add(HudUi.PillButton(
