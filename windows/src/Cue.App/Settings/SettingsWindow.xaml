@@ -53,7 +53,7 @@
           <CheckBox Content="Auto-end when call finishes" IsChecked="{Binding AutoEndCalls}" />
           <TextBlock Style="{StaticResource Caption}" Text="Stops listening and saves notes automatically after your call app closes or goes quiet." />
           <CheckBox Content="Stealth mode" IsChecked="{Binding StealthModeEnabled}" />
-          <TextBlock Style="{StaticResource Caption}" Text="Hide HUD from screen shares and screenshots. Takes effect with the HUD release; the current status window and notifications are visible to others." />
+          <TextBlock Style="{StaticResource Caption}" Text="Hides the HUD and banners from screen shares and screenshots; the HUD header shows whether Windows confirmed it. This window and the tray menu stay visible." />
           <CheckBox Content="Live web search" IsChecked="{Binding AllowWebSearch}" />
           <TextBlock Style="{StaticResource Caption}" Text="Allow read-only web lookups during calls." />
           <CheckBox Content="Calendar context" IsChecked="{Binding UseCalendar}" />

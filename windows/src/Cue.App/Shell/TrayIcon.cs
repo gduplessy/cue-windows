@@ -1,13 +1,11 @@
-// Ported from Sources/CueApp/CueApp.swift @ upstream 3c93cab (menu bar item). Windows: a notification-area icon;
-// its notifications stand in for the banners until plan 022.
+// Ported from Sources/CueApp/CueApp.swift @ upstream 3c93cab (menu bar item). Windows: a notification-area icon. It raises no
+// Windows notifications: those show in screen shares (see Banners).
 
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using Cue.App.Services;
 using Cue.App.Settings;
 using H.NotifyIcon;
-using H.NotifyIcon.Core;
 
 namespace Cue.App.Shell;
 
@@ -20,16 +18,19 @@ public sealed record TrayCommands(
     Action OpenLogsFolder,
     Action OpenSettings,
     Action CheckForUpdates,
-    Action Quit);
+    Action Quit)
+{
+    /// <summary>Debug builds only: fills the HUD with sample cards.</summary>
+    public Action? InjectDemoCards { get; init; }
+}
 
-public sealed class TrayIcon : INotifier, IDisposable
+public sealed class TrayIcon : IDisposable
 {
     private readonly TaskbarIcon _icon;
     private readonly ContextMenu _menu = new();
     private CallController? _controller;
     private WindowsSettingsStore? _windows;
     private TrayCommands? _commands;
-    private Action? _notificationClick;
     private bool _disposed;
 
     public TrayIcon()
@@ -46,12 +47,6 @@ public sealed class TrayIcon : INotifier, IDisposable
                 FontSize = 80,
             },
         };
-        _icon.TrayBalloonTipClicked += (_, _) =>
-        {
-            var action = _notificationClick;
-            _notificationClick = null;
-            action?.Invoke();
-        };
     }
 
     public void Attach(CallController controller, WindowsSettingsStore windows, TrayCommands commands)
@@ -64,16 +59,6 @@ public sealed class TrayIcon : INotifier, IDisposable
         Rebuild();
         // Efficiency mode would throttle the whole process, including audio capture.
         _icon.ForceCreate(enablesEfficiencyMode: false);
-    }
-
-    public void Show(string title, string message, Action? onClick = null)
-    {
-        if (!_icon.IsCreated)
-        {
-            return;
-        }
-        _notificationClick = onClick;
-        _icon.ShowNotification(title, message, NotificationIcon.Info);
     }
 
     public void SetStatus(string status) => _icon.ToolTipText = status;
@@ -116,6 +101,10 @@ public sealed class TrayIcon : INotifier, IDisposable
         Add("Open Logs & Traces Folder", commands.OpenLogsFolder);
         Add("Settings…", commands.OpenSettings);
         Add("Check for Updates…", commands.CheckForUpdates);
+        if (commands.InjectDemoCards is { } inject)
+        {
+            Add("Debug: Inject Demo Cards", inject);
+        }
         _menu.Items.Add(new Separator());
         Add("Quit Cue", commands.Quit);
     }

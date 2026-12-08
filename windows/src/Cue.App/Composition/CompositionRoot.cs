@@ -1,5 +1,7 @@
 // Windows-only (plan 021): the single place that wires the concrete platform types.
 
+using Cue.App.Banners;
+using Cue.App.Hud;
 using Cue.App.Readiness;
 using Cue.App.Services;
 using Cue.App.Settings;
@@ -97,6 +99,21 @@ public static class CompositionRoot
             p.GetRequiredService<ModelManager>().GetStatus,
             () => p.GetRequiredService<ClaudeAuthState>().Failed));
 
+        return services;
+    }
+
+    /// <summary>The HUD and the banners (plan 022).</summary>
+    internal static IServiceCollection AddCueHud(this IServiceCollection services, CueLogger log)
+    {
+        services.AddSingleton<IAudioOutputRouteMonitor>(_ => new WindowsAudioOutputRouteMonitor(log));
+        services.AddSingleton<StealthStatus>();
+        services.AddSingleton(p => new StealthContext(
+            () => p.GetRequiredService<SettingsStore>().Settings.StealthModeEnabled,
+            p.GetRequiredService<StealthStatus>(),
+            log));
+        services.AddSingleton<BannerController>();
+        services.AddSingleton<INotifier>(p => p.GetRequiredService<BannerController>());
+        services.AddSingleton<HudCoordinator>();
         return services;
     }
 }

@@ -42,12 +42,26 @@ SOFTWARE.
 | `Microsoft.Extensions.DependencyInjection.Abstractions` | 10.0.15 | MIT | https://github.com/dotnet/runtime |
 | `org.k2fsa.sherpa.onnx` (sherpa-onnx managed wrapper and native runtime) | 2.0.3 | Apache-2.0 | https://github.com/k2-fsa/sherpa-onnx |
 | onnxruntime (`onnxruntime.dll`, bundled in the sherpa-onnx runtime package) | 1.28.2 | MIT | https://github.com/microsoft/onnxruntime |
+| `LiveChartsCore`, `LiveChartsCore.SkiaSharpView`, `LiveChartsCore.SkiaSharpView.WPF` | 2.2.0 | MIT | https://github.com/Live-Charts/LiveCharts2 |
+| `SkiaSharp`, `SkiaSharp.NativeAssets.Win32`, `SkiaSharp.Views.Desktop.Common`, `SkiaSharp.Views.WPF`, `SkiaSharp.HarfBuzz` | 3.119.2 | MIT (native `libSkiaSharp` includes Skia, BSD-3-Clause) | https://github.com/mono/SkiaSharp |
+| `HarfBuzzSharp`, `HarfBuzzSharp.NativeAssets.Win32` | 8.3.1.3 | MIT (native library includes HarfBuzz, "Old MIT") | https://github.com/mono/SkiaSharp |
+| `OpenTK` and its `OpenTK.*` component packages | 4.3.0 | MIT | https://github.com/opentk/opentk |
+| `OpenTK.GLWpfControl` | 4.2.3 | MIT | https://github.com/varon/GLWpfControl |
+| `OpenTK.redist.glfw` (GLFW) | 3.3.0-pre20200830200122 | zlib/libpng | https://www.glfw.org/ |
 
 ### H.NotifyIcon, CommunityToolkit.Mvvm, Microsoft.Extensions.DependencyInjection
 
 Copyright (c) havendv (H.NotifyIcon, H.GeneratedIcons); Copyright (c) .NET Foundation and Contributors
 (CommunityToolkit.Mvvm); Copyright (c) Microsoft Corporation (Microsoft.Extensions.*). Each is licensed under the
 MIT License, whose permission notice and disclaimer are reproduced under "Cue (upstream)" above.
+
+### LiveCharts2, SkiaSharp, HarfBuzzSharp, OpenTK
+
+Copyright (c) Alberto Rodriguez Orozco and LiveCharts contributors; Copyright (c) Microsoft Corporation (SkiaSharp,
+HarfBuzzSharp); Copyright (c) Stefanos Apostolopoulos and Team OpenTK. Each is licensed under the MIT License, whose
+permission notice and disclaimer are reproduced under "Cue (upstream)" above. Skia (Copyright (c) Google Inc.,
+BSD-3-Clause), HarfBuzz and GLFW ship their notices in the packages' own license files, which a distribution must
+carry (plan 024).
 
 ### sherpa-onnx
 

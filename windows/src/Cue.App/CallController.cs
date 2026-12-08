@@ -1,5 +1,5 @@
 // Ported from Sources/CueApp/CueApp.swift @ upstream 3c93cab (AppDelegate: session commands and call-detection
-// wiring). Windows: banners are notifications until plan 022; the update menu belongs to plan 024.
+// wiring). Windows: banners go through INotifier; the update menu belongs to plan 024.
 
 using System.ComponentModel;
 using Cue.App.Services;
@@ -20,8 +20,8 @@ public sealed class CallController : IDisposable
     private readonly CueLogger _log;
     private readonly SynchronizationContext _ui;
     private AppSettings _lastSettings;
+    private DetectedCall? _detectedCall;
     private Guid? _announcedReport;
-    private bool _autoEndAnnounced;
     private bool _disposed;
 
     public CallController(
@@ -47,7 +47,31 @@ public sealed class CallController : IDisposable
     /// <summary>Set by the shell: opens the folder of saved call notes.</summary>
     public Action OpenExports { get; set; } = static () => { };
 
-    public DetectedCall? DetectedCall { get; private set; }
+    /// <summary>Set by the shell. A visible HUD already shows what the passing banners would say.</summary>
+    public Func<bool> IsHudVisible { get; set; } = static () => false;
+
+    public event Action? DetectedCallChanged;
+
+    public DetectedCall? DetectedCall
+    {
+        get => _detectedCall;
+        private set
+        {
+            if (_detectedCall == value)
+            {
+                return;
+            }
+            _detectedCall = value;
+            if (value is null)
+            {
+                _notifier.DismissCallDetected();
+            }
+            DetectedCallChanged?.Invoke();
+        }
+    }
+
+    /// <summary>Process of the detected call the current session was started for, otherwise 0.</summary>
+    public int SessionCallPid { get; private set; }
 
     public bool CanStart => _orchestrator.State == CallSessionState.Idle;
 
@@ -87,6 +111,7 @@ public sealed class CallController : IDisposable
             StartDetected(detected);
             return;
         }
+        SessionCallPid = 0;
         ShowHud();
         Run(() => _orchestrator.StartSessionAsync("Live Call", new SessionOrigin.Manual(), enableAudioCapture: true));
     }
@@ -99,6 +124,19 @@ public sealed class CallController : IDisposable
     public void ClearHud() => _orchestrator.ClearUI();
 
     public void KeepListening() => _orchestrator.KeepListening();
+
+    /// <summary>The auto-end banner stands in for the HUD strip while the HUD is hidden.</summary>
+    public void SyncAutoEndBanner()
+    {
+        if (_orchestrator.PendingAutoEnd is { } pending && !IsHudVisible())
+        {
+            _notifier.ShowAutoEnd(pending, KeepListening, EndCall);
+        }
+        else
+        {
+            _notifier.DismissAutoEnd();
+        }
+    }
 
     public void DismissDetectedCall()
     {
@@ -145,6 +183,8 @@ public sealed class CallController : IDisposable
     private void StartDetected(DetectedCall detected)
     {
         DetectedCall = null;
+        // Before the session starts: the HUD reads it when the state changes.
+        SessionCallPid = detected.Pid;
         ShowHud();
         // The app name, not a window title, labels the session: the orchestrator logs the label.
         Run(() => _orchestrator.StartSessionAsync(detected.AppName, SessionOrigin.From(detected), enableAudioCapture: true));
@@ -157,16 +197,16 @@ public sealed class CallController : IDisposable
             return;
         }
         DetectedCall = detected;
-        _notifier.Show(
-            $"Call detected in {detected.AppName} — Start Cue?",
-            "Click to start live call assist.",
+        _notifier.ShowCallDetected(
+            detected,
             () =>
             {
                 if (DetectedCall?.Id == detected.Id && CanStart)
                 {
                     StartDetected(detected);
                 }
-            });
+            },
+            DismissDetectedCall);
     }
 
     private void HandleSessionStateChanged(CallSessionState state)
@@ -189,29 +229,20 @@ public sealed class CallController : IDisposable
         AnnounceReport();
     }
 
-    private void HandlePendingAutoEnd(PendingAutoEnd? pending)
-    {
-        if (pending is null)
-        {
-            _autoEndAnnounced = false;
-            return;
-        }
-        if (_autoEndAnnounced)
-        {
-            return;
-        }
-        _autoEndAnnounced = true;
-        _notifier.Show(
-            "The call appears to have ended",
-            "Cue will save your notes shortly. Click to keep listening.",
-            KeepListening);
-    }
+    private void HandlePendingAutoEnd(PendingAutoEnd? pending) => SyncAutoEndBanner();
 
     private void OnOrchestratorChanged(object? sender, PropertyChangedEventArgs change)
     {
-        if (change.PropertyName == nameof(CallOrchestrator.ErrorMessage) && _orchestrator.ErrorMessage is { } error)
+        if (change.PropertyName == nameof(CallOrchestrator.PendingAutoEnd))
         {
-            _notifier.Show("Cue", error);
+            // Also the countdown ticks, and the paths that clear it without the callback.
+            SyncAutoEndBanner();
+        }
+        else if (change.PropertyName == nameof(CallOrchestrator.ErrorMessage)
+            && _orchestrator.ErrorMessage is { } error
+            && !IsHudVisible())
+        {
+            _notifier.Show("Cue", error, ShowHud);
         }
     }
 
@@ -222,7 +253,10 @@ public sealed class CallController : IDisposable
             && report.Id != _announcedReport)
         {
             _announcedReport = report.Id;
-            _notifier.Show("Call notes saved", "Click to open the folder.", OpenExports);
+            if (!IsHudVisible())
+            {
+                _notifier.Show("Call notes saved", "Click to open the folder.", OpenExports);
+            }
         }
     }
 

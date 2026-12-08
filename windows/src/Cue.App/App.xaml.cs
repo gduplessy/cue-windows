@@ -5,7 +5,9 @@ using System.ComponentModel;
 using System.IO;
 using System.Windows;
 using System.Windows.Threading;
+using Cue.App.Banners;
 using Cue.App.Composition;
+using Cue.App.Hud;
 using Cue.App.Services;
 using Cue.App.Settings;
 using Cue.App.Shell;
@@ -40,7 +42,7 @@ public partial class App : Application, IDisposable
     private HotkeyWindow? _hotkeys;
     private SettingsViewModel? _settingsModel;
     private SettingsWindow? _settingsWindow;
-    private SessionStatusWindow? _statusWindow;
+    private HudCoordinator? _hud;
     private bool _disposed;
 
     protected override void OnStartup(StartupEventArgs e)
@@ -65,7 +67,7 @@ public partial class App : Application, IDisposable
 
         var services = new ServiceCollection().AddCue(log);
         services.AddSingleton<TrayIcon>();
-        services.AddSingleton<INotifier>(p => p.GetRequiredService<TrayIcon>());
+        services.AddCueHud(log);
         services.AddSingleton<SettingsViewModel>();
         services.AddSingleton(p => new CallController(
             p.GetRequiredService<SettingsStore>(),
@@ -96,6 +98,8 @@ public partial class App : Application, IDisposable
         _log?.Info("app", "Terminating Cue");
         _hotkeys?.Dispose();
         _controller?.Dispose();
+        _hud?.Dispose();
+        _services?.GetService<BannerController>()?.Dispose();
         _services?.GetService<CallOrchestrator>()?.Dispose();
         ManagedProcessRegistry.Shared.TerminateAll();
         // WPF objects must be released on this thread, before the provider is disposed off it.
@@ -137,6 +141,11 @@ public partial class App : Application, IDisposable
         _controller = services.GetRequiredService<CallController>();
         _settingsModel = services.GetRequiredService<SettingsViewModel>();
 
+        _hud = services.GetRequiredService<HudCoordinator>();
+        _hud.OpenSettings = () => ShowSettings(readiness: false);
+        _hud.OpenMemoryFolder = () => _ = OpenMemoryFolderAsync(settings.Settings, log);
+        _hud.VisibilityChanged += _controller.SyncAutoEndBanner;
+        _controller.IsHudVisible = () => _hud.IsVisible;
         _controller.ShowHud = ShowHud;
         _controller.OpenExports = () => ShellOpener.OpenFolder(settings.Settings.ExportDirectory);
         _tray.Attach(_controller, windows, new TrayCommands(
@@ -147,7 +156,16 @@ public partial class App : Application, IDisposable
             OpenLogsFolder: () => ShellOpener.OpenFolder(log.LogsDirectoryPath),
             OpenSettings: () => ShowSettings(readiness: false),
             CheckForUpdates: () => ShellOpener.OpenAddress(SettingsWindow.ReleasesPage),
-            Quit: () => Shutdown(0)));
+            Quit: () => Shutdown(0))
+        {
+#if DEBUG
+            InjectDemoCards = () =>
+            {
+                orchestrator.InjectDemoRichCards();
+                ShowHud();
+            },
+#endif
+        });
 
         _hotkeys = new HotkeyWindow(OnHotkey);
         ApplyHotkeys(windows);
@@ -158,11 +176,14 @@ public partial class App : Application, IDisposable
         {
             if (auth.Failed)
             {
-                _tray.Show("Cue", ClaudeAuthState.Hint);
+                services.GetRequiredService<INotifier>().Show("Cue", ClaudeAuthState.Hint);
             }
         });
 
+        _hud.Start();
         _controller.Start();
+        // Upstream opens the HUD at launch.
+        ShowHud();
         _instance?.Listen(() => Dispatcher.BeginInvoke(ShowHud));
         _ = LoadSpeechAsync(services.GetRequiredService<SherpaTranscriptionEngine>(), log);
 
@@ -259,30 +280,19 @@ public partial class App : Application, IDisposable
         }
     }
 
-    /// <summary>Plan 022 replaces the status window with the HUD.</summary>
-    private void ShowHud()
-    {
-        // Starting a session calls this too; do not raise a capturable window over a call uninvited.
-        if (_services?.GetRequiredService<SettingsStore>().Settings.StealthModeEnabled == true && _controller?.CanStart == false)
-        {
-            return;
-        }
-        if (_statusWindow is null)
-        {
-            _statusWindow = new SessionStatusWindow(_services!.GetRequiredService<CallOrchestrator>());
-            _statusWindow.Closed += (_, _) => _statusWindow = null;
-        }
-        _statusWindow.Show();
-        _statusWindow.WindowState = WindowState.Normal;
-        _statusWindow.Activate();
-    }
+    private void ShowHud() => _hud?.Show();
 
     private void ShowSettings(bool readiness)
     {
         if (_settingsWindow is null)
         {
             _settingsWindow = new SettingsWindow(_settingsModel!);
-            _settingsWindow.Closed += (_, _) => _settingsWindow = null;
+            _settingsWindow.Closed += (_, _) =>
+            {
+                _settingsWindow = null;
+                // A model or CLI may have been set up there.
+                _hud?.RefreshSetup();
+            };
         }
         if (readiness)
         {
