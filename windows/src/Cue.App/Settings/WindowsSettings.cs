@@ -3,6 +3,7 @@
 
 using System.IO;
 using System.Text.Json;
+using Cue.Core.Agents;
 using Cue.Core.Logging;
 using Cue.Core.Models;
 using Cue.Platform.Windows.Hotkeys;
@@ -27,6 +28,23 @@ public sealed record WindowsSettings
 
     /// <summary>Set once the user has answered the first-run "Start with Windows" question.</summary>
     public bool FirstRunCompleted { get; init; }
+
+    /// <summary>Folders the brief and research agents may read, one per line (plan 026). Empty means none.</summary>
+    public string AgentFolders { get; init; } = "";
+
+    /// <summary>Lets the brief and research agents run shell commands without asking.</summary>
+    public bool AgentAllowShell { get; init; }
+
+    /// <summary>MCP server names those agents may use, separated by commas or lines. Empty means none.</summary>
+    public string AgentMcpServers { get; init; } = "";
+
+    public ToolAccessPolicy ToolAccess() => new()
+    {
+        Folders = (AgentFolders ?? "").Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries),
+        AllowShell = AgentAllowShell,
+        McpServers = (AgentMcpServers ?? "").Split(
+            [',', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries),
+    };
 
     public IReadOnlyDictionary<HotkeyAction, string> Hotkeys() => new Dictionary<HotkeyAction, string>
     {

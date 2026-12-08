@@ -241,7 +241,8 @@ public sealed class ClaudePersistentSession : IAsyncDisposable
             includeCloudMCPServers: _includeCloudMCPServers,
             includeUserSkills: _includeUserSkills);
 
-        var (launch, plan) = ClaudeCLIBackend.PrepareLaunch(_host, cli, spec, _workingDirectory);
+        var (launch, plan) = ClaudeCLIBackend.PrepareLaunch(
+            _host, cli, spec, _workingDirectory, _allowTools, _readOnly, _allowWebSearch);
         IManagedProcess process;
         try
         {

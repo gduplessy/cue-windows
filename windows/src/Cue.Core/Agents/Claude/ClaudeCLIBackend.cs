@@ -57,7 +57,9 @@ public sealed partial class ClaudeCLIBackend : IAgentBackend
 
         var startedAt = _host.TimeProvider.GetUtcNow();
         var toolTracker = new ClaudeToolCallTracker(role, logger);
-        var (launch, plan) = PrepareLaunch(_host, cli, spec, request.WorkingDirectory);
+        var (launch, plan) = PrepareLaunch(
+            _host, cli, spec, request.WorkingDirectory,
+            request.AllowTools, request.ReadOnly, request.AllowWebSearch);
         SubprocessResult output;
         try
         {
@@ -160,7 +162,7 @@ public sealed partial class ClaudeCLIBackend : IAgentBackend
     }
 
     /// <summary>
-    /// Windows: the one place a Claude launch is assembled. Moves prompts off argv, then layers the environment:
+    /// Windows: the one place a Claude launch is assembled. Applies the tool-access limits (plan 026), moves prompts off argv, then layers the environment:
     /// scrub, then the configured Git bash, then the launch spec's own overrides. The caller deletes
     /// <see cref="LaunchPlan.TempFiles"/>; they are already deleted when this throws.
     /// </summary>
@@ -168,8 +170,21 @@ public sealed partial class ClaudeCLIBackend : IAgentBackend
         CliHost host,
         ResolvedCli cli,
         ClaudeCLILaunchSpec spec,
-        string workingDirectory)
+        string workingDirectory,
+        bool allowTools,
+        bool readOnly,
+        bool allowWebSearch)
     {
+        if (WindowsToolPolicy.RestrictsClaude(allowTools, readOnly))
+        {
+            var policy = host.ToolAccess();
+            spec = WindowsToolPolicy.RestrictClaude(spec, policy, allowWebSearch);
+            if (!policy.AllowShell)
+            {
+                workingDirectory = WindowsToolPolicy.EmptyWorkspace(host.PromptTempDirectory);
+            }
+        }
+
         LaunchPlan plan;
         try
         {

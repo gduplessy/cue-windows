@@ -47,7 +47,10 @@ public static class CompositionRoot
         services.AddSingleton(p => new CliHost(
             p.GetRequiredService<IProcessLauncher>(),
             p.GetRequiredService<ICliLocator>())
-        { Logger = log });
+        {
+            Logger = log,
+            ToolAccess = () => p.GetRequiredService<WindowsSettingsStore>().Current.ToolAccess(),
+        });
         services.AddSingleton<ICliProbe>(p => new WindowsCliProbe(p.GetRequiredService<CliHost>()));
         services.AddSingleton(p => new CliEnvironment(p.GetRequiredService<ICliLocator>()));
         services.AddSingleton<ClaudeAuthState>();
@@ -109,7 +112,8 @@ public static class CompositionRoot
                     account.CurrentAccount.State,
                     account.HasCalendarAccess,
                     p.GetRequiredService<IcsFeed>().Address is not null);
-            }));
+            },
+            () => p.GetRequiredService<WindowsSettingsStore>().Current.ToolAccess()));
 
         return services;
     }

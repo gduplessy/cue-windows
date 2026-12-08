@@ -3,20 +3,19 @@
 Machine: Windows 11 Pro build 26100, Claude Code 2.1.339, codex-cli 0.174.0. Reviewed on `windows-port-plan` after
 plan 024. Verdicts: PASS, FAIL, FIXED, UNVERIFIED.
 
-**The release should not ship before S1 is decided.** It is a configuration the owner already has on the open list;
-this review rates it high.
+S1, the one high-rated finding, was fixed by plan 026 after this review. S2 and S3 remain open (plan 027).
 
 ## Summary
 
 | # | Item | Verdict |
 |---|---|---|
-| S1 | Tool access of the pre-call brief and research agents | **FAIL (high)**: [plan 026](../../plans/026-limit-live-agent-tool-access.md) |
+| S1 | Tool access of the pre-call brief and research agents | FIXED (plan 026), with the residual risks listed below |
 | S2 | Calendar text treated as data | **FAIL**: [plan 027](../../plans/027-untrusted-data-rules-and-windows-prompt-wording.md) |
 | S3 | Sync Recap (write-capable agent) | **FAIL**: plan 027 |
 | S4 | Memory vault path guards | PASS |
 | S5 | Link opening | PASS |
 | S6 | Prompt and transcript text off argv | PASS |
-| S7 | Live-call agents cannot use file-edit tools | PASS (edit tools only; see S1) |
+| S7 | Live-call agents cannot use file-edit tools | PASS |
 | S8 | LLM traces owner-only | PASS |
 | S9 | System prompt temp files | FIXED |
 | S10 | Google tokens and feed address | PASS against fakes; live sign-in UNVERIFIED |
@@ -26,25 +25,33 @@ this review rates it high.
 | S14 | Secrets in git history | PASS |
 | S15 | Child processes after crash | PASS |
 
-## S1. Research and brief agents (FAIL, high)
+## S1. Research and brief agents (was FAIL, high; FIXED by plan 026)
 
-Evidence (`ClaudeCLILaunchSpec.cs`, `WindowsPromptDelivery.cs`, `CallOrchestrator.Briefing.cs`, `.Research.cs`):
+As reviewed: both agents ran with shell, file reads under the user profile, `mcp__*` and `Skill` allowed without a
+prompt, while reading text other people control (call speech, calendar invites).
 
-- `--permission-mode dontAsk` with `Bash`, `PowerShell`, `Read`, `Grep`, `Glob`, `mcp__*`, `Skill` allowed, plus
-  `WebSearch`/`WebFetch` when enabled. No prompt is ever shown. Working directory: the user profile by default.
-- `Edit`, `Write`, `NotebookEdit` are disallowed, but shell and MCP tools can write, delete and send. "STRICT
-  READ-ONLY MODE" is a sentence in the prompt.
-- Inputs include untrusted text: the other party's speech, and calendar invite titles and notes (S2).
-- Cloud MCP servers are off for these two agents. Codex uses `exec --sandbox read-only`.
+Now, by default (`WindowsToolPolicy.cs`, applied after the ported launch spec):
 
-Not demonstrated: no injection was attempted and no tools-on agent was run. The finding is by configuration.
+- Claude: `--restricted` (user, project and local settings are ignored, so their allow rules cannot widen it),
+  `Read,Grep,Glob` plus `WebSearch` when enabled, no shell, no `WebFetch`, no skills, no MCP servers. The working
+  directory is an empty folder; only folders the owner lists are added with `--add-dir`.
+- Codex: it cannot limit reads to a folder, so it gets no file access: shell and exec tools off,
+  `--ignore-user-config` (no MCP servers), empty working directory. This also covers Codex's tool-less coach runs.
+- Opt-ins in Settings, each with a warning: folders, named MCP servers (Claude), shell commands.
 
-Path: a participant, or anyone who sends an invite, writes text that steers the model into running a command or
-reading a private file and sending it out through `WebFetch` or an MCP tool.
+Checked against claude 2.1.339 and codex-cli 0.174.0 with harmless files (the "Restricted" tests in
+`RealCliSmokeTests.cs`, category Device): the shell command did not run and the file outside the listed folder was not
+read. Manual probes also showed an unlisted MCP tool denied and a junction out of a listed folder refused.
 
-Recommendation (plan 026, option 1): no shell and no `mcp__*` by default; file reads limited to folders the owner
-picks; shell and named MCP servers as explicit opt-ins. Removing only the shell leaves `Read` + `WebFetch` as an
-exfiltration path, so the folder limit matters. **Nothing was changed.**
+Residual risks:
+
+- A listed folder plus web search lets an injected instruction put file contents into a search query. List only what
+  you would accept that for, or turn web search off.
+- A listed MCP server runs every one of its tools without a prompt. Unlisted servers still start.
+- The shell opt-in restores the original exposure.
+- The limits are CLI flags. A CLI update could change them (Codex feature names especially): rerun the Device tests
+  after updating either CLI. A Claude version without `--restricted` fails to start the agent.
+- Sync Recap is not covered (S3).
 
 ## S2. Calendar text (FAIL)
 

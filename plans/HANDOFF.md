@@ -1,6 +1,6 @@
 # Handoff: orchestrating the Cue Windows port
 
-Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `windows-port-plan` after merging 023 (625 tests pass, 6 skipped).
+Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `windows-port-plan` after merging 025's first part (629 tests pass, 7 skipped).
 
 ## Ground rules from the owner
 
@@ -12,7 +12,8 @@ Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `wind
 ## State at this snapshot
 
 - Done and merged: 001-024. 023 works against fakes only: live Google sign-in is blocked on the owner's OAuth client (`windows/RELEASING.md`). Open for the owner: live end-to-end call (021), operator checks in `plans/README.md` (022), signing setup and signer pin in `windows/RELEASING.md` (024).
-- Next: 025 (hardening, soak, parity QA); parts of it need the owner.
+- 025: reports in `windows/QA/`. Its 3-hour stub soak was still running (handle count above the limit at that point); merge the follow-up commit on `claude/elastic-goodall-072768` when its session reports.
+- 026 (limit live agent tool access) is done: `WindowsToolPolicy.cs`; rerun the `Restricted` Device tests after any Claude or Codex CLI update. Open: 027 and 028 (their sessions were resumed after the usage limit).
 - `README.md` describes the fork; keep its Status table current as work lands.
 - If a plan session died (usage limit), either tell it to continue, or check its worktree for uncommitted work before restarting the plan.
 
@@ -41,7 +42,7 @@ Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `wind
 - Decision: memory-note names that slugify to Windows device names (`Con`, `Nul`) are currently blocked. Recommended: keep.
 - Decision (open, low urgency): Codex `exec --search` is not in the 0.156.0 help; ported as-is.
 - Manual hardware checks: see "Open operator checks" in `plans/README.md`, plus those recorded by plan 015 (and later 017).
-- Review before the app ships: with tools on, the research prompt tells the model to search local files and MCP servers (from plan 019; not exercised with tools on). As built in 021: research has shell (Bash, PowerShell), file reads, local MCP servers, user skills and optional web search; file-edit tools and cloud MCP are off. Recommended: limit it to owner-chosen folders (asked, not yet answered).
+- Research and brief agents are restricted by default since plan 026 (see `windows/QA/SECURITY_REVIEW.md` S1). Their prompts still mention shell and MCP lookups; the adapter appends a no-shell note. Not exercised in a real call.
 - Decision (open): the default speech mode outputs uppercase, unpunctuated text; recasing is undecided. Codex coach turns take about 17-19 s; Claude is recommended for the coach role.
 - Google OAuth client and consent-screen verification (plan 023); Azure Trusted Signing account (plan 024).
 - Decision: 023 added the `calendar.calendarlist.readonly` scope for the calendar picker (recommended: keep, or drop the picker).

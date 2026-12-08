@@ -39,7 +39,12 @@ public sealed class CodexCLIBackend : IAgentBackend
         var role = request.Role.RawValue;
 
         var (arguments, combinedPrompt) = BuildArguments(request);
-        var plan = WindowsPromptDelivery.ApplyCodex(arguments, combinedPrompt);
+        var restrict = WindowsToolPolicy.RestrictsCodex(request.AllowTools, request.ReadOnly, _host.ToolAccess());
+        var plan = WindowsPromptDelivery.ApplyCodex(
+            WindowsToolPolicy.AdjustCodex(arguments, restrict), combinedPrompt);
+        var workingDirectory = restrict
+            ? WindowsToolPolicy.EmptyWorkspace(_host.PromptTempDirectory)
+            : request.WorkingDirectory;
 
         var startedAt = _host.TimeProvider.GetUtcNow();
         var output = await SubprocessRunner.RunAsync(
@@ -49,7 +54,7 @@ public sealed class CodexCLIBackend : IAgentBackend
                 Executable = cli.Executable,
                 PrefixArgs = cli.PrefixArgs,
                 Arguments = plan.Arguments,
-                WorkingDirectory = request.WorkingDirectory,
+                WorkingDirectory = workingDirectory,
             },
             request.TimeoutSeconds,
             onLine: line =>

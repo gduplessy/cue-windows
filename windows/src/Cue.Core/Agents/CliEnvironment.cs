@@ -54,6 +54,9 @@ public sealed record CliHost(IProcessLauncher Launcher, ICliLocator Locator)
     /// <summary>Where system-prompt files are written before a Claude launch.</summary>
     public string PromptTempDirectory { get; init; } = Path.Combine(Path.GetTempPath(), "Cue", "prompts");
 
+    /// <summary>Windows: what restricted agents may use, read at each launch. Locked unless the app says otherwise.</summary>
+    public Func<ToolAccessPolicy> ToolAccess { get; init; } = () => ToolAccessPolicy.Locked;
+
     /// <summary>A non-standard Git <c>bash.exe</c> chosen by the user. <c>null</c> lets Claude Code find Git itself.</summary>
     public string? GitBashPath { get; init; }
 
