@@ -20,6 +20,12 @@ Run from the repository root:
 
 Tests that need real audio devices are tagged `[Trait("Category","Device")]` and are excluded from CI.
 
+## Calendar
+
+Settings > General > Account & Calendar offers Google sign-in (read-only events) or, without it, a private ICS
+calendar address. Both are stored DPAPI-encrypted under `%LOCALAPPDATA%\Cue\auth`. Google sign-in needs an OAuth
+client in `%APPDATA%\Cue\oauth.json`; see "Google sign-in client" in `RELEASING.md`.
+
 ## Layout
 
 - `src/Cue.Core`: platform-neutral logic ported 1:1 from `Sources/CueCore` (`net10.0`, no Windows APIs)

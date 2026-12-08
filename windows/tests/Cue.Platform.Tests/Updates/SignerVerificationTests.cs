@@ -85,6 +85,17 @@ public sealed class SignerVerificationTests(SignedBinaries binaries) : IClassFix
     private static SemanticVersion BuiltVersion =>
         SemanticVersion.From(FileVersionInfo.GetVersionInfo(typeof(ReleaseUpdater).Assembly.Location).ProductVersion!)!;
 
+    [Theory]
+    [InlineData("Microsoft Corporation", "Any.dll", true)]
+    [InlineData("Json.NET (.NET Foundation)", "Newtonsoft.Json.dll", true)]
+    [InlineData("Jonathan Skeet", "NodaTime.dll", true)]
+    [InlineData("Jonathan Skeet", "Newtonsoft.Json.dll", false)]
+    [InlineData("Json.NET (.NET Foundation)", "Other.dll", false)]
+    [InlineData("Someone Else", "NodaTime.dll", false)]
+    [InlineData(null, "NodaTime.dll", false)]
+    public void ASingleFilePublisherIsTrustedForThatFileOnly(string? organization, string fileName, bool expected) =>
+        Assert.Equal(expected, UpdatePackageVerifier.IsKnownDependency(organization, fileName));
+
     [Fact]
     public void SignedFileMatchesItsPin()
     {

@@ -39,6 +39,41 @@ full packages only (about 80 MB).
 
 Never put any of these values in a file.
 
+## Google sign-in client (owner)
+
+**BLOCKED: no OAuth client exists yet.** Sign-in, consent and calendar reads have only run against fakes. Without a
+client the app shows "not set up" and offers a calendar address instead.
+
+1. In Google Cloud, create a project and enable the **Google Calendar API**.
+2. Configure the OAuth consent screen (external), with these scopes and nothing else:
+   - `openid`, `email`, `profile`
+   - `https://www.googleapis.com/auth/calendar.events.readonly`
+   - `https://www.googleapis.com/auth/calendar.calendarlist.readonly` (only requested when the user picks
+     "Choose calendars")
+3. Set the publishing status to **In production**. In "Testing", refresh tokens expire after 7 days.
+4. Create an OAuth client of type **Desktop app**.
+5. For development, write `%APPDATA%\Cue\oauth.json` (never commit it):
+
+   ```json
+   { "clientId": "<client id>", "clientSecret": "<client secret>" }
+   ```
+
+6. For releases, add the Actions variable `GOOGLE_OAUTH_CLIENT_ID` and secret `GOOGLE_OAUTH_CLIENT_SECRET`. The
+   workflow writes them into the packaged `appsettings.oauth.json`.
+7. Apply for verification: homepage, privacy policy URL, a justification for each calendar scope and a demo video.
+   Until it is granted, users see an "unverified app" warning and the project is capped at 100 users. The privacy
+   policy must say that calendar data is read on the user's PC, sent only to the CLI agent the user chose, and
+   never stored on a server by Cue.
+
+Then verify with a real account:
+
+- [ ] Sign in; the consent screen lists only the scopes above; Settings shows the account.
+- [ ] A test event two minutes ahead with a guest: starting a call names it after the event.
+- [ ] "Choose calendars" lists calendars and the ticks survive a restart.
+- [ ] Sign out; `myaccount.google.com/permissions` no longer lists Cue, and `%LOCALAPPDATA%\Cue\auth` holds no
+      token files.
+- [ ] Revoke access at Google while signed in: the next call shows "Reconnect Google" and still works.
+
 ## Pin the signer (once, before the first signed release)
 
 1. Run the workflow by hand (`version` = `0.0.1`, `unsigned` off). It signs, uploads the artifacts, then fails at
@@ -77,7 +112,8 @@ reaches users. It asks GitHub for the *latest* release, so keep non-Windows rele
 1. Every URL and redirect is HTTPS on a GitHub download host.
 2. The package's SHA-256 matches `SHA256SUMS.txt`.
 3. Every `.exe`, `.dll` and other program file has a valid signature: the pinned publisher, or Microsoft / the .NET
-   Foundation for their own dependency files. Cue's files and Velopack's updater must be the pinned publisher.
+   Foundation for their own dependency files (plus the publishers of `Newtonsoft.Json.dll` and `NodaTime.dll`, each
+   for that file only). Cue's files and Velopack's updater must be the pinned publisher.
 4. The signed `Cue.App.dll` carries the release's version (no replaying an old signed build).
 
 Not covered by signatures: non-program files such as `Cue.App.runtimeconfig.json` and `deps.json`, which only the
