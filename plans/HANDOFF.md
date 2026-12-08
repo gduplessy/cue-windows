@@ -12,7 +12,7 @@ Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `wind
 ## State at this snapshot
 
 - Done and merged: 001-022 and 024. Open for the owner: live end-to-end call (021), operator checks in `plans/README.md` (022), signing setup and signer pin in `windows/RELEASING.md` (024).
-- Next: 023 (needs the owner's Google OAuth client for sign-in), then 025 after 023. Also open: use the icons in `windows/brand/` in the tray, app and installer (the tray still draws a blue "C").
+- Next: 023 (needs the owner's Google OAuth client for sign-in), then 025 after 023.
 - `README.md` describes the fork; keep its Status table current as work lands.
 - If a plan session died (usage limit), either tell it to continue, or check its worktree for uncommitted work before restarting the plan.
 

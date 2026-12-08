@@ -124,7 +124,7 @@ jobs:
             $publish = Join-Path $env:RUNNER_TEMP "publish\$rid"
             dotnet publish src/Cue.App/Cue.App.csproj -c Release -r $rid --self-contained true "-p:Version=$env:VERSION" -o $publish
             dotnet vpk pack --packId CueWindows --packTitle Cue --packAuthors 'Cue Contributors' `
-              --packVersion $env:VERSION --packDir $publish --mainExe Cue.App.exe `
+              --packVersion $env:VERSION --packDir $publish --mainExe Cue.App.exe --icon brand/icons/cue.ico `
               --channel $rid --runtime $rid --delta None --noPortable --outputDir release @signing
             Move-Item "release/CueWindows-$rid-Setup.exe" "release/Cue-$env:VERSION-$rid-Setup.exe"
           }

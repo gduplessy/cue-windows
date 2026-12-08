@@ -134,7 +134,7 @@ From `windows/`:
 ```powershell
 dotnet tool restore
 dotnet publish src/Cue.App/Cue.App.csproj -c Release -r win-x64 --self-contained true -p:Version=0.0.1 -o release/publish
-dotnet vpk pack --packId CueWindowsQa --packTitle "Cue QA" --packVersion 0.0.1 --packDir release/publish --mainExe Cue.App.exe --channel win-x64 --runtime win-x64 --delta None --noPortable --outputDir release/qa
+dotnet vpk pack --packId CueWindowsQa --packTitle "Cue QA" --packVersion 0.0.1 --packDir release/publish --mainExe Cue.App.exe --icon brand/icons/cue.ico --channel win-x64 --runtime win-x64 --delta None --noPortable --outputDir release/qa
 ```
 
 The `Qa` id keeps a test install apart from a real one. Then:
