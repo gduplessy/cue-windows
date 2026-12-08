@@ -17,11 +17,14 @@ public class AecDriftSoakTests(ITestOutputHelper output)
     private const int EchoDelaySamples = 2_880; // 60 ms
 
     [SoakTheory]
-    [InlineData(0)]
-    [InlineData(50)]
-    [InlineData(-50)]
-    public void EchoReductionHoldsWhileTheClocksDrift(int microphonePpm)
+    [InlineData(0, 0)]
+    [InlineData(50, 0)]
+    [InlineData(-50, 0)]
+    [InlineData(50, 8)] // capture times as late as the microphone callback: up to 8 ms
+    [InlineData(-50, 8)]
+    public void EchoReductionHoldsWhileTheClocksDrift(int microphonePpm, int jitterMs)
     {
+        var jitter = new Random(2528);
         var minutes = int.TryParse(Environment.GetEnvironmentVariable("CUE_SOAK_MINUTES"), CultureInfo.InvariantCulture, out var m) ? m : 180;
         var farEnd = AecTestSignals.MakeSyntheticSpeechLikeSignal(Rate, 60, 0xC0FFEE_2501); // repeats every minute
         var raw = 0.0;
@@ -66,7 +69,8 @@ public class AecDriftSoakTests(ITestOutputHelper output)
                     }
                     raw += (double)microphone[i] * microphone[i];
                 }
-                stage.PushMicrophone(new AudioFrame(microphone, Rate, start.AddSeconds(captured)));
+                var stamped = captured + (jitter.NextDouble() * jitterMs / 1000);
+                stage.PushMicrophone(new AudioFrame(microphone, Rate, start.AddSeconds(stamped)));
                 micFrames++;
             }
 
@@ -83,13 +87,15 @@ public class AecDriftSoakTests(ITestOutputHelper output)
             var block = reduction.Skip(i).Take(10).ToList();
             output.WriteLine(string.Create(
                 CultureInfo.InvariantCulture,
-                $"{microphonePpm,4} ppm, minutes {i + 1,3}-{i + block.Count,3}: mean {block.Average():0.0} dB, worst minute {block.Min():0.0} dB"));
+                $"{microphonePpm,4} ppm, jitter {jitterMs} ms, minutes {i + 1,3}-{i + block.Count,3}: mean {block.Average():0.0} dB, worst minute {block.Min():0.0} dB"));
         }
         var stats = canceller.SnapshotStats();
-        output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"canceller: delay={stats.EstimatedDelayMs:0}ms erle={stats.ErleDB:0.0}dB"));
-
-        // Short losses while the canceller re-aligns are reported, not asserted (plans/028).
-        output.WriteLine($"minutes with less than 10 dB of reduction: {reduction.Count(r => r < 10)} of {reduction.Count}");
+        output.WriteLine(string.Create(
+            CultureInfo.InvariantCulture,
+            $"canceller: delay={stats.EstimatedDelayMs:0}ms erle={stats.ErleDB:0.0}dB clock={stage.ClockCorrectionPpm:0.0}ppm resyncs={stage.Resyncs}"));
+        output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"worst minute: {reduction.Min():0.0} dB of {reduction.Count} minutes"));
+        Assert.All(reduction, r => Assert.True(r >= 10, $"a minute with only {r:0.0} dB of echo reduction"));
+        Assert.Equal(0, stage.Resyncs);
 
         // Above 40 dB the output is as good as silent, and synthetic audio without a noise floor goes far beyond it.
         var audible = reduction.Select(r => Math.Min(r, 40)).ToList();

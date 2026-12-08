@@ -35,4 +35,17 @@ reference leads by 100 ms (`MaxLiveLeadSamples`, as upstream). With the clock 50
 
 ## Done criteria
 
-- [ ] Soak assertion added and passing at 0, +50 and -50 ppm; the five ported AEC tests unchanged and passing.
+- [x] Soak assertion added and passing at 0, +50 and -50 ppm; the five ported AEC tests unchanged and passing.
+
+## Result (2026-12-07)
+
+- Step 1 (loudspeaker confirmation) was **not run**: it needs the operator. Steps 2 and 3 were done without it, on the
+  synthetic evidence, so the REJECTED branch of the executor note is still open.
+- `EchoCancellationStage` feeds one reference duration per microphone duration and reads the reference along its own
+  timestamps at a rate that follows the microphone capture times (slow loop, 0.02 rad/s, limited per term to
+  1000 ppm). An error over 30 ms lasting 0.5 s (dropped audio) jumps instead. `AcousticEchoCanceller*.cs` unchanged.
+- Soak, 180 simulated minutes per case, worst minute (jitter = microphone capture time late by up to 8 ms):
+  0 ppm 34.1 dB; +50 ppm 34.1 dB; -50 ppm 33.5 dB; +50 ppm jittered 28.0 dB; -50 ppm jittered 31.1 dB. Estimated
+  correction within 0.5 ppm of the true offset; no resyncs.
+- Operator check: run step 1. The `aec` "Stopped" log line now ends with `clock=<n>ppm, resyncs=<n>`; resyncs that
+  grow steadily during an undisturbed session would mean real callback jitter exceeds what was simulated.

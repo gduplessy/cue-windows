@@ -3,7 +3,7 @@
 Machine: Windows 11 Pro build 26100, i7-5820K, default audio device WH-1000XM3 (Bluetooth), .NET SDK 10.0.404,
 Claude Code 2.1.339, codex-cli 0.174.0. Companion: [SECURITY_REVIEW.md](SECURITY_REVIEW.md).
 
-**Verdict: not ready to call 1.0.** Open: echo under clock drift (plan 028), the soak
+**Verdict: not ready to call 1.0.** Open: loudspeaker confirmation of the clock-drift fix (plan 028), the soak
 handle criterion (plan 029), Google
 sign-in and code signing (BLOCKED), and the operator checklist below. No synthetic input was sent to the desktop, no
 real call was read or recorded, nothing was tagged or released.
@@ -98,7 +98,8 @@ Echo reduction on synthetic echo (not a loudspeaker):
 | +50 ppm | steady 20.8 dB, no change from start to end | 0 of 180 |
 | -50 ppm | about 60 dB, with one minute at 4-7 dB about every 30 min | 7 of 180 |
 
-Dips under drift are filed as [plan 028](../../plans/028-echo-canceller-clock-drift.md).
+The table above is the state before [plan 028](../../plans/028-echo-canceller-clock-drift.md). After it, the same soak
+(also with 8 ms of microphone timestamp jitter) has no minute under 28 dB at 0 or ±50 ppm; loudspeaker check open.
 
 Feeding the speech engine faster than it decodes grows memory (unbounded chunk queue, about 3.8 MB per audio minute).
 Live capture arrives at real time and decodes at about 0.2, so this is not reachable in normal use.
