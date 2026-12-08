@@ -58,6 +58,28 @@ public sealed class WindowsPromptDeliveryTests : IDisposable
         return idx < 0 || idx + 1 >= args.Count ? null : args[idx + 1];
     }
 
+    [Fact]
+    public void PromptFilesLeftByAKilledProcessAreRemovedOnFirstUse()
+    {
+        Directory.CreateDirectory(_tempDir);
+        var stale = Path.Combine(_tempDir, "sys-left-over.txt");
+        var recent = Path.Combine(_tempDir, "sys-just-written.txt");
+        var other = Path.Combine(_tempDir, "notes.txt");
+        foreach (var file in new[] { stale, recent, other })
+        {
+            File.WriteAllText(file, "x");
+        }
+        File.SetLastWriteTimeUtc(stale, DateTime.UtcNow.AddHours(-1));
+        File.SetLastWriteTimeUtc(other, DateTime.UtcNow.AddHours(-1));
+
+        var plan = WindowsPromptDelivery.Apply(NoToolsSpec(persistent: true), _tempDir);
+
+        Assert.False(File.Exists(stale));
+        Assert.True(File.Exists(recent));
+        Assert.True(File.Exists(other));
+        Assert.All(plan.TempFiles, file => Assert.True(File.Exists(file)));
+    }
+
     [Fact(DisplayName = "No-tools 50k system prompt moves to a BOM-less file via --system-prompt-file")]
     public void LargeSystemPromptMovesToFile()
     {
