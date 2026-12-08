@@ -30,7 +30,10 @@ public sealed class LinkLauncherTests
     [InlineData("search-ms:query=x&crumb=location:\\\\evil", LinkAction.CopyOnly)]
     [InlineData("javascript:alert(1)", LinkAction.CopyOnly)]
     [InlineData("notion://page/abc", LinkAction.CopyOnly)]
-    [InlineData("C:\\tool.lnk", LinkAction.CopyOnly)]
+    [InlineData("C:\\x.pdf", LinkAction.Reveal)]
+    [InlineData("C:\\missing.lnk", LinkAction.CopyOnly)]
+    [InlineData("C:tool.lnk", LinkAction.CopyOnly)]
+    [InlineData("\\\\?\\C:\\x.pdf", LinkAction.CopyOnly)]
     [InlineData("\\\\server\\share\\tool.lnk", LinkAction.CopyOnly)]
     [InlineData("", LinkAction.CopyOnly)]
     public void DecidesByScheme(string url, LinkAction expected) =>
@@ -39,6 +42,7 @@ public sealed class LinkLauncherTests
     /// <summary>A local executable or shortcut may be shown in Explorer, never run.</summary>
     [Theory]
     [InlineData("file:///C:/tool.lnk")]
+    [InlineData("C:\\tool.lnk")]
     [InlineData("file:///C:/setup.exe")]
     public void LocalProgramsAreOnlyRevealed(string url)
     {
