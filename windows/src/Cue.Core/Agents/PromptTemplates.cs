@@ -7,6 +7,7 @@
 
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Cue.Core.Models;
@@ -1138,6 +1139,35 @@ public static class PromptTemplates
             }
         }
         return null;
+    }
+
+    /// <summary>
+    /// Windows: upstream reads research replies with <c>decodeJSON</c> alone, which fails when text after the
+    /// object contains a brace. This also accepts the first complete object and ignores what follows. Only
+    /// research uses it, so replies that write memory or drive coaching stay strict.
+    /// </summary>
+    public static ResearchWorkerOutput? DecodeResearchReply(string rawText) =>
+        DecodeJSON<ResearchWorkerOutput>(rawText) ?? DecodeFirstObject<ResearchWorkerOutput>(rawText);
+
+    private static T? DecodeFirstObject<T>(string rawText)
+        where T : class
+    {
+        var start = rawText.IndexOf('{', StringComparison.Ordinal);
+        if (start < 0)
+        {
+            return null;
+        }
+
+        var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(rawText[start..]));
+        try
+        {
+            using var first = JsonDocument.ParseValue(ref reader);
+            return TryDecode<T>(first.RootElement.GetRawText());
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private static T? TryDecode<T>(string json)
