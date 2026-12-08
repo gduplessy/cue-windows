@@ -301,7 +301,7 @@ public sealed class WindowsDualAudioCapture : IDualAudioCapture, IDisposable
             {
                 _log?.Info("aec", string.Create(
                     CultureInfo.InvariantCulture,
-                    $"Stopped (frames={stats.FramesProcessed}, farEndActive={stats.FarEndActiveFrames}, delay={stats.EstimatedDelayMs:F1}ms, erle={stats.ErleDB:F1}dB)"));
+                    $"Stopped (frames={stats.FramesProcessed}, farEndActive={stats.FarEndActiveFrames}, delay={stats.EstimatedDelayMs:F1}ms, erle={stats.ErleDB:F1}dB, clock={Echo?.ClockCorrectionPpm ?? 0:F0}ppm, resyncs={Echo?.Resyncs ?? 0})"));
             }
 
             MicChannel?.Writer.TryComplete();

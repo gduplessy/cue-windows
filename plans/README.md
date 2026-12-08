@@ -36,7 +36,7 @@ before starting, honor its STOP conditions, and update your row when done.
 | 025 | Security hardening, soak, parity QA | 7 | P2 | M | 022, 023, 024 | BLOCKED: automated part done (2026-12-07); security FAIL S1 (agent tool access, plan 026, owner decision), S2/S3 (plan 027); echo dips under clock drift (028); one fix (stale system prompt files); reports in `windows/QA/`; OPERATOR checklist in `windows/QA/PARITY_REPORT.md` |
 | 026 | Limit tool access of live agents | 7 | P1 | M | 025 | BLOCKED: owner decision |
 | 027 | Untrusted-data rules and Windows prompt wording | 7 | P1 | S | 025 | TODO |
-| 028 | Echo canceller clock drift | 7 | P2 | M | 016, 025 | TODO |
+| 028 | Echo canceller clock drift | 7 | P2 | M | 016, 025 | DONE (code, 2026-12-07; fixed in `EchoCancellationStage`, canceller unchanged; soak at 0 / ±50 ppm, also with 8 ms timestamp jitter: no minute under 28 dB; +4 stage test cases; OPERATOR open: step 1, 60-minute loudspeaker session, not run) |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 
