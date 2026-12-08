@@ -4,7 +4,7 @@ Machine: Windows 11 Pro build 26100, i7-5820K, default audio device WH-1000XM3 (
 Claude Code 2.1.339, codex-cli 0.174.0. Companion: [SECURITY_REVIEW.md](SECURITY_REVIEW.md).
 
 **Verdict: not ready to call 1.0.** Open: loudspeaker confirmation of the clock-drift fix (plan 028), the soak
-handle criterion (plan 029), Google
+handle criterion on a real-CLI run (plan 029), Google
 sign-in and code signing (BLOCKED), and the operator checklist below. No synthetic input was sent to the desktop, no
 real call was read or recorded, nothing was tagged or released.
 
@@ -80,6 +80,25 @@ Exit 0 after 180.5 minutes: 500 segments (the transcript's last line is at 180 m
 | 165 | 50.9 | 18.6 | 316 | 8 | 0 | 0 |
 | 170 | 51.1 | 18.6 | 292 | 9 | 0 | 0 |
 | 175 | 50.8 | 18.6 | 298 | 9 | 0 | 0 |
+
+### Windowed handle criterion (plan 029, 2026-12-08, stub agents)
+
+Replaces "handles stable within 5%" above: `soak.ps1` now samples every 30 s, and every 15-minute window's median
+must be within 5% of the first window's median.
+
+| Run | Verdict | Median handles per window |
+|---|---|---|
+| `-Minutes 180` | **PASS** | 297, 309, 309, 300, 306, 300, 300, 297, 300, 303, 300, 300 (0% to +4%) |
+| `-Minutes 45` | **FAIL** | 310, 329.5, 344.5 (+6.3%, +11.1%) |
+| `-Minutes 180 -RealCli` | NOT RUN | Needs operator approval: 3 hours of plan quota |
+
+- Both runs: exit 0, no stderr output, `tool_errors` 0, no child processes or prompt files in any sample.
+- The two runs ran at the same time as separate processes. The 45-minute run climbed through all three windows while
+  the 3-hour run's first three read 297, 309, 309. The cause is unknown, and 45 minutes is too short to tell a climb
+  from the oscillation seen in the 3-hour runs. Handle types were not listed.
+- The 3-hour run rose and returned (last window 300): no sign of a leak in it.
+- Working set after minute 15: 54.6 to 52.1 MB, maximum 59.9 (3-hour run).
+- Stub agents start no processes, so this says nothing about handles held for real CLI runs.
 
 ### Component soaks (opt-in tests, `CUE_SOAK=1`)
 
@@ -158,7 +177,8 @@ Mark each PASS or FAIL here.
    the release.
 5. **Live agents:** one real call with brief, research, Sync Recap, memory undo and compact; then quit from the tray and
    confirm no `claude`/`node` processes.
-6. **Real-CLI soak:** `pwsh windows/QA/soak.ps1 -RealCli` (3 hours of plan quota).
+6. **Real-CLI soak:** `pwsh windows/QA/soak.ps1 -RealCli` (3 hours of plan quota). It prints the plan 029 verdict; on
+   FAIL, follow step 3 of that plan.
 7. **Recordings:** the speech real-call gate (`windows/spikes/SttSpike/FINDINGS.md`) and call-detection scenarios.
 8. **OneDrive:** memory vault in a synced folder, run several updates, open the files.
 9. **Google:** create the OAuth client (`windows/RELEASING.md`), sign in, check the meeting title, sign out; try real
