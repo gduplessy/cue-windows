@@ -1,6 +1,6 @@
 # Handoff: orchestrating the Cue Windows port
 
-Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `windows-port-plan` after merging 021 and the drive-letter link fix (450 tests pass, 6 skipped).
+Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `windows-port-plan` after merging 022 and 024 (535 tests pass, 6 skipped).
 
 ## Ground rules from the owner
 
@@ -11,10 +11,9 @@ Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `wind
 
 ## State at this snapshot
 
-- Done and merged: 001-021 (021 still needs a live end-to-end check by the owner).
-- Running: 022 and 024, each in its own session and worktree. Verify and merge each when it reports.
-- Next: 023 (needs the owner's Google OAuth client for sign-in), then 025 after 022-024. After 022 and 024 merge: use the icons in `windows/brand/` in the tray, app and installer (the tray still draws a blue "C").
-- `README.md` describes the fork and marks the HUD and installer "in progress"; update its Status table as 022-024 land.
+- Done and merged: 001-022 and 024. Open for the owner: live end-to-end call (021), operator checks in `plans/README.md` (022), signing setup and signer pin in `windows/RELEASING.md` (024).
+- Next: 023 (needs the owner's Google OAuth client for sign-in), then 025 after 023. Also open: use the icons in `windows/brand/` in the tray, app and installer (the tray still draws a blue "C").
+- `README.md` describes the fork; keep its Status table current as work lands.
 - If a plan session died (usage limit), either tell it to continue, or check its worktree for uncommitted work before restarting the plan.
 
 ## Loop for each finished plan branch

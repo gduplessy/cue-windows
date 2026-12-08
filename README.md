@@ -34,12 +34,12 @@ The Windows version is a rewrite in C# (.NET 10 and WPF). The original Swift sou
 <div align="center">
   <img src="windows/brand/mockups/hud-live.png" alt="Design mockup of the Cue floating panel during a call, with a call brief, an answer card, a contradiction warning and a likely next question" width="460" />
   <br />
-  <sub><b>Design mockup with made-up data.</b> The floating panel (HUD) is being built and is not in the app yet.</sub>
+  <sub><b>Design mockup with made-up data.</b> The floating panel (HUD) is built; the real one differs in layout.</sub>
 </div>
 
 ## Status
 
-**Not ready for everyday use.** There is no installer or release yet; you build it from source. The pieces below have automated tests, but **a complete live call, from audio to exported notes, has not been verified end to end.**
+**Not ready for everyday use.** There is no published release yet; you build it from source. The pieces below have automated tests, but **a complete live call, from audio to exported notes, has not been verified end to end.**
 
 | Area | State |
 | --- | --- |
@@ -48,8 +48,9 @@ The Windows version is a rewrite in C# (.NET 10 and WPF). The original Swift sou
 | On-device transcription | Built, tested on synthetic speech; accuracy on real calls not measured |
 | Call detection and automatic call end | Built; not yet checked against real meeting apps |
 | Tray app, global shortcuts, settings, System Readiness | Built; partly checked by hand |
-| Floating HUD, cards, link chips, banners | In progress |
-| Installer, signing, auto-update | In progress (unsigned at first) |
+| Floating HUD, cards, link chips, banners | Built; screen capture test passes, hands-on and meeting-app checks open |
+| Installer and updates | Built and tried locally, unsigned; no release published |
+| Code signing and in-app update install | Blocked until a signing certificate is set up |
 | Sign in with Google and Google Calendar | Planned |
 | Security hardening, long-run testing, parity review | Planned |
 
@@ -63,7 +64,8 @@ Per-plan detail, including every open check, is in [plans/README.md](plans/READM
 - **Call detection.** Notices when a meeting app starts using your microphone and audio, ignores dictation tools, and offers to start. It can end and save the session when the call goes quiet or the app closes.
 - **Memory across calls.** A local Markdown vault of people, organizations, topics, commitments and vocabulary, with extra guards against Windows path tricks.
 - **Markdown call reports** saved to your Documents folder.
-- **Stealth mode (in progress).** The planned HUD uses `WDA_EXCLUDEFROMCAPTURE` to stay out of screen captures. A prototype was hidden from Windows capture APIs and screenshot tools; Zoom, Teams, Meet, Slack, Discord and OBS are **not yet tested**.
+- **Stealth mode.** The HUD and banners use `WDA_EXCLUDEFROMCAPTURE`, and the header shows whether Windows accepted it. An automated test found them hidden from two Windows capture APIs; Zoom, Teams, Meet, Slack, Discord and OBS are **not yet tested**, so check your own meeting app before relying on it. The Settings window and tray menu remain visible to others.
+- **Rich cards and safe links.** Metrics, charts, tables, quotes and checklists. Link chips open web and mail links, show local files in Explorer without running them, and copy anything else.
 
 ## How it works
 
@@ -85,7 +87,7 @@ flowchart LR
         Preempt["Pre-call brief and<br/>likely next questions"]
     end
 
-    HUD["Floating HUD<br/>(in progress)"]
+    HUD["Stealth floating HUD<br/>(cards, charts, link chips)"]
     Out["Markdown report<br/>and memory vault"]
 
     Mic --> AEC
@@ -177,11 +179,11 @@ Read this before using Cue on a real call.
 | On-device question extractor | Apple Foundation Models (optional) | Not available |
 | App surface | Menu bar | Notification area (tray) |
 | Shortcuts | Menu key equivalents | Configurable global hotkeys |
-| Stealth | `NSPanel` with `sharingType = .none` | `WDA_EXCLUDEFROMCAPTURE` (HUD in progress) |
+| Stealth | `NSPanel` with `sharingType = .none` | `WDA_EXCLUDEFROMCAPTURE`; HUD is not resizable |
 | Calendar | macOS Calendar | Google Calendar (planned) |
 | Process cleanup | Process registry | Process registry plus Job Objects |
 | Prompt delivery to CLIs | Command-line arguments | Files and standard input, to fit Windows limits |
-| Updates | Verified auto-update | Planned |
+| Updates | Verified auto-update | Checks for updates; installing waits for code signing |
 | Releases | Signed `.dmg` and `.zip` | None yet |
 
 Small intentional differences in behavior are marked `// Windows:` in the source. One example: speech that is still being transcribed when a call stops is saved rather than dropped.
@@ -215,6 +217,7 @@ Tests that need real audio devices or speech models are tagged `Device` and are 
 | `windows/src/` | The Windows app: core logic, platform layer, speech, WPF shell |
 | `windows/tests/` | xUnit tests, including ports of the upstream Swift tests |
 | `windows/tools/` | Headless test harness |
+| `windows/RELEASING.md` | How Windows releases are packaged and signed |
 | `windows/brand/` | Logo, icons, mockups and [brand guide](windows/brand/index.html) (open locally) for this fork |
 | `windows/UPSTREAM_SYNC.md` | Which upstream files have been ported, and at what commit |
 | `docs/WINDOWS_PORT_PLAN.md`, `plans/` | Design and the step-by-step build plan |
