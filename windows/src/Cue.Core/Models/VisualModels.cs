@@ -164,6 +164,8 @@ public sealed partial record CardLink
     /// Windows hardening beyond the Swift allowlist: <c>file:</c> URLs and local paths that resolve to a
     /// UNC target (<c>file://server/share</c>, <c>file:////server/share</c>, <c>//server/share</c>) are rejected,
     /// because opening them would make Windows authenticate to a remote host.
+    /// Drive-letter absolute paths (<c>C:\notes.md</c>) are local files. Device paths (<c>\\?\</c>, <c>\\.\</c>),
+    /// drive-relative paths (<c>C:notes.md</c>) and alternate data streams are rejected.
     /// </remarks>
     public static Uri? ValidatedURLFrom(string raw)
     {
@@ -179,7 +181,8 @@ public sealed partial record CardLink
         }
 
         // Local path starting with / or ~/
-        if (trimmed.StartsWith('/') || trimmed.StartsWith("~/", StringComparison.Ordinal))
+        // Windows: or a drive letter, which would otherwise read as a one-letter URL scheme.
+        if (IsLocalPath(trimmed))
         {
             return LocalPathURL(trimmed);
         }
@@ -262,7 +265,8 @@ public sealed partial record CardLink
         }
 
         var lower = urlString.ToLowerInvariant();
-        if (lower.StartsWith('/') || lower.StartsWith("~/", StringComparison.Ordinal) || lower.StartsWith("file://", StringComparison.Ordinal))
+        // Windows: drive-letter paths are local files too.
+        if (IsLocalPath(lower) || lower.StartsWith("file://", StringComparison.Ordinal))
         {
             return LinkKind.LocalFile;
         }
@@ -375,13 +379,26 @@ public sealed partial record CardLink
             }
             return new UriBuilder { Scheme = Uri.UriSchemeFile, Host = "", Path = cleanPath }.Uri;
         }
-        // `~/` expanded to a Windows profile path such as C:\Users\me\notes.md.
-        if (!ReferenceEquals(expanded, trimmed) && Path.IsPathFullyQualified(cleanPath) && !IsUncLike(cleanPath))
+        // Windows: a drive-letter path, as typed or expanded from `~/`. UNC and device paths never match,
+        // and a further ':' would name an NTFS alternate data stream.
+        if (!IsDriveLetterPath(cleanPath) || cleanPath.IndexOf(':', 2) >= 0)
         {
-            return new Uri(cleanPath);
+            return null;
         }
-        return null;
+        // Windows: parsed twice so OriginalString is the file:/// form, which MarkdownMemoryStore writes.
+        return Uri.TryCreate(cleanPath, UriKind.Absolute, out var file)
+            && Uri.TryCreate(file.AbsoluteUri, UriKind.Absolute, out var url)
+                ? url
+                : null;
     }
+
+    /// <summary>Whether <paramref name="raw"/> is written as a local path rather than as a URL.</summary>
+    internal static bool IsLocalPath(string raw) =>
+        raw.StartsWith('/') || raw.StartsWith("~/", StringComparison.Ordinal) || IsDriveLetterPath(raw);
+
+    // Windows: `C:\` or `C:/`. A bare `C:` or drive-relative `C:notes.md` does not count.
+    private static bool IsDriveLetterPath(string path) =>
+        path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] is '\\' or '/';
 
     /// <summary>Swift <c>NSString.expandingTildeInPath</c> for the <c>~/</c> prefix.</summary>
     private static string ExpandTilde(string path) =>
