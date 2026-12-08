@@ -157,7 +157,8 @@ public static partial class CallExporter
         // Local paths ("/…", "~/…") become file URLs; everything else keeps the author's spelling.
         // Windows: Uri.AbsoluteUri would lower-case hosts and add trailing slashes, which Foundation's
         // absoluteString does not, so only the characters Foundation percent-encodes are rewritten.
-        return raw.StartsWith('/') || raw.StartsWith("~/", StringComparison.Ordinal)
+        // Windows: drive-letter paths ("C:\…") are local paths too.
+        return CardLink.IsLocalPath(raw)
             ? url.AbsoluteUri
             : PercentEncodeInvalidCharacters(raw);
     }

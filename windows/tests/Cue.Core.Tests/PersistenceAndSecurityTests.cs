@@ -5,6 +5,8 @@
 using System.Text;
 using Cue.Core.Agents;
 using Cue.Core.Models;
+using Cue.Core.Persistence;
+using Cue.Core.Platform;
 
 namespace Cue.Core.Tests;
 
@@ -250,5 +252,72 @@ public sealed partial class PersistenceAndSecurityTests
 
         // Local, non-UNC file URLs stay allowed.
         Assert.NotNull(CardLink.ValidatedURLFrom("file:///C:/Users/me/notes.md"));
+    }
+
+    [Theory(DisplayName = "CardLink accepts drive-letter absolute paths as local files and exports file:/// URLs")]
+    [InlineData(@"C:\Users\me\notes.md", @"C:\Users\me\notes.md", "file:///C:/Users/me/notes.md")]
+    [InlineData("C:/Users/me/notes.md", @"C:\Users\me\notes.md", "file:///C:/Users/me/notes.md")]
+    [InlineData(@"d:\work\a.cs:42", @"d:\work\a.cs", "file:///d:/work/a.cs")]
+    [InlineData(@"C:\My Docs\100%25 #1.md", @"C:\My Docs\100%25 #1.md", "file:///C:/My%20Docs/100%2525%20%231.md")]
+    public void CardLinkAcceptsDriveLetterPaths(string raw, string localPath, string target)
+    {
+        var link = new CardLink(label: "", urlString: raw);
+
+        Assert.Equal(LinkKind.LocalFile, link.Kind);
+        var url = link.ValidatedURL;
+        Assert.NotNull(url);
+        Assert.True(url.IsFile);
+        Assert.False(url.IsUnc);
+        Assert.Equal(localPath, url.LocalPath);
+        // MarkdownMemoryStore writes OriginalString, so it must be the URL form too.
+        Assert.Equal(target, url.OriginalString);
+        Assert.Equal(target, CallExporter.MarkdownTargetURL(link));
+    }
+
+    [Theory(DisplayName = "CardLink rejects UNC, device, drive-relative, stream and control-character paths")]
+    [InlineData(@"\\server\share\a.md")]
+    [InlineData(@"\\?\C:\Users\me\a.md")]
+    [InlineData(@"\\?\UNC\server\share\a.md")]
+    [InlineData(@"\\.\PhysicalDrive0")]
+    [InlineData("//?/C:/Users/me/a.md")]
+    [InlineData("//./pipe/cue")]
+    [InlineData(@"\??\C:\a.md")]
+    [InlineData("C:")]
+    [InlineData("C:notes.md")]
+    [InlineData(@"\Users\me\a.md")]
+    [InlineData(@"C:\Users\me\a.md:hidden")]
+    [InlineData(@"C:\Users\me\a.md::$DATA")]
+    [InlineData("C:\\Users\\me\\a\0.md")]
+    [InlineData("C:\\Users\\me\\a\nb.md")]
+    [InlineData(@"1:\a.md")]
+    public void CardLinkRejectsUnsafeWindowsPaths(string raw)
+    {
+        var link = new CardLink(label: "Blocked", urlString: raw);
+
+        Assert.Null(CardLink.ValidatedURLFrom(raw));
+        Assert.Empty(CallExporter.MarkdownTargetURL(link));
+    }
+
+    [Fact(DisplayName = "CardLink.extractFromSources keeps ~/ files as valid, exportable links")]
+    public void CardLinkExtractsHomeRelativeSources()
+    {
+        var folder = ".cue-test-" + Guid.NewGuid().ToString("N");
+        var directory = Directory.CreateDirectory(Path.Join(CuePaths.Home(), folder));
+        try
+        {
+            var file = Path.Join(directory.FullName, "notes.md");
+            File.WriteAllText(file, "x");
+
+            var link = Assert.Single(CardLink.ExtractFromSources([$"See ~/{folder}/notes.md for details"]));
+
+            Assert.Equal(LinkKind.LocalFile, link.Kind);
+            Assert.Equal("notes.md", link.Label);
+            Assert.Equal(file, link.SafeURL?.LocalPath);
+            Assert.Equal(new Uri(file).AbsoluteUri, CallExporter.MarkdownTargetURL(link));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
     }
 }
