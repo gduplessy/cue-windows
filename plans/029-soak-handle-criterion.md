@@ -33,4 +33,4 @@ oscillation (likely thread-pool and GC timing, not verified) from a slow leak, a
 
 ## Done criteria
 
-- [ ] PASS or FAIL against the windowed criterion recorded in `windows/QA/PARITY_REPORT.md`
+- [x] PASS or FAIL against the windowed criterion recorded in `windows/QA/PARITY_REPORT.md`

@@ -13,7 +13,7 @@ Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-08, `wind
 
 - Done and merged: 001-024. 023 works against fakes only: live Google sign-in is blocked on the owner's OAuth client (`windows/RELEASING.md`). Open for the owner: live end-to-end call (021), operator checks in `plans/README.md` (022), signing setup and signer pin in `windows/RELEASING.md` (024).
 - 025: reports in `windows/QA/`, including the 3-hour stub soak. The real-CLI soak and operator checks are not done.
-- 026, 027 and 028 (code) are done. Rerun the `Restricted` Device tests after any Claude or Codex CLI update. 028 needs the owner: a loudspeaker session (its step 1) and a watch on `resyncs` in the `aec` log line. 029: windowed sampling is in `soak.ps1` (3-hour stub PASS, a 45-minute stub FAIL); the `-RealCli` soak needs the owner. Known: a `</CALENDAR_EVENT>` tag in invite text is not escaped; `CommandLineLimitThrows206` and `ConcurrentLaunchesReachEof` fail intermittently.
+- 026, 027 and 028 (code) are done. Rerun the `Restricted` Device tests after any Claude or Codex CLI update. 028 needs the owner: a loudspeaker session (its step 1) and a watch on `resyncs` in the `aec` log line. 029: windowed sampling is in `soak.ps1`; the `-RealCli` soak FAILs the 5% criterion without a sustained climb (owner call). Known: a `</CALENDAR_EVENT>` tag in invite text is not escaped; `CommandLineLimitThrows206` and `ConcurrentLaunchesReachEof` fail intermittently.
 - `README.md` describes the fork; keep its Status table current as work lands.
 - If a plan session died (usage limit), either tell it to continue, or check its worktree for uncommitted work before restarting the plan.
 
