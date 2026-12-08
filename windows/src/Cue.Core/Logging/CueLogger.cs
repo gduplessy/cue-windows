@@ -380,18 +380,21 @@ public sealed class CueLogger : ISettingsStoreLog
 
     public void Info(string category, string message)
     {
+        message = LogRedactor.Redact(message);
         WriteDebugOutput("INFO", category, message);
         Enqueue(() => AppendFileLocked("INFO", category, message));
     }
 
     public void Warn(string category, string message)
     {
+        message = LogRedactor.Redact(message);
         WriteDebugOutput("WARN", category, message);
         Enqueue(() => AppendFileLocked("WARN", category, message));
     }
 
     public void Error(string category, string message)
     {
+        message = LogRedactor.Redact(message);
         WriteDebugOutput("ERROR", category, message);
         Enqueue(() => AppendFileLocked("ERROR", category, message));
     }
@@ -704,7 +707,8 @@ public sealed class CueLogger : ISettingsStoreLog
                 writer.WriteNullValue();
                 break;
             case string s:
-                writer.WriteStringValue(s);
+                // Windows: tokens and email addresses stay out of the traces.
+                writer.WriteStringValue(LogRedactor.Redact(s));
                 break;
             case bool b:
                 writer.WriteBooleanValue(b);
