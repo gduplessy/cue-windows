@@ -53,7 +53,7 @@ The Windows version is a rewrite in C# (.NET 10 and WPF). The original Swift sou
 | Code signing and in-app update install | Blocked until a signing certificate is set up |
 | Sign in with Google and Google Calendar | Built against test doubles; live sign-in needs a Google OAuth client |
 | Calendar from a private ICS address (no sign-in) | Built; not tried with a real feed |
-| Security hardening, long-run testing, parity review | Reviewed; the security findings are addressed ([security review](windows/QA/SECURITY_REVIEW.md)); echo drift, real-CLI long run and live checks open |
+| Security hardening, long-run testing, parity review | Reviewed; the security findings are addressed ([security review](windows/QA/SECURITY_REVIEW.md)); loudspeaker echo, real-CLI long run and live checks open |
 
 Per-plan detail, including every open check, is in [plans/README.md](plans/README.md).
 
