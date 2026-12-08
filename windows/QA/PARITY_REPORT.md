@@ -3,7 +3,8 @@
 Machine: Windows 11 Pro build 26100, i7-5820K, default audio device WH-1000XM3 (Bluetooth), .NET SDK 10.0.404,
 Claude Code 2.1.339, codex-cli 0.174.0. Companion: [SECURITY_REVIEW.md](SECURITY_REVIEW.md).
 
-**Verdict: not ready to call 1.0.** Open: security S2-S3 (plan 027), echo under clock drift (plan 028), Google
+**Verdict: not ready to call 1.0.** Open: security S2-S3 (plan 027), echo under clock drift (plan 028), the soak
+handle criterion (plan 029), Google
 sign-in and code signing (BLOCKED), and the operator checklist below. No synthetic input was sent to the desktop, no
 real call was read or recorded, nothing was tagged or released.
 
@@ -33,7 +34,52 @@ screen captures of a meeting.
 does **not** exercise audio, speech, the HUD or real CLI processes. The real-CLI run the plan asks for was not done:
 three hours would have spent the owner's plan quota. Operator: `windows/QA/soak.ps1 -RealCli`.
 
-**IN PROGRESS** when this was written (started 20:52, ends about 23:52). No verdict yet.
+Exit 0 after 180.5 minutes: 500 segments (the transcript's last line is at 180 min), no errors in the logs
+(`tool_errors` 0).
+
+| Criterion (after minute 15) | Verdict | Measured |
+|---|---|---|
+| Working set growth under 20% | PASS | 55.0 to 50.8 MB, never above 55.2 |
+| Handles stable within 5% | **FAIL as written** ([plan 029](../../plans/029-soak-handle-criterion.md)) | Baseline 304; range 292-337 (-4% to +11%); 7 of 33 samples outside. Median 304, final 298, second-half mean lower than first (303 vs 313): oscillation, no growth |
+| Prompt files at most active processes | PASS (trivially: stub agents start no processes) | 0 files, 0 children |
+
+| Minute | Working set MB | Private MB | Handles | Threads | Children | Prompt files |
+|---|---|---|---|---|---|---|
+| 5 | 55.8 | 20.6 | 295 | 9 | 0 | 0 |
+| 10 | 54.8 | 18.5 | 292 | 11 | 0 | 0 |
+| 15 | 55 | 18.7 | 304 | 9 | 0 | 0 |
+| 20 | 55.1 | 18.8 | 316 | 9 | 0 | 0 |
+| 25 | 55.2 | 19 | 319 | 9 | 0 | 0 |
+| 30 | 55.1 | 18.7 | 328 | 8 | 0 | 0 |
+| 35 | 54 | 18.9 | 328 | 9 | 0 | 0 |
+| 40 | 53.1 | 18.4 | 295 | 8 | 0 | 0 |
+| 45 | 52.9 | 18.4 | 307 | 9 | 0 | 0 |
+| 50 | 53.1 | 18.4 | 298 | 9 | 0 | 0 |
+| 55 | 53 | 18.4 | 301 | 9 | 0 | 0 |
+| 60 | 52.8 | 18.5 | 313 | 9 | 0 | 0 |
+| 65 | 52.8 | 18.6 | 292 | 9 | 0 | 0 |
+| 70 | 52.5 | 18.4 | 304 | 9 | 0 | 0 |
+| 75 | 52.6 | 18.6 | 310 | 9 | 0 | 0 |
+| 80 | 51.6 | 18.3 | 322 | 8 | 0 | 0 |
+| 85 | 51.6 | 18.2 | 328 | 9 | 0 | 0 |
+| 90 | 51.7 | 18.5 | 337 | 9 | 0 | 0 |
+| 95 | 51.5 | 18.2 | 328 | 9 | 0 | 0 |
+| 100 | 51.5 | 18.4 | 334 | 9 | 0 | 0 |
+| 105 | 51.5 | 18.3 | 292 | 8 | 0 | 0 |
+| 110 | 51.4 | 18.5 | 301 | 9 | 0 | 0 |
+| 115 | 51.1 | 18.4 | 313 | 8 | 0 | 0 |
+| 120 | 51.3 | 18.7 | 298 | 9 | 0 | 0 |
+| 125 | 51 | 18.5 | 298 | 9 | 0 | 0 |
+| 130 | 51.4 | 18.6 | 301 | 8 | 0 | 0 |
+| 135 | 51.4 | 18.8 | 292 | 9 | 0 | 0 |
+| 140 | 51.2 | 18.4 | 292 | 9 | 0 | 0 |
+| 145 | 51.2 | 18.4 | 304 | 9 | 0 | 0 |
+| 150 | 51.2 | 18.6 | 295 | 9 | 0 | 0 |
+| 155 | 51.2 | 18.6 | 295 | 8 | 0 | 0 |
+| 160 | 50.9 | 18.6 | 307 | 9 | 0 | 0 |
+| 165 | 50.9 | 18.6 | 316 | 8 | 0 | 0 |
+| 170 | 51.1 | 18.6 | 292 | 9 | 0 | 0 |
+| 175 | 50.8 | 18.6 | 298 | 9 | 0 | 0 |
 
 ### Component soaks (opt-in tests, `CUE_SOAK=1`)
 
