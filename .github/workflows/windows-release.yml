@@ -80,6 +80,20 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet test Cue.sln -c Release --no-build --filter "Category!=Device"
 
+      # After the tests, which require the checked-in placeholder to be empty. The client of an installed app is not
+      # confidential (PKCE protects the flow), but it stays out of the repository.
+      - name: Add the Google OAuth client
+        env:
+          GOOGLE_OAUTH_CLIENT_ID: ${{ vars.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+        run: |
+          if (-not ($env:GOOGLE_OAUTH_CLIENT_ID -and $env:GOOGLE_OAUTH_CLIENT_SECRET)) {
+            Write-Output '::warning::No Google OAuth client configured; this build has no Google sign-in.'
+            exit 0
+          }
+          @{ clientId = $env:GOOGLE_OAUTH_CLIENT_ID; clientSecret = $env:GOOGLE_OAUTH_CLIENT_SECRET } |
+            ConvertTo-Json | Set-Content src/Cue.App/appsettings.oauth.json
+
       - name: Sign in to Azure
         if: steps.plan.outputs.sign == 'true'
         uses: azure/login@v2

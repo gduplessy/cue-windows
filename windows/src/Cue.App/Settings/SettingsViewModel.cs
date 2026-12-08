@@ -48,9 +48,12 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         ModelManager models,
         SherpaTranscriptionEngine engine,
         UpdateViewModel updates,
+        AccountViewModel account,
         CueLogger log)
     {
         Updates = updates;
+        Account = account;
+        account.Changed += OnAccountChanged;
         _store = store;
         _windows = windows;
         _orchestrator = orchestrator;
@@ -91,7 +94,23 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     public bool AllowWebSearch { get => S.AllowWebSearch; set => Update(s => s with { AllowWebSearch = value }); }
 
-    public bool UseCalendar { get => S.UseAppleCalendar; set => Update(s => s with { UseAppleCalendar = value }); }
+    // MARK: - Account and calendar
+
+    public AccountViewModel Account { get; }
+
+    public bool UseCalendar
+    {
+        get => S.UseAppleCalendar;
+        set
+        {
+            Update(s => s with { UseAppleCalendar = value });
+            if (value)
+            {
+                Account.OnCalendarContextEnabled();
+            }
+            _ = RefreshReadinessAsync();
+        }
+    }
 
     // MARK: - Notes and identity
 
@@ -338,6 +357,12 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             case ReadinessFix.DownloadHighAccuracyModel:
                 await DownloadAsync([ModelManifest.ParakeetId, ModelManifest.SileroVadId]);
                 break;
+            case ReadinessFix.SignInGoogle or ReadinessFix.ReconnectGoogle:
+                await Account.SignInCommand.ExecuteAsync(null);
+                break;
+            case ReadinessFix.ConnectCalendar:
+                await Account.ConnectCalendarCommand.ExecuteAsync(null);
+                break;
             default:
                 break;
         }
@@ -450,8 +475,11 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         return parts.Count == 0 ? "Memory is already clean" : string.Join(", ", parts);
     }
 
+    private void OnAccountChanged() => _ = RefreshReadinessAsync();
+
     public void Dispose()
     {
+        Account.Changed -= OnAccountChanged;
         _store.PropertyChanged -= OnStoreChanged;
         _windows.Changed -= RefreshAll;
         _orchestrator.PropertyChanged -= OnOrchestratorChanged;

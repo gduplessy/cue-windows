@@ -66,8 +66,41 @@
           <TextBlock Style="{StaticResource Caption}" Text="Hides the HUD and banners from screen shares and screenshots; the HUD header shows whether Windows confirmed it. This window and the tray menu stay visible." />
           <CheckBox Content="Live web search" IsChecked="{Binding AllowWebSearch}" />
           <TextBlock Style="{StaticResource Caption}" Text="Allow read-only web lookups during calls." />
-          <CheckBox Content="Calendar context" IsChecked="{Binding UseCalendar}" />
-          <TextBlock Style="{StaticResource Caption}" Text="Use meetings &amp; attendees from your signed-in calendar for pre-call briefs. Calendar sign-in is not available yet." />
+
+          <TextBlock Style="{StaticResource Header}" Text="Account &amp; Calendar" />
+          <CheckBox Content="Use calendar context" IsChecked="{Binding UseCalendar}" />
+          <TextBlock Style="{StaticResource Caption}" Text="Use meetings &amp; attendees from your calendar for call names and pre-call briefs. They are passed to your chosen CLI agent." />
+          <TextBlock Style="{StaticResource Caption}" Text="{Binding Account.StatusText, Mode=OneWay}" />
+          <WrapPanel>
+            <Button Content="{Binding Account.SignInLabel, Mode=OneWay}" Command="{Binding Account.SignInCommand}" Margin="0,0,8,0"
+                    Visibility="{Binding Account.ShowSignIn, Mode=OneWay, Converter={StaticResource Visible}}" />
+            <Button Content="Allow calendar access" Command="{Binding Account.ConnectCalendarCommand}" Margin="0,0,8,0"
+                    Visibility="{Binding Account.ShowConnectCalendar, Mode=OneWay, Converter={StaticResource Visible}}" />
+            <Button Content="Choose calendars…" Command="{Binding Account.ChooseCalendarsCommand}" Margin="0,0,8,0"
+                    Visibility="{Binding Account.ShowChooseCalendars, Mode=OneWay, Converter={StaticResource Visible}}" />
+            <Button Content="Cancel" Command="{Binding Account.CancelSignInCommand}" Margin="0,0,8,0"
+                    Visibility="{Binding Account.IsBusy, Mode=OneWay, Converter={StaticResource Visible}}" />
+            <Button Content="Sign out" Command="{Binding Account.SignOutCommand}"
+                    Visibility="{Binding Account.ShowSignOut, Mode=OneWay, Converter={StaticResource Visible}}" />
+          </WrapPanel>
+          <ItemsControl ItemsSource="{Binding Account.Calendars}" Margin="0,8,0,0">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <CheckBox IsChecked="{Binding IsSelected}">
+                  <TextBlock Text="{Binding Name}" />
+                </CheckBox>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <TextBlock Style="{StaticResource Label}" Text="Or a read-only calendar address (ICS), no sign-in" />
+          <DockPanel>
+            <Button DockPanel.Dock="Right" Content="Remove" Command="{Binding Account.RemoveFeedCommand}" Margin="6,0,0,0"
+                    Visibility="{Binding Account.HasFeed, Mode=OneWay, Converter={StaticResource Visible}}" />
+            <Button DockPanel.Dock="Right" Content="Save" Click="OnSaveFeed" Margin="6,0,0,0" />
+            <PasswordBox x:Name="FeedAddress" AutomationProperties.Name="Calendar address" />
+          </DockPanel>
+          <TextBlock Style="{StaticResource Caption}" Text="{Binding Account.FeedStatus, Mode=OneWay}" />
+          <TextBlock Style="{StaticResource Caption}" Text="{Binding Account.Message, Mode=OneWay}" />
 
           <TextBlock Style="{StaticResource Header}" Text="Notes &amp; Identity" />
           <TextBlock Style="{StaticResource Label}" Text="Your Name" />
@@ -244,6 +277,15 @@
                   </DataTrigger>
                   <DataTrigger Binding="{Binding Fix}" Value="None">
                     <Setter TargetName="Fix" Property="Visibility" Value="Collapsed" />
+                  </DataTrigger>
+                  <DataTrigger Binding="{Binding Fix}" Value="SignInGoogle">
+                    <Setter TargetName="Fix" Property="Content" Value="Sign in" />
+                  </DataTrigger>
+                  <DataTrigger Binding="{Binding Fix}" Value="ReconnectGoogle">
+                    <Setter TargetName="Fix" Property="Content" Value="Reconnect" />
+                  </DataTrigger>
+                  <DataTrigger Binding="{Binding Fix}" Value="ConnectCalendar">
+                    <Setter TargetName="Fix" Property="Content" Value="Allow" />
                   </DataTrigger>
                   <DataTrigger Binding="{Binding Fix}" Value="DownloadDefaultModel">
                     <Setter TargetName="Fix" Property="Content" Value="Download" />

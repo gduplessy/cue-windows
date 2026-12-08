@@ -24,4 +24,10 @@
   <ItemGroup Label="Speech">
     <PackageVersion Include="org.k2fsa.sherpa.onnx" Version="2.0.3" />
   </ItemGroup>
+  <ItemGroup Label="Calendar">
+    <PackageVersion Include="Google.Apis.Auth" Version="1.79.0" />
+    <PackageVersion Include="Google.Apis.Calendar.v3" Version="1.78.0.4320" />
+    <PackageVersion Include="Ical.Net" Version="5.2.4" />
+    <PackageVersion Include="System.Security.Cryptography.ProtectedData" Version="10.0.15" />
+  </ItemGroup>
 </Project>

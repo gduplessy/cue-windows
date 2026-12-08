@@ -22,6 +22,13 @@ public sealed class UpdatePackageVerifier(AuthenticodeVerifier authenticode, Sig
     /// </summary>
     private static readonly string[] DependencyPublishers = ["Microsoft Corporation", "Community Toolkit (.NET Foundation)"];
 
+    /// <summary>Publishers trusted for one file only: the signed libraries the calendar packages bring (plan 023).</summary>
+    private static readonly Dictionary<string, string> DependencyFiles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Newtonsoft.Json.dll"] = "Json.NET (.NET Foundation)",
+        ["NodaTime.dll"] = "Jonathan Skeet",
+    };
+
     /// <summary>
     /// Every <c>.exe</c>, <c>.dll</c> and anything else that starts like a program needs a valid signature: by the
     /// pinned publisher, or by a known dependency publisher for files that are not Cue's own. The signed <c>Cue.App.dll</c> must carry
@@ -98,12 +105,16 @@ public sealed class UpdatePackageVerifier(AuthenticodeVerifier authenticode, Sig
         // Squirrel.exe is Velopack's updater, which the next update runs; it must be ours too.
         var ours = fileName.StartsWith("Cue", StringComparison.OrdinalIgnoreCase)
             || fileName.Equals("Squirrel.exe", StringComparison.OrdinalIgnoreCase);
-        if (!ours && DependencyPublishers.Contains(signature.Organization, StringComparer.Ordinal))
+        if (!ours && IsKnownDependency(signature.Organization, fileName))
         {
             return;
         }
         throw new ReleaseUpdaterError.TeamIdentifierMismatch(pin.Subject, $"{signature.Subject}, on {fileName}");
     }
+
+    internal static bool IsKnownDependency(string? organization, string fileName) =>
+        DependencyPublishers.Contains(organization, StringComparer.Ordinal)
+        || (DependencyFiles.TryGetValue(fileName, out var publisher) && string.Equals(publisher, organization, StringComparison.Ordinal));
 
     private static void RequireVersion(string assembly, SemanticVersion expected)
     {

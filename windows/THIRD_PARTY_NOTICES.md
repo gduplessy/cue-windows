@@ -58,6 +58,14 @@ redistributables in that bundle are copyright Microsoft Corporation and remain u
 | `OpenTK` and its `OpenTK.*` component packages | 4.3.0 | MIT | https://github.com/opentk/opentk |
 | `OpenTK.GLWpfControl` | 4.2.3 | MIT | https://github.com/varon/GLWpfControl |
 | `OpenTK.redist.glfw` (GLFW) | 3.3.0-pre20200830200122 | zlib/libpng | https://www.glfw.org/ |
+| `Google.Apis`, `Google.Apis.Core`, `Google.Apis.Auth` | 1.79.0 | Apache-2.0 | https://github.com/googleapis/google-api-dotnet-client |
+| `Google.Apis.Calendar.v3` | 1.78.0.4320 | Apache-2.0 | https://github.com/googleapis/google-api-dotnet-client |
+| `NodaTime` | 3.2.2 | Apache-2.0 | https://nodatime.org/ |
+| `Newtonsoft.Json` | 13.0.4 | MIT | https://www.newtonsoft.com/json |
+| `Ical.Net` | 5.2.4 | MIT | https://github.com/ical-org/ical.net |
+| `System.Security.Cryptography.ProtectedData` | 10.0.15 | MIT | https://github.com/dotnet/runtime |
+| `System.Management` | 7.0.2 | MIT | https://github.com/dotnet/runtime |
+| `System.CodeDom` | 7.0.0 | MIT | https://github.com/dotnet/runtime |
 
 ### H.NotifyIcon, CommunityToolkit.Mvvm, Microsoft.Extensions.DependencyInjection, NAudio, Velopack
 
@@ -73,6 +81,17 @@ HarfBuzzSharp); Copyright (c) Stefanos Apostolopoulos and Team OpenTK. Each is l
 permission notice and disclaimer are reproduced under "Cue (upstream)" above. Skia (Copyright (c) Google Inc.,
 BSD-3-Clause), HarfBuzz and GLFW ship their notices in the packages' own license files, which a distribution must
 carry (plan 024).
+
+### Google API client libraries, NodaTime
+
+Copyright Google LLC (Google.Apis*); Copyright Jon Skeet and the Noda Time authors (NodaTime). Licensed under the
+Apache License, Version 2.0 (full text under "Apache License 2.0" below).
+
+### Newtonsoft.Json, Ical.Net, System.*
+
+Copyright (c) James Newton-King (Newtonsoft.Json); Copyright (c) ical-org (Ical.Net); Copyright (c) Microsoft
+Corporation (System.*). Each is licensed under the MIT License, whose permission notice and disclaimer are
+reproduced under "Cue (upstream)" above.
 
 ### sherpa-onnx
 
@@ -155,7 +174,7 @@ SOFTWARE.
 
 ## Apache License 2.0
 
-Applies to sherpa-onnx and the Zipformer weights listed above.
+Applies to sherpa-onnx, the Google API client libraries, NodaTime and the Zipformer weights listed above.
 
 ```
                                  Apache License

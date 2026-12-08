@@ -150,3 +150,23 @@ This plan is the test plan; new automated tests are added for any bug fixed duri
   keeps existing Microsoft signatures), the in-app download-verify-apply-relaunch path, and arm64 on arm64.
 - Security review must also cover the updater: `ReleaseUpdater.cs`, `Cue.Platform.Windows/Updates/**`. Known
   limits: non-program files in a package are protected by checksum only; rollback is manual (`Update.exe apply`).
+
+## Carry-over from plan 023 (binding)
+
+- Live Google sign-in is BLOCKED: no OAuth client. Nothing has talked to Google. Once the owner does
+  `windows/RELEASING.md` "Google sign-in client", run its checklist and the plan 023 manual verification, and
+  confirm the HUD header shows the meeting title. Parity items that need a calendar cannot pass before that.
+- The ICS fallback has only read a fixture feed. Try a real Google and a real Outlook address, including a
+  recurring meeting with a moved instance and a non-IANA time zone name.
+- "Choose calendars" requests `calendar.calendarlist.readonly`, which plan 023 did not list (`events.readonly`
+  cannot list calendars). Keep it, with verification covering it, or drop the picker.
+- Security review must also cover `Cue.Platform.Windows/Google/**`, `Calendar/**`, `Cue.Core/Logging/LogRedactor.cs`
+  and the OAuth step in `windows-release.yml`. Known limits: redaction is pattern-based (a private feed address
+  without `.ics` or `/private-` is not matched; the code never logs it); names and meeting titles are still logged;
+  DPAPI protects tokens from other users, not from other programs of the same user.
+- Unverified in packaging: `Google.Apis*.dll` and `Ical.Net.dll` ship unsigned and must be signed by vpk for the
+  signer check to pass; `Newtonsoft.Json.dll` and `NodaTime.dll` keep their publishers, which
+  `UpdatePackageVerifier` now allows for those file names only. The release package check confirms both.
+- Prompts still say "Apple Calendar" (upstream literals, `UPSTREAM_SYNC.md`). Changing them is a separate commit
+  with snapshot test updates.
+- The root `README.md` status table was not updated by plan 023 (outside its allowed paths).

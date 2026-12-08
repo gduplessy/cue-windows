@@ -38,6 +38,19 @@ public partial class SettingsWindow : Window
         // Upstream re-checks when the app becomes active, e.g. after the user fixed something elsewhere.
         _ = _model.RefreshReadinessAsync();
         _ = _model.RefreshMemoryStatsAsync();
+        if (_model.Account.Calendars.Count == 0)
+        {
+            _ = _model.Account.LoadCalendarsAsync();
+        }
+    }
+
+    // A PasswordBox cannot be bound, and the address must not stay on screen.
+    private void OnSaveFeed(object sender, RoutedEventArgs e)
+    {
+        if (_model.Account.SaveFeed(FeedAddress.Password))
+        {
+            FeedAddress.Clear();
+        }
     }
 
     private void OnShowReadiness(object sender, RoutedEventArgs e) => ShowReadiness();
