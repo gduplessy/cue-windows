@@ -51,7 +51,8 @@ The Windows version is a rewrite in C# (.NET 10 and WPF). The original Swift sou
 | Floating HUD, cards, link chips, banners | Built; screen capture test passes, hands-on and meeting-app checks open |
 | Installer and updates | Built and tried locally, unsigned; no release published |
 | Code signing and in-app update install | Blocked until a signing certificate is set up |
-| Sign in with Google and Google Calendar | Planned |
+| Sign in with Google and Google Calendar | Built against test doubles; live sign-in needs a Google OAuth client |
+| Calendar from a private ICS address (no sign-in) | Built; not tried with a real feed |
 | Security hardening, long-run testing, parity review | Planned |
 
 Per-plan detail, including every open check, is in [plans/README.md](plans/README.md).
@@ -154,7 +155,8 @@ You can change these in Settings.
 | --- | --- |
 | **Microphone** | Your side of the call. Windows microphone privacy settings must allow desktop apps. |
 | **Call app audio** | The other side, captured from the meeting app's process. |
-| **Network** | Model downloads (Hugging Face and GitHub) and whatever your CLI does. |
+| **Calendar** | Optional. Meeting titles, attendees and details feed the pre-call brief. The Google token is stored encrypted for your Windows account. |
+| **Network** | Model downloads (Hugging Face and GitHub), your calendar if you connect one, and whatever your CLI does. |
 
 ## Privacy and security
 
@@ -180,7 +182,7 @@ Read this before using Cue on a real call.
 | App surface | Menu bar | Notification area (tray) |
 | Shortcuts | Menu key equivalents | Configurable global hotkeys |
 | Stealth | `NSPanel` with `sharingType = .none` | `WDA_EXCLUDEFROMCAPTURE`; HUD is not resizable |
-| Calendar | macOS Calendar | Google Calendar (planned) |
+| Calendar | macOS Calendar | Google Calendar or a private ICS address |
 | Process cleanup | Process registry | Process registry plus Job Objects |
 | Prompt delivery to CLIs | Command-line arguments | Files and standard input, to fit Windows limits |
 | Updates | Verified auto-update | Checks for updates; installing waits for code signing |

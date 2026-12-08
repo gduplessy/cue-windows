@@ -1,6 +1,6 @@
 # Handoff: orchestrating the Cue Windows port
 
-Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `windows-port-plan` after merging 022 and 024 (535 tests pass, 6 skipped).
+Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `windows-port-plan` after merging 023 (625 tests pass, 6 skipped).
 
 ## Ground rules from the owner
 
@@ -11,8 +11,8 @@ Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `wind
 
 ## State at this snapshot
 
-- Done and merged: 001-022 and 024. Open for the owner: live end-to-end call (021), operator checks in `plans/README.md` (022), signing setup and signer pin in `windows/RELEASING.md` (024).
-- Next: 023 (needs the owner's Google OAuth client for sign-in), then 025 after 023.
+- Done and merged: 001-024. 023 works against fakes only: live Google sign-in is blocked on the owner's OAuth client (`windows/RELEASING.md`). Open for the owner: live end-to-end call (021), operator checks in `plans/README.md` (022), signing setup and signer pin in `windows/RELEASING.md` (024).
+- Next: 025 (hardening, soak, parity QA); parts of it need the owner.
 - `README.md` describes the fork; keep its Status table current as work lands.
 - If a plan session died (usage limit), either tell it to continue, or check its worktree for uncommitted work before restarting the plan.
 
@@ -44,4 +44,5 @@ Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `wind
 - Review before the app ships: with tools on, the research prompt tells the model to search local files and MCP servers (from plan 019; not exercised with tools on). As built in 021: research has shell (Bash, PowerShell), file reads, local MCP servers, user skills and optional web search; file-edit tools and cloud MCP are off. Recommended: limit it to owner-chosen folders (asked, not yet answered).
 - Decision (open): the default speech mode outputs uppercase, unpunctuated text; recasing is undecided. Codex coach turns take about 17-19 s; Claude is recommended for the coach role.
 - Google OAuth client and consent-screen verification (plan 023); Azure Trusted Signing account (plan 024).
+- Decision: 023 added the `calendar.calendarlist.readonly` scope for the calendar picker (recommended: keep, or drop the picker).
 - An hourly restart-after-usage-limit task was blocked by permission settings and does not exist.
