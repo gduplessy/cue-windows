@@ -4,6 +4,7 @@
 // line, Codex prompts to stdin via `-`. Tool modes add the built-in `PowerShell` tool next to `Bash`.
 // Launching, env scrub and temp-file deletion are plan 018.
 
+using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -26,6 +27,11 @@ public static class WindowsPromptDelivery
     {
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
+
+    // A CLI reads its system prompt file while starting, so an older one belongs to a Cue that was killed.
+    private static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(1);
+
+    private static readonly ConcurrentDictionary<string, bool> SweptDirectories = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Flags from <see cref="ClaudeCLIBackend.BuildLaunchSpec"/> that take a value. The walk copies flag and value
@@ -157,10 +163,36 @@ public static class WindowsPromptDelivery
     private static string WritePromptFile(string tempDir, string content, List<string> tempFiles)
     {
         Directory.CreateDirectory(tempDir);
+        if (SweptDirectories.TryAdd(Path.GetFullPath(tempDir), true))
+        {
+            DeleteLeftOverPromptFiles(tempDir);
+        }
         var path = Path.Combine(tempDir, $"sys-{Guid.NewGuid():N}.txt");
         File.WriteAllText(path, content, Utf8NoBom);
         tempFiles.Add(path);
         return path;
+    }
+
+    /// <summary>
+    /// Once per process and folder: removes prompt files that outlived their process. They can quote the user's profile
+    /// and memory, and nothing else deletes them after a crash or <c>taskkill /F</c>.
+    /// </summary>
+    private static void DeleteLeftOverPromptFiles(string tempDir)
+    {
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(tempDir, "sys-*.txt"))
+            {
+                if (DateTime.UtcNow - File.GetLastWriteTimeUtc(file) > StaleAfter)
+                {
+                    File.Delete(file);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A file another process still holds is left for the next start.
+        }
     }
 
     private static string AddPowerShellAfterBash(string value)

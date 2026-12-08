@@ -1,0 +1,73 @@
+# Plan 025 step 2: replay a long call through Cue.Harness and sample the process.
+# Stub backends by default (free). -RealCli spends the signed-in CLI's plan quota for the whole duration.
+param(
+    [int]$Minutes = 180,
+    [int]$SampleSeconds = 300,
+    [switch]$RealCli,
+    [string]$OutDirectory = (Join-Path $env:TEMP "cue-soak")
+)
+$ErrorActionPreference = 'Stop'
+$windows = Split-Path $PSScriptRoot -Parent
+$out = [IO.Directory]::CreateDirectory($OutDirectory).FullName
+
+# Repeat the sample call back to back. A pass number keeps lines from being exact repeats.
+$sample = Get-Content (Join-Path $windows 'tools\Cue.Harness\samples\demo.txt') |
+    Where-Object { $_ -match '^\[(\d+):(\d\d)\]\s+(you|remote):\s*(.+)$' } |
+    ForEach-Object { [pscustomobject]@{ At = [int]$Matches[1] * 60 + [int]$Matches[2]; Who = $Matches[3]; Text = $Matches[4] } }
+$length = $sample[-1].At + 6
+$lines = for ($pass = 0; $pass * $length -lt $Minutes * 60; $pass++) {
+    foreach ($line in $sample) {
+        $at = $pass * $length + $line.At
+        if ($at -ge $Minutes * 60) { break }
+        '[{0:00}:{1:00}] {2}: {3} (topic {4})' -f [math]::Floor($at / 60), ($at % 60), $line.Who, $line.Text, ($pass + 1)
+    }
+}
+$transcript = Join-Path $out 'soak-transcript.txt'
+Set-Content $transcript $lines
+
+# Run from a copy so the solution can be rebuilt while the soak runs.
+dotnet build (Join-Path $windows 'tools\Cue.Harness') -c Release | Out-Null
+if ($LASTEXITCODE) { throw 'Harness build failed.' }
+$built = Get-ChildItem (Join-Path $windows 'tools\Cue.Harness\bin\Release') -Recurse -Filter Cue.Harness.exe | Select-Object -First 1
+$bin = Join-Path $out 'bin'
+Remove-Item $bin -Recurse -Force -ErrorAction SilentlyContinue
+Copy-Item $built.DirectoryName $bin -Recurse
+
+$arguments = @('--transcript', "`"$transcript`"", '--out', "`"$(Join-Path $out 'run')`"", '--speed', '1')
+if ($RealCli) { $arguments += '--real-cli' }
+$prompts = Join-Path $env:TEMP 'Cue\prompts'
+$process = Start-Process (Join-Path $bin 'Cue.Harness.exe') $arguments -PassThru -WindowStyle Hidden `
+    -RedirectStandardOutput (Join-Path $out 'harness.out.txt') -RedirectStandardError (Join-Path $out 'harness.err.txt')
+$null = $process.Handle # keeps ExitCode readable after exit
+
+function Get-Descendants([int]$Id) {
+    $all = Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name
+    $queue = @($Id)
+    while ($queue) {
+        $next = @($all | Where-Object { $_.ParentProcessId -in $queue -and $_.Name -ne 'conhost.exe' })
+        $next
+        $queue = @($next.ProcessId)
+    }
+}
+
+$csv = Join-Path $out 'samples.csv'
+$start = Get-Date
+while (-not $process.HasExited) {
+    $process.Refresh()
+    if ($process.HasExited) { break }
+    [pscustomobject]@{
+        Minute      = [math]::Round(((Get-Date) - $start).TotalMinutes, 1)
+        WorkingMB   = [math]::Round($process.WorkingSet64 / 1MB, 1)
+        PrivateMB   = [math]::Round($process.PrivateMemorySize64 / 1MB, 1)
+        Handles     = $process.HandleCount
+        Threads     = $process.Threads.Count
+        Children    = @(Get-Descendants $process.Id).Count
+        PromptFiles = @(Get-ChildItem $prompts -File -ErrorAction SilentlyContinue).Count
+        CpuSeconds  = [math]::Round($process.TotalProcessorTime.TotalSeconds, 1)
+    } | Export-Csv $csv -Append -NoTypeInformation
+    $null = $process.WaitForExit($SampleSeconds * 1000)
+}
+$process.WaitForExit()
+"exit $($process.ExitCode) after $([math]::Round(((Get-Date) - $start).TotalMinutes, 1)) min; samples in $csv"
+Import-Csv $csv | Format-Table -AutoSize | Out-String -Width 200
+exit $process.ExitCode

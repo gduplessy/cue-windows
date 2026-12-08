@@ -1,0 +1,120 @@
+# Parity and stability report (plan 025, 2026-12-07)
+
+Machine: Windows 11 Pro build 26100, i7-5820K, default audio device WH-1000XM3 (Bluetooth), .NET SDK 10.0.404,
+Claude Code 2.1.339, codex-cli 0.174.0. Companion: [SECURITY_REVIEW.md](SECURITY_REVIEW.md).
+
+**Verdict: not ready to call 1.0.** Open: security S1-S3 (plans 026, 027), echo under clock drift (plan 028), Google
+sign-in and code signing (BLOCKED), and the operator checklist below. No synthetic input was sent to the desktop, no
+real call was read or recorded, nothing was tagged or released.
+
+## Parity checklist (plan section 8)
+
+| # | Item | Status | Evidence |
+|---|---|---|---|
+| 1 | Ported tests plus Windows path/URI/CLI tests | PASS | Gates at the end of this report |
+| 2 | Both channels on speakers (AEC) and headphones (bypass) | UNVERIFIED live | Headset: capture and model device tests pass; two-channel real-time factor 0.195 default, 0.382 high accuracy; WER 0% on the bundled sample in both modes; self-tone excluded (-5.9 dB, include control +155.9 dB). Loudspeaker echo not tested |
+| 3 | Auto-detect and auto-end on Zoom, Teams, Meet, Slack | UNVERIFIED | State machine and detector tests; device enumeration median 26.8 ms, p95 81.9 ms. No meeting app was used |
+| 4 | Stealth: hidden from shares on, visible off | Automated capture PASS; per-app UNVERIFIED | Readback `0x11`, hidden in GDI and WGC with Stealth on, visible with it off |
+| 5 | Brief, tips, research, Likely Next, summary, Sync Recap, memory update/undo/compact | Partial | Unit and harness tests; real CLIs with tools off (plan 019). Tools-on research and Sync Recap not run live |
+| 6 | Google sign-in, meeting in the brief, sign-out revokes | BLOCKED | No OAuth client. Fakes only |
+| 7 | Zero `claude`/`node` after quit or crash | PASS (crash) | `taskkill /F` mid-research: 0 of 4 descendants left. Tray quit of the app: operator |
+| 8 | Signed update `win-v1.0.0` to `win-v1.0.1` with rollback | BLOCKED | No Azure Trusted Signing, `SignerPin` null. Unsigned install, `Update.exe` update and rollback were verified in plan 024 |
+
+Screenshots (rendered from test data by the HUD device test, Stealth off): [hud](screenshots/hud.png),
+[hud 2](screenshots/hud-2.png), [hud 3](screenshots/hud-3.png), [call detected](screenshots/banner-detected.png),
+[auto-end](screenshots/banner-autoend.png), [notice](screenshots/banner-notice.png). They are WPF visual renders, not
+screen captures of a meeting.
+
+## Soak
+
+### 3-hour harness replay (stub agents)
+
+`windows/QA/soak.ps1 -Minutes 180`. This exercises the orchestrator, context store, memory and process lifetime; it
+does **not** exercise audio, speech, the HUD or real CLI processes. The real-CLI run the plan asks for was not done:
+three hours would have spent the owner's plan quota. Operator: `windows/QA/soak.ps1 -RealCli`.
+
+**IN PROGRESS** when this was written (started 20:52, ends about 23:52). No verdict yet.
+
+### Component soaks (opt-in tests, `CUE_SOAK=1`)
+
+| Test | Result |
+|---|---|
+| `SherpaIdleSoakTests`: 30 min of digital zeros, 4x real time | PASS: no text, working set flat at 315-319 MB |
+| `HudChurnSoakTests`: 3000 card updates, off-screen window | PASS: managed heap flat at 4.0 MB, working set 169-181 MB, handles 756-767, about 60 ms CPU per update. Transcript drawer not exercised |
+| `AecDriftSoakTests`: 3 simulated hours per clock offset | PASS for "no degradation over time"; drift causes dips, below |
+| `AecBenchmarks` (`CUE_PERF=1`) | PASS: 60 s of audio in 1.89 s (budget 3 s). CI keeps `CUE_PERF` unset: shared runners are too variable for a wall-clock budget |
+
+Echo reduction on synthetic echo (not a loudspeaker):
+
+| Microphone clock offset | Reduction over 3 h | Minutes under 10 dB |
+|---|---|---|
+| 0 ppm | 143-161 dB (numerical floor; the test caps at 40 dB) | 0 of 180 |
+| +50 ppm | steady 20.8 dB, no change from start to end | 0 of 180 |
+| -50 ppm | about 60 dB, with one minute at 4-7 dB about every 30 min | 7 of 180 |
+
+Dips under drift are filed as [plan 028](../../plans/028-echo-canceller-clock-drift.md).
+
+Feeding the speech engine faster than it decodes grows memory (unbounded chunk queue, about 3.8 MB per audio minute).
+Live capture arrives at real time and decodes at about 0.2, so this is not reachable in normal use.
+
+## Lifecycle
+
+| Check | Status | Evidence |
+|---|---|---|
+| Sleep/wake during a session | UNVERIFIED | Needs the operator |
+| Unplug/replug headset | UNVERIFIED | Needs the operator |
+| Switch default device | UNVERIFIED | Needs the operator |
+| `taskkill /F` mid-research | PASS | Real CLI, killed at 29 s: no descendants, no prompt files |
+| 20 memory updates in a OneDrive vault | Simulated PASS; OneDrive UNVERIFIED | `MemorySyncContentionTests`: 20 updates while another handle holds the files, note parses, no temp files left; the owner's OneDrive was not written to |
+| Capture start/stop releases the device | PASS | 20 cycles. The test now bounds handle growth only: a falling count had failed it |
+
+## Carry-over decisions
+
+| From | Item | Result |
+|---|---|---|
+| 014 | Byte-compare with a real macOS export | Operator (needs a Mac export) |
+| 016 | Perf budget, drift, loudspeaker echo | Done, plan 028, operator |
+| 020 | Real-call gate; idle zeros | Recordings still pending (measure with `SherpaTranscriptionEngine`; default mode unchanged). Zeros soak done; real hardware idle check open |
+| 022 | Stealth surfaces | Recommend no change: the Settings copy already says Settings and the tray stay visible; accept IME and touch keyboard windows |
+| 022 | Parity gaps (HUD not resizable, transcript not selectable, no pulse/hover, no per-line copy, meeting title rule, auto-end banner replaces detected) | Recommend accepting for 1.0. Owner call |
+| 022 | Operator check table, popup check by screen capture | Open |
+| 023 | Live Google; real ICS feeds | BLOCKED; UNVERIFIED |
+| 023 | `calendar.calendarlist.readonly` scope | Recommend keeping it and including it in verification |
+| 023 | "Apple Calendar" in prompts | Plan 027 |
+| 023 | Root `README.md` status and installer text | Stale; outside this plan's paths |
+| 024 | Signing, workflow run, in-app update, arm64, vpk signing of `Google.Apis*`/`Ical.Net` | BLOCKED or UNVERIFIED: `windows/RELEASING.md` "Operator checks (open)" |
+
+## Device tests
+
+Run with microphone and camera idle. Platform: 21 pass, 1 skip, 1 failure (`StopReleasesDevice`, a test bug, fixed and
+passing on its own). App: 1 pass, 1 skip. The whole device suite was **not** rerun as one pass after that fix.
+
+## Gates
+
+Run from `windows/` on 2026-12-07:
+
+- `dotnet build Cue.sln -c Release --no-incremental`: 0 warnings, 0 errors.
+- `dotnet test Cue.sln -c Release --no-build --filter "Category!=Device"`: Failed 0 (App 66, Core 367 with 7 opt-in or
+  documented skips, Platform 196).
+- `dotnet format Cue.sln --verify-no-changes`: exit 0.
+
+## Operator checklist
+
+Mark each PASS or FAIL here.
+
+1. **Decide S1** (agent tool access, plan 026). Release blocker.
+2. **Speakers:** play remote speech; no "You" lines of the other party; `aec` log shows delay under 240 ms and positive
+   ERLE. Switch speakers and headphones mid-call. Leave a real device idle and confirm no text.
+3. **Devices:** sleep/wake, unplug/replug the headset, switch the default device, each during a session.
+4. **Meeting apps:** Zoom, Teams, Meet (Chrome, Edge), Slack, Discord, OBS, RDP, PowerPoint: detection, auto-end, and
+   Stealth per the "Plan 022 operator checks" table in `plans/README.md`. A visible HUD with readback `0x11` blocks
+   the release.
+5. **Live agents:** one real call with brief, research, Sync Recap, memory undo and compact; then quit from the tray and
+   confirm no `claude`/`node` processes.
+6. **Real-CLI soak:** `pwsh windows/QA/soak.ps1 -RealCli` (3 hours of plan quota).
+7. **Recordings:** the speech real-call gate (`windows/spikes/SttSpike/FINDINGS.md`) and call-detection scenarios.
+8. **OneDrive:** memory vault in a synced folder, run several updates, open the files.
+9. **Google:** create the OAuth client (`windows/RELEASING.md`), sign in, check the meeting title, sign out; try real
+   Google and Outlook ICS addresses, including a moved recurring instance.
+10. **Signing and release:** Azure Trusted Signing, pin the signer, run the workflow, signed update and rollback, arm64.
+11. **macOS export:** compare one export byte for byte.
