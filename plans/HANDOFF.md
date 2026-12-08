@@ -1,6 +1,6 @@
 # Handoff: orchestrating the Cue Windows port
 
-Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `windows-port-plan` after merging 023 (625 tests pass, 6 skipped).
+Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `windows-port-plan` after merging 025's first part (629 tests pass, 7 skipped).
 
 ## Ground rules from the owner
 
@@ -12,7 +12,8 @@ Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `wind
 ## State at this snapshot
 
 - Done and merged: 001-024. 023 works against fakes only: live Google sign-in is blocked on the owner's OAuth client (`windows/RELEASING.md`). Open for the owner: live end-to-end call (021), operator checks in `plans/README.md` (022), signing setup and signer pin in `windows/RELEASING.md` (024).
-- Next: 025 (hardening, soak, parity QA); parts of it need the owner.
+- 025: reports in `windows/QA/`. Its 3-hour stub soak was still running (handle count above the limit at that point); merge the follow-up commit on `claude/elastic-goodall-072768` when its session reports.
+- Next: 027 and 028. 026 (limit live agent tool access, security finding S1) waits for the owner's decision and should land before any release.
 - `README.md` describes the fork; keep its Status table current as work lands.
 - If a plan session died (usage limit), either tell it to continue, or check its worktree for uncommitted work before restarting the plan.
 
