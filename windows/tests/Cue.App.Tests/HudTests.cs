@@ -150,7 +150,7 @@ public sealed class HudTests : IDisposable
         var opened = 0;
         var postCall = HudPostCallView.Create(
             new HudPostCallState(report, IsSyncing: false, CanResume: true, MemoryEnabled: true, IsUpdatingMemory: false, null),
-            new HudPostCallCommands(() => opened++, () => { }, () => { }, () => { }, () => { }, () => { }));
+            new HudPostCallCommands(() => opened++, () => { }, () => { }, () => { }, () => { }, () => { }, () => { }, () => { }));
         var likely = HudPreemptedQuestionsView.Create(
             [new PreemptedQuestion("What about price?", "It holds.", ["Signed in 2025"])],
             isPreempting: false,
@@ -167,6 +167,57 @@ public sealed class HudTests : IDisposable
         Visuals.Click(Visuals.Button(postCall, "Open Markdown"));
         Assert.Equal(1, opened);
         Assert.Contains("It holds.", Visuals.Text(likely), StringComparison.Ordinal);
+    });
+
+    [Fact]
+    public void SyncRecapAsksOncePerReportBeforeItRuns()
+    {
+        var gate = new SyncRecapGate();
+        var report = Guid.NewGuid();
+        var other = Guid.NewGuid();
+
+        Assert.False(gate.Confirm(report));
+        Assert.False(gate.Request(report));
+        Assert.True(gate.IsPending(report));
+        Assert.False(gate.Confirm(other));
+        gate.Cancel();
+        Assert.False(gate.IsPending(report));
+        Assert.False(gate.Confirm(report));
+
+        Assert.False(gate.Request(report));
+        Assert.True(gate.Confirm(report));
+        Assert.False(gate.IsPending(report));
+        Assert.True(gate.Request(report));
+        Assert.False(gate.Request(other));
+    }
+
+    [Fact]
+    public void TheSyncRecapConfirmationStaysInsideTheHud() => Sta.Run(() =>
+    {
+        var report = new PostCallReport(
+            "Weekly sync", DateTimeOffset.Now, DateTimeOffset.Now, "We agreed.", @"C:
+otes\sync.md");
+        var state = new HudPostCallState(
+            report, IsSyncing: false, CanResume: false, MemoryEnabled: false, IsUpdatingMemory: false, null,
+            ConfirmingSync: true);
+        var (started, confirmed, cancelled) = (0, 0, 0);
+        var commands = new HudPostCallCommands(
+            () => { }, () => started++, () => confirmed++, () => cancelled++, () => { }, () => { }, () => { }, () => { });
+
+        var asking = HudPostCallView.Create(state, commands);
+
+        Assert.Contains("can write through your connectors", Visuals.Text(asking), StringComparison.Ordinal);
+        Assert.DoesNotContain("Sync Recap", Visuals.Descendants(asking).OfType<System.Windows.Controls.Button>()
+            .Select(System.Windows.Automation.AutomationProperties.GetName));
+        Visuals.Click(Visuals.Button(asking, "Cancel"));
+        Visuals.Click(Visuals.Button(asking, "Run Sync Recap"));
+        Assert.Equal((0, 1, 1), (started, confirmed, cancelled));
+
+        var idle = HudPostCallView.Create(state with { ConfirmingSync = false }, commands);
+
+        Assert.DoesNotContain(HudPostCallView.SyncConfirmationText, Visuals.Text(idle), StringComparison.Ordinal);
+        Visuals.Click(Visuals.Button(idle, "Sync Recap"));
+        Assert.Equal(1, started);
     });
 
     [Fact]

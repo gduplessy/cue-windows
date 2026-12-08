@@ -1,6 +1,6 @@
 # Handoff: orchestrating the Cue Windows port
 
-Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `windows-port-plan` after merging 025's first part (629 tests pass, 7 skipped).
+Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `windows-port-plan` after merging 027 and the 025 soak result (641 tests pass, 7 skipped).
 
 ## Ground rules from the owner
 
@@ -12,8 +12,8 @@ Read this, then `plans/README.md` (status per plan). Snapshot: 2026-12-07, `wind
 ## State at this snapshot
 
 - Done and merged: 001-024. 023 works against fakes only: live Google sign-in is blocked on the owner's OAuth client (`windows/RELEASING.md`). Open for the owner: live end-to-end call (021), operator checks in `plans/README.md` (022), signing setup and signer pin in `windows/RELEASING.md` (024).
-- 025: reports in `windows/QA/`. Its 3-hour stub soak was still running (handle count above the limit at that point); merge the follow-up commit on `claude/elastic-goodall-072768` when its session reports.
-- 026 (limit live agent tool access) is done: `WindowsToolPolicy.cs`; rerun the `Restricted` Device tests after any Claude or Codex CLI update. Open: 027 and 028 (their sessions were resumed after the usage limit).
+- 025: reports in `windows/QA/`, including the 3-hour stub soak. The real-CLI soak and operator checks are not done.
+- 026 and 027 are done. Rerun the `Restricted` Device tests after any Claude or Codex CLI update. 028 (`claude/compassionate-proskuriakova-ae92f0`) was still running its drift soak; merge it when it reports. 029 (soak handle criterion) waits for 028 so the two soaks do not disturb each other; its real-CLI step needs the owner. Known: a `</CALENDAR_EVENT>` tag in invite text is not escaped; `MemorySyncContentionTests` and `CommandLineLimitThrows206` fail intermittently.
 - `README.md` describes the fork; keep its Status table current as work lands.
 - If a plan session died (usage limit), either tell it to continue, or check its worktree for uncommitted work before restarting the plan.
 

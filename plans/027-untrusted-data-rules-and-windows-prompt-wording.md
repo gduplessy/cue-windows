@@ -35,4 +35,4 @@ still say "Apple Calendar".
 
 ## Done criteria
 
-- [ ] New sentences asserted by tests; no "Apple Calendar" in prompt output; ledger row updated.
+- [x] New sentences asserted by tests; no "Apple Calendar" in prompt output; ledger row updated.

@@ -3,7 +3,7 @@
 Machine: Windows 11 Pro build 26100, i7-5820K, default audio device WH-1000XM3 (Bluetooth), .NET SDK 10.0.404,
 Claude Code 2.1.339, codex-cli 0.174.0. Companion: [SECURITY_REVIEW.md](SECURITY_REVIEW.md).
 
-**Verdict: not ready to call 1.0.** Open: security S2-S3 (plan 027), echo under clock drift (plan 028), the soak
+**Verdict: not ready to call 1.0.** Open: echo under clock drift (plan 028), the soak
 handle criterion (plan 029), Google
 sign-in and code signing (BLOCKED), and the operator checklist below. No synthetic input was sent to the desktop, no
 real call was read or recorded, nothing was tagged or released.
@@ -126,7 +126,7 @@ Live capture arrives at real time and decodes at about 0.2, so this is not reach
 | 022 | Operator check table, popup check by screen capture | Open |
 | 023 | Live Google; real ICS feeds | BLOCKED; UNVERIFIED |
 | 023 | `calendar.calendarlist.readonly` scope | Recommend keeping it and including it in verification |
-| 023 | "Apple Calendar" in prompts | Plan 027 |
+| 023 | "Apple Calendar" in prompts | Done (plan 027) |
 | 023 | Root `README.md` status and installer text | Stale; outside this plan's paths |
 | 024 | Signing, workflow run, in-app update, arm64, vpk signing of `Google.Apis*`/`Ical.Net` | BLOCKED or UNVERIFIED: `windows/RELEASING.md` "Operator checks (open)" |
 

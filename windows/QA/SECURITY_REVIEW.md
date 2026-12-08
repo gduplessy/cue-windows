@@ -3,15 +3,15 @@
 Machine: Windows 11 Pro build 26100, Claude Code 2.1.339, codex-cli 0.174.0. Reviewed on `windows-port-plan` after
 plan 024. Verdicts: PASS, FAIL, FIXED, UNVERIFIED.
 
-S1, the one high-rated finding, was fixed by plan 026 after this review. S2 and S3 remain open (plan 027).
+S1, the one high-rated finding, was fixed by plan 026 after this review. S2 and S3 were addressed by plan 027 (a prompt rule and a confirmation, not enforcement).
 
 ## Summary
 
 | # | Item | Verdict |
 |---|---|---|
 | S1 | Tool access of the pre-call brief and research agents | FIXED (plan 026), with the residual risks listed below |
-| S2 | Calendar text treated as data | **FAIL**: [plan 027](../../plans/027-untrusted-data-rules-and-windows-prompt-wording.md) |
-| S3 | Sync Recap (write-capable agent) | **FAIL**: plan 027 |
+| S2 | Calendar text treated as data | FIXED (prompt rule; no injection tested): [plan 027](../../plans/027-untrusted-data-rules-and-windows-prompt-wording.md) |
+| S3 | Sync Recap (write-capable agent) | FIXED (prompt rule and confirmation; no injection tested): plan 027 |
 | S4 | Memory vault path guards | PASS |
 | S5 | Link opening | PASS |
 | S6 | Prompt and transcript text off argv | PASS |
@@ -51,15 +51,22 @@ Residual risks:
 - The shell opt-in restores the original exposure.
 - The limits are CLI flags. A CLI update could change them (Codex feature names especially): rerun the Device tests
   after updating either CLI. A Claude version without `--restricted` fails to start the agent.
-- Sync Recap is not covered (S3).
+- Sync Recap keeps its tools; plan 027 adds a data-only rule and a confirmation (S3).
 
-## S2. Calendar text (FAIL)
+## S2. Calendar text (FIXED by plan 027)
+
+Update: both guardrails now carry `PromptTemplates.UntrustedDataRule`. This is an instruction to the model, not an
+enforcement. Still open: `FormattedPromptBlock` does not escape a `</CALENDAR_EVENT>` inside invite text, so an invite
+can close the block early. The finding as reviewed follows.
 
 `SafetyGuardrail(readOnly: true)` rule 1 covers `<LIVE_TRANSCRIPT>` only. `CalendarModels.FormattedPromptBlock` puts
 the event title, location, link and up to 600 characters of notes inside `<CALENDAR_EVENT>` with no data-only rule,
 and that block goes to the tools-on brief. Memory (`<CUE_MEMORY>`) does carry such a rule.
 
-## S3. Sync Recap (FAIL)
+## S3. Sync Recap (FIXED by plan 027)
+
+Update: the write guardrail carries the same rule, and the HUD asks for confirmation before the first sync of each call
+report. The agent's tool access is unchanged. The finding as reviewed follows.
 
 `CallOrchestrator.PostCall.cs`: user-clicked, `readOnly: false`, local and cloud MCP, user skills. The agent is told to
 read the saved report, which quotes the call. Its guardrail has no rule that the report is data.
