@@ -5,6 +5,7 @@ param(
     [int]$Minutes = 180,
     [int]$SampleSeconds = 30,
     [switch]$RealCli,
+    [switch]$HandleTypes, # also record the harness's handles by object type in handle-types.csv
     [string]$OutDirectory = (Join-Path $env:TEMP "cue-soak")
 )
 $ErrorActionPreference = 'Stop'
@@ -52,7 +53,9 @@ function Get-Descendants([int]$Id) {
 }
 
 $csv = Join-Path $out 'samples.csv'
-Remove-Item $csv -ErrorAction SilentlyContinue # an earlier run's samples would skew the medians
+$typesCsv = Join-Path $out 'handle-types.csv'
+Remove-Item $csv, $typesCsv -ErrorAction SilentlyContinue # an earlier run's samples would skew the medians
+if ($HandleTypes) { . (Join-Path $PSScriptRoot 'HandleTypes.ps1') }
 $start = Get-Date
 $tick = 0
 while (-not $process.HasExited) {
@@ -68,6 +71,12 @@ while (-not $process.HasExited) {
         PromptFiles = @(Get-ChildItem $prompts -File -ErrorAction SilentlyContinue).Count
         CpuSeconds  = [math]::Round($process.TotalProcessorTime.TotalSeconds, 1)
     } | Export-Csv $csv -Append -NoTypeInformation
+    if ($HandleTypes) {
+        $minute = [math]::Round(((Get-Date) - $start).TotalMinutes, 1)
+        foreach ($pair in [CueHandleTypes]::Count($process.Id).GetEnumerator()) {
+            [pscustomobject]@{ Minute = $minute; Type = $pair.Key; Count = $pair.Value } | Export-Csv $typesCsv -Append -NoTypeInformation
+        }
+    }
     $tick++ # fixed cadence: the time spent sampling does not accumulate
     $wait = $start.AddSeconds($tick * $SampleSeconds) - (Get-Date)
     $null = $process.WaitForExit([math]::Max(0, [int]$wait.TotalMilliseconds))

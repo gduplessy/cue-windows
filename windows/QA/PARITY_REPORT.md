@@ -125,6 +125,32 @@ started by this session alongside): exit 0 after 181 minutes, no stderr, no plan
   30.4.
 - 0-3 child processes, never more prompt files than children; none left afterwards.
 
+Diagnostic run 3 (owner approved; not a verdict run; `soak.ps1 -RealCli -HandleTypes -Minutes 120`, handles by object
+type every 30 s via `windows/QA/HandleTypes.ps1`, no extra tool): exit 0 after 120.8 minutes, no stderr, no plan-limit
+messages, 0 research decode failures, 0 timeouts. Window medians 355, 380.5, 363.5, 394.5, 360, 365, 373, 386 (0% to
++11.1%): the same swings as runs 1 and 2, no sustained climb (first-half median 380, second-half 369.5).
+
+| Handle type | Window medians (15 min) | Min | Max | Last |
+|---|---|---|---|---|
+| Event | 121, 138, 126, 148, 123, 127, 133, 142 | 99 | 162 | 99 |
+| Thread | 26, 34, 29, 39, 27, 29, 32, 36 | 15 | 46 | 15 |
+| File | 53 in every window | 50 | 56 | 51 |
+| EtwRegistration | 95 in every window | 95 | 95 | 95 |
+| Job, Process | 2 in every window | 1 | 3 | 1 |
+| Key, Semaphore, Section, others | flat | | | |
+
+- Only **Event** and **Thread** handles rise and fall. They move together (correlation 1.0, about 2 events per thread)
+  and both return to their floor (Event 99, Thread 15; last sample 318 handles in total).
+- **File** handles track the number of CLI children (correlation 0.96, 50-56): the pipes of the agent processes.
+- Read: the swings are .NET thread-pool and timer threads being added during bursts of agent work and retired after
+  idle, each holding a thread handle and about two events. They are not a leak, and not tied to the number of CLI
+  children. The peak of 46 thread handles was sampled at minute 113; threads sat at 41 for several minutes in
+  places, so a window median can read +10% to +24% without anything held for good.
+- Open: this is an inference from the type pattern. Which component starts the extra threads was not traced.
+- Suggested criterion (owner call, not applied): compare the minimum or low-percentile handle count per window against
+  the first window, which is the floor of the swing; or accept the swing. The 5% median rule and the recorded FAIL
+  verdicts are unchanged.
+
 ### Component soaks (opt-in tests, `CUE_SOAK=1`)
 
 | Test | Result |
