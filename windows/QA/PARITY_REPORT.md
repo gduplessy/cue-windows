@@ -83,8 +83,17 @@ Exit 0 after 180.5 minutes: 500 segments (the transcript's last line is at 180 m
 
 ### Windowed handle criterion (plan 029, 2026-12-08, stub agents)
 
-Replaces "handles stable within 5%" above: `soak.ps1` now samples every 30 s, and every 15-minute window's median
-must be within 5% of the first window's median.
+Replaces "handles stable within 5%" above: `soak.ps1` now samples every 30 s and judges 15-minute window medians. The
+first rule here was that every window median must be within 5% of the first window's. The verdicts below for the stub
+runs and real-CLI runs 1 and 2 were judged by that rule and stand.
+
+**Rule loosened after the data (owner decision, 2026-12-09).** After three real-CLI runs the rule became (in
+`windows/QA/SoakVerdict.ps1`): the last window's median within 5% of the first, no climb across the last three window
+medians, and the swing confined to Event and Thread handles that return to their floor (needs `-HandleTypes`). Why: the
+diagnostic run showed the window swings are thread-pool churn that always returns, which the every-window rule reads as
+failure. It was changed after seeing the results, so a pass under it is weaker evidence than a pass under the original
+rule would have been. Under the new rule, runs 1 and 2 (no handle types) read UNCONFIRMED, not PASS; the 3-hour stub run
+reads UNCONFIRMED; the 45-minute stub run is INCOMPLETE (fewer than four windows).
 
 | Run | Verdict | Median handles per window |
 |---|---|---|
@@ -146,10 +155,12 @@ messages, 0 research decode failures, 0 timeouts. Window medians 355, 380.5, 363
   idle, each holding a thread handle and about two events. They are not a leak, and not tied to the number of CLI
   children. The peak of 46 thread handles was sampled at minute 113; threads sat at 41 for several minutes in
   places, so a window median can read +10% to +24% without anything held for good.
+- Judged by the new rule, this run is **FAIL**: its last window median is +8.7% from the first (outside 5%) and the last
+  three medians rise (365, 373, 386), although Event (101-162, last window low 116) and Thread (17-46, last window low
+  24) are back at their floor. So no real-CLI run passes the new rule yet; the run that came closest to showing the
+  cause still fails it on timing of the last windows.
 - Open: this is an inference from the type pattern. Which component starts the extra threads was not traced.
-- Suggested criterion (owner call, not applied): compare the minimum or low-percentile handle count per window against
-  the first window, which is the floor of the swing; or accept the swing. The 5% median rule and the recorded FAIL
-  verdicts are unchanged.
+- The recorded FAIL verdicts of runs 1 and 2 are unchanged.
 
 ### Component soaks (opt-in tests, `CUE_SOAK=1`)
 

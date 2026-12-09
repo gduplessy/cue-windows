@@ -1,6 +1,6 @@
 # Plan 025 step 2: replay a long call through Cue.Harness and sample the process.
 # Stub backends by default (free). -RealCli spends the signed-in CLI's plan quota for the whole duration.
-# Plan 029: handles are judged by the median of each 15-minute window, not by single samples.
+# Plan 029: handles are judged by the median of each 15-minute window (rule in SoakVerdict.ps1), not by single samples.
 param(
     [int]$Minutes = 180,
     [int]$SampleSeconds = 30,
@@ -84,40 +84,6 @@ while (-not $process.HasExited) {
 $process.WaitForExit()
 "exit $($process.ExitCode) after $([math]::Round(((Get-Date) - $start).TotalMinutes, 1)) min; samples in $csv"
 
-function Get-Median($Values) {
-    $sorted = @($Values | ForEach-Object { [double]$_ } | Sort-Object)
-    ($sorted[[math]::Floor(($sorted.Count - 1) / 2)] + $sorted[[math]::Floor($sorted.Count / 2)]) / 2
-}
-
-# Samples taken after -Minutes belong to shutdown, not to a window.
-$windowMinutes = 15
-$baseline = $null
-$windows = @(Import-Csv $csv | Where-Object { [double]$_.Minute -lt $Minutes } |
-    Group-Object { [int][math]::Floor([double]$_.Minute / $windowMinutes) } |
-    Sort-Object { [int]$_.Name } |
-    ForEach-Object {
-        $median = Get-Median $_.Group.Handles
-        if ($null -eq $baseline) { $baseline = $median }
-        $from = [int]$_.Name * $windowMinutes
-        $range = $_.Group.Handles | ForEach-Object { [int]$_ } | Measure-Object -Minimum -Maximum
-        [pscustomobject]@{
-            Window        = '{0}-{1}' -f $from, [math]::Min($from + $windowMinutes, $Minutes)
-            Samples       = $_.Count
-            MedianHandles = $median
-            DeltaPercent  = [math]::Round(($median - $baseline) / $baseline * 100, 1)
-            MinHandles    = $range.Minimum
-            MaxHandles    = $range.Maximum
-            MedianWorkMB  = [math]::Round((Get-Median $_.Group.WorkingMB), 1)
-            MaxChildren   = ($_.Group.Children | ForEach-Object { [int]$_ } | Measure-Object -Maximum).Maximum
-            MaxPrompts    = ($_.Group.PromptFiles | ForEach-Object { [int]$_ } | Measure-Object -Maximum).Maximum
-        }
-    })
-$windows | Format-Table -AutoSize | Out-String -Width 200
-
-$expected = [math]::Ceiling($Minutes / $windowMinutes)
-$outside = @($windows | Where-Object { [math]::Abs($_.MedianHandles - $baseline) -gt 0.05 * $baseline })
-$verdict = if ($process.ExitCode -or $windows.Count -lt $expected -or $windows.Count -lt 2) { 'INCOMPLETE' }
-    elseif ($outside) { 'FAIL' }
-    else { 'PASS' }
-"handle medians within 5% of the first window: $verdict ($($windows.Count) of $expected windows, $($outside.Count) outside)"
+. (Join-Path $PSScriptRoot 'SoakVerdict.ps1')
+Get-SoakVerdict -Directory $out -Minutes $Minutes -ExitCode $process.ExitCode
 exit $process.ExitCode
