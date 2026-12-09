@@ -1,9 +1,11 @@
 # Plan 025 step 2: replay a long call through Cue.Harness and sample the process.
 # Stub backends by default (free). -RealCli spends the signed-in CLI's plan quota for the whole duration.
+# Plan 029: handles are judged by the median of each 15-minute window (rule in SoakVerdict.ps1), not by single samples.
 param(
     [int]$Minutes = 180,
-    [int]$SampleSeconds = 300,
+    [int]$SampleSeconds = 30,
     [switch]$RealCli,
+    [switch]$HandleTypes, # also record the harness's handles by object type in handle-types.csv
     [string]$OutDirectory = (Join-Path $env:TEMP "cue-soak")
 )
 $ErrorActionPreference = 'Stop'
@@ -51,7 +53,11 @@ function Get-Descendants([int]$Id) {
 }
 
 $csv = Join-Path $out 'samples.csv'
+$typesCsv = Join-Path $out 'handle-types.csv'
+Remove-Item $csv, $typesCsv -ErrorAction SilentlyContinue # an earlier run's samples would skew the medians
+if ($HandleTypes) { . (Join-Path $PSScriptRoot 'HandleTypes.ps1') }
 $start = Get-Date
+$tick = 0
 while (-not $process.HasExited) {
     $process.Refresh()
     if ($process.HasExited) { break }
@@ -65,9 +71,19 @@ while (-not $process.HasExited) {
         PromptFiles = @(Get-ChildItem $prompts -File -ErrorAction SilentlyContinue).Count
         CpuSeconds  = [math]::Round($process.TotalProcessorTime.TotalSeconds, 1)
     } | Export-Csv $csv -Append -NoTypeInformation
-    $null = $process.WaitForExit($SampleSeconds * 1000)
+    if ($HandleTypes) {
+        $minute = [math]::Round(((Get-Date) - $start).TotalMinutes, 1)
+        foreach ($pair in [CueHandleTypes]::Count($process.Id).GetEnumerator()) {
+            [pscustomobject]@{ Minute = $minute; Type = $pair.Key; Count = $pair.Value } | Export-Csv $typesCsv -Append -NoTypeInformation
+        }
+    }
+    $tick++ # fixed cadence: the time spent sampling does not accumulate
+    $wait = $start.AddSeconds($tick * $SampleSeconds) - (Get-Date)
+    $null = $process.WaitForExit([math]::Max(0, [int]$wait.TotalMilliseconds))
 }
 $process.WaitForExit()
 "exit $($process.ExitCode) after $([math]::Round(((Get-Date) - $start).TotalMinutes, 1)) min; samples in $csv"
-Import-Csv $csv | Format-Table -AutoSize | Out-String -Width 200
+
+. (Join-Path $PSScriptRoot 'SoakVerdict.ps1')
+Get-SoakVerdict -Directory $out -Minutes $Minutes -ExitCode $process.ExitCode
 exit $process.ExitCode

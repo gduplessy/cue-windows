@@ -4,7 +4,7 @@ Machine: Windows 11 Pro build 26100, i7-5820K, default audio device WH-1000XM3 (
 Claude Code 2.1.339, codex-cli 0.174.0. Companion: [SECURITY_REVIEW.md](SECURITY_REVIEW.md).
 
 **Verdict: not ready to call 1.0.** Open: loudspeaker confirmation of the clock-drift fix (plan 028), the soak
-handle criterion (plan 029), Google
+handle criterion (plan 029: FAIL on both real-CLI runs, handles released by the end), Google
 sign-in and code signing (BLOCKED), and the operator checklist below. No synthetic input was sent to the desktop, no
 real call was read or recorded, nothing was tagged or released.
 
@@ -80,6 +80,87 @@ Exit 0 after 180.5 minutes: 500 segments (the transcript's last line is at 180 m
 | 165 | 50.9 | 18.6 | 316 | 8 | 0 | 0 |
 | 170 | 51.1 | 18.6 | 292 | 9 | 0 | 0 |
 | 175 | 50.8 | 18.6 | 298 | 9 | 0 | 0 |
+
+### Windowed handle criterion (plan 029, 2026-12-08, stub agents)
+
+Replaces "handles stable within 5%" above: `soak.ps1` now samples every 30 s and judges 15-minute window medians. The
+first rule here was that every window median must be within 5% of the first window's. The verdicts below for the stub
+runs and real-CLI runs 1 and 2 were judged by that rule and stand.
+
+**Rule loosened after the data (owner decision, 2026-12-09).** After three real-CLI runs the rule became (in
+`windows/QA/SoakVerdict.ps1`): the last window's median within 5% of the first, no climb across the last three window
+medians, and the swing confined to Event and Thread handles that return to their floor (needs `-HandleTypes`). Why: the
+diagnostic run showed the window swings are thread-pool churn that always returns, which the every-window rule reads as
+failure. It was changed after seeing the results, so a pass under it is weaker evidence than a pass under the original
+rule would have been. Under the new rule, runs 1 and 2 (no handle types) read UNCONFIRMED, not PASS; the 3-hour stub run
+reads UNCONFIRMED; the 45-minute stub run is INCOMPLETE (fewer than four windows).
+
+| Run | Verdict | Median handles per window |
+|---|---|---|
+| `-Minutes 180` | **PASS** | 297, 309, 309, 300, 306, 300, 300, 297, 300, 303, 300, 300 (0% to +4%) |
+| `-Minutes 45` | **FAIL** | 310, 329.5, 344.5 (+6.3%, +11.1%) |
+| `-Minutes 180 -RealCli`, run 1 | **FAIL** | 344.5, 386, 371.5, 377, 354.5, 359.5, 392, 371.5, 392, 388.5, 365.5, 358 (0% to +13.8%, 8 outside) |
+| `-Minutes 180 -RealCli`, run 2 | **FAIL** | 344, 365.5, 367, 406.5, 372, 365, 373.5, 377, 391, 411.5, 428, 347.5 (0% to +24.4%, 10 outside) |
+
+- Both stub runs: exit 0, no stderr output, `tool_errors` 0, no child processes or prompt files in any sample.
+- The two runs ran at the same time as separate processes. The 45-minute run climbed through all three windows while
+  the 3-hour run's first three read 297, 309, 309. The cause is unknown, and 45 minutes is too short to tell a climb
+  from the oscillation seen in the 3-hour runs. Handle types were not listed.
+- The 3-hour run rose and returned (last window 300): no sign of a leak in it.
+- Working set after minute 15: 54.6 to 52.1 MB, maximum 59.9 (3-hour run).
+- Stub agents start no processes, so the stub runs say nothing about handles held for real CLI runs.
+
+Real-CLI run 1 (owner approved; Claude backend, `claude-haiku-4-5`, tools off): exit 0 after 180.7 minutes, no stderr.
+
+- The 5-hour plan limit was hit at about minute 153; later agent turns and the final memory update failed. Not rerun.
+  The ten windows before it already FAIL (7 outside).
+- No sustained climb: the last window is 358 (+3.9%), single samples after minute 15 ranged 319-419 and the final one
+  was 326. Plan step 3 applies to climbing medians, so handle types were not listed (`handle.exe` is not installed).
+- Working set 58.8 to 61.0 MB, maximum 65.0 (under 20%). Private memory window medians rose slowly, 20.9 to 22.4 MB.
+- 0-3 child processes, never more prompt files than children; no harness children or prompt files left afterwards.
+- Also logged: 84 research results with `found=false` (tools are off) and 13 research JSON decode failures, where
+  the model added text after the JSON block. Not investigated.
+- Handle counts cover the harness process only, not its CLI children.
+
+Real-CLI run 2 (owner approved; same settings, with the research reply decoding fix merged, no other soak or build
+started by this session alongside): exit 0 after 181 minutes, no stderr, no plan-limit messages.
+
+- Medians rose from 373.5 (minute 90-105) to 428 (minute 150-165), then fell to 347.5 (+1.0%) in the last window. The
+  final sample was 319, the lowest after minute 15. The handles were released, so this is not a monotonic leak; what
+  held them is unknown. Plan step 3 was not run: no handle types were listed, and `handle.exe` is not installed.
+- Research decode failures: **0** (run 1: 13). All 159 research workers returned `found=false`, with tools off.
+- 3 coach turns timed out after 25 s, around minute 145. The final memory update succeeded.
+- Working set 58.3 to 66.9 MB (+15%, under 20%). Private memory window medians 20.3 to 21.4 MB, single samples up to
+  30.4.
+- 0-3 child processes, never more prompt files than children; none left afterwards.
+
+Diagnostic run 3 (owner approved; not a verdict run; `soak.ps1 -RealCli -HandleTypes -Minutes 120`, handles by object
+type every 30 s via `windows/QA/HandleTypes.ps1`, no extra tool): exit 0 after 120.8 minutes, no stderr, no plan-limit
+messages, 0 research decode failures, 0 timeouts. Window medians 355, 380.5, 363.5, 394.5, 360, 365, 373, 386 (0% to
++11.1%): the same swings as runs 1 and 2, no sustained climb (first-half median 380, second-half 369.5).
+
+| Handle type | Window medians (15 min) | Min | Max | Last |
+|---|---|---|---|---|
+| Event | 121, 138, 126, 148, 123, 127, 133, 142 | 99 | 162 | 99 |
+| Thread | 26, 34, 29, 39, 27, 29, 32, 36 | 15 | 46 | 15 |
+| File | 53 in every window | 50 | 56 | 51 |
+| EtwRegistration | 95 in every window | 95 | 95 | 95 |
+| Job, Process | 2 in every window | 1 | 3 | 1 |
+| Key, Semaphore, Section, others | flat | | | |
+
+- Only **Event** and **Thread** handles rise and fall. They move together (correlation 1.0, about 2 events per thread)
+  and both return to their floor (Event 99, Thread 15; last sample 318 handles in total).
+- **File** handles track the number of CLI children (correlation 0.96, 50-56): the pipes of the agent processes.
+- Read: the swings are .NET thread-pool and timer threads being added during bursts of agent work and retired after
+  idle, each holding a thread handle and about two events. They are not a leak, and not tied to the number of CLI
+  children. The peak of 46 thread handles was sampled at minute 113; threads sat at 41 for several minutes in
+  places, so a window median can read +10% to +24% without anything held for good.
+- Judged by the new rule, this run is **FAIL**: its last window median is +8.7% from the first (outside 5%) and the last
+  three medians rise (365, 373, 386), although Event (101-162, last window low 116) and Thread (17-46, last window low
+  24) are back at their floor. So no real-CLI run passes the new rule yet; the run that came closest to showing the
+  cause still fails it on timing of the last windows.
+- Open: this is an inference from the type pattern. Which component starts the extra threads was not traced.
+- The recorded FAIL verdicts of runs 1 and 2 are unchanged.
 
 ### Component soaks (opt-in tests, `CUE_SOAK=1`)
 
@@ -158,7 +239,8 @@ Mark each PASS or FAIL here.
    the release.
 5. **Live agents:** one real call with brief, research, Sync Recap, memory undo and compact; then quit from the tray and
    confirm no `claude`/`node` processes.
-6. **Real-CLI soak:** `pwsh windows/QA/soak.ps1 -RealCli` (3 hours of plan quota).
+6. **Real-CLI soak:** `pwsh windows/QA/soak.ps1 -RealCli` (3 hours of plan quota). It prints the plan 029 verdict; on
+   FAIL, follow step 3 of that plan.
 7. **Recordings:** the speech real-call gate (`windows/spikes/SttSpike/FINDINGS.md`) and call-detection scenarios.
 8. **OneDrive:** memory vault in a synced folder, run several updates, open the files.
 9. **Google:** create the OAuth client (`windows/RELEASING.md`), sign in, check the meeting title, sign out; try real
