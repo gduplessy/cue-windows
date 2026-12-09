@@ -283,7 +283,8 @@ public sealed partial class CallOrchestrator
                 return;
             }
 
-            if (PromptTemplates.DecodeJSON<ResearchWorkerOutput>(rawResponseText) is not { } parsed)
+            // Windows: tolerates text after the JSON object (see DecodeResearchReply)
+            if (PromptTemplates.DecodeResearchReply(rawResponseText) is not { } parsed)
             {
                 var preview = Preview(rawResponseText.Replace('\n', ' '), 180);
                 _log.Warn("research", $"Worker JSON decode failed (allowing retry): {d.Query} | preview={preview}");
