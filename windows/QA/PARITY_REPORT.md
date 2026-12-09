@@ -162,6 +162,34 @@ messages, 0 research decode failures, 0 timeouts. Window medians 355, 380.5, 363
 - Open: this is an inference from the type pattern. Which component starts the extra threads was not traced.
 - The recorded FAIL verdicts of runs 1 and 2 are unchanged.
 
+Verdict run 4 (owner approved; `soak.ps1 -RealCli -HandleTypes -Minutes 120`, judged by the merged `SoakVerdict.ps1` rule
+unchanged): exit 0 after 120.7 minutes, no stderr, no plan-limit messages, 0 decode failures, 0 timeouts.
+
+Verdict: **FAIL** (`last window 8.6% from the first (outside 5%); last three medians 381, 380, 393 (not climbing);
+Event 100-165, last window low 135 (NOT back at floor); Thread 16-48, last window low 33 (NOT back at floor)`).
+
+| Window (min) | 0-15 | 15-30 | 30-45 | 45-60 | 60-75 | 75-90 | 90-105 | 105-120 |
+|---|---|---|---|---|---|---|---|---|
+| Median handles | 362 | 376 | 378.5 | 355 | 388.5 | 381 | 380 | 393 |
+| Delta from first | 0% | +3.9% | +4.6% | -1.9% | +7.3% | +5.2% | +5.0% | +8.6% |
+
+| Handle type | First-window median | Last-window median | Run min | Run max | Last-window min |
+|---|---|---|---|---|---|
+| Event | 125 | 145 | 100 | 165 | 135 |
+| Thread | 28 | 37 | 16 | 48 | 33 |
+| File | 53 | 53 | 50 | 56 | 50 |
+| Job, Process | 2 | 2 | 1 | 3 | 1 |
+| ALPC Port, TpWorkerFactory, Semaphore | flat | flat | | | |
+
+- Read: the window medians stay within about +9% and do not climb over the last three windows, so the rule's trend
+  check passes. The rule still fails the run twice: the last window is outside 5% of the first, and Event and Thread
+  were not at floor in the last window (last-window minimum 135 and 33 against run minimums 100 and 16). Only Event and
+  Thread move, as in run 3. Whether the higher plateau in the second half is more threads kept after bursts or a slow
+  rise cannot be told from this run: the lowest Event and Thread samples of the last window sit about 35 and 17 above
+  the run floor.
+- No rule or criterion was changed to fit this result. Two real-CLI runs (3 and 4) now FAIL the new rule, so the open
+  item stands: a passing real-CLI run, or a decision on the rule.
+
 ### Component soaks (opt-in tests, `CUE_SOAK=1`)
 
 | Test | Result |
