@@ -4,7 +4,7 @@ Machine: Windows 11 Pro build 26100, i7-5820K, default audio device WH-1000XM3 (
 Claude Code 2.1.339, codex-cli 0.174.0. Companion: [SECURITY_REVIEW.md](SECURITY_REVIEW.md).
 
 **Verdict: not ready to call 1.0.** Open: loudspeaker confirmation of the clock-drift fix (plan 028), the soak
-handle criterion (plan 029: FAIL on the real-CLI run, no sustained climb), Google
+handle criterion (plan 029: FAIL on both real-CLI runs, handles released by the end), Google
 sign-in and code signing (BLOCKED), and the operator checklist below. No synthetic input was sent to the desktop, no
 real call was read or recorded, nothing was tagged or released.
 
@@ -90,7 +90,8 @@ must be within 5% of the first window's median.
 |---|---|---|
 | `-Minutes 180` | **PASS** | 297, 309, 309, 300, 306, 300, 300, 297, 300, 303, 300, 300 (0% to +4%) |
 | `-Minutes 45` | **FAIL** | 310, 329.5, 344.5 (+6.3%, +11.1%) |
-| `-Minutes 180 -RealCli` | **FAIL** | 344.5, 386, 371.5, 377, 354.5, 359.5, 392, 371.5, 392, 388.5, 365.5, 358 (0% to +13.8%, 8 outside) |
+| `-Minutes 180 -RealCli`, run 1 | **FAIL** | 344.5, 386, 371.5, 377, 354.5, 359.5, 392, 371.5, 392, 388.5, 365.5, 358 (0% to +13.8%, 8 outside) |
+| `-Minutes 180 -RealCli`, run 2 | **FAIL** | 344, 365.5, 367, 406.5, 372, 365, 373.5, 377, 391, 411.5, 428, 347.5 (0% to +24.4%, 10 outside) |
 
 - Both stub runs: exit 0, no stderr output, `tool_errors` 0, no child processes or prompt files in any sample.
 - The two runs ran at the same time as separate processes. The 45-minute run climbed through all three windows while
@@ -100,7 +101,7 @@ must be within 5% of the first window's median.
 - Working set after minute 15: 54.6 to 52.1 MB, maximum 59.9 (3-hour run).
 - Stub agents start no processes, so the stub runs say nothing about handles held for real CLI runs.
 
-Real-CLI run (owner approved; Claude backend, `claude-haiku-4-5`, tools off): exit 0 after 180.7 minutes, no stderr.
+Real-CLI run 1 (owner approved; Claude backend, `claude-haiku-4-5`, tools off): exit 0 after 180.7 minutes, no stderr.
 
 - The 5-hour plan limit was hit at about minute 153; later agent turns and the final memory update failed. Not rerun.
   The ten windows before it already FAIL (7 outside).
@@ -111,6 +112,18 @@ Real-CLI run (owner approved; Claude backend, `claude-haiku-4-5`, tools off): ex
 - Also logged: 84 research results with `found=false` (tools are off) and 13 research JSON decode failures, where
   the model added text after the JSON block. Not investigated.
 - Handle counts cover the harness process only, not its CLI children.
+
+Real-CLI run 2 (owner approved; same settings, with the research reply decoding fix merged, no other soak or build
+started by this session alongside): exit 0 after 181 minutes, no stderr, no plan-limit messages.
+
+- Medians rose from 373.5 (minute 90-105) to 428 (minute 150-165), then fell to 347.5 (+1.0%) in the last window. The
+  final sample was 319, the lowest after minute 15. The handles were released, so this is not a monotonic leak; what
+  held them is unknown. Plan step 3 was not run: no handle types were listed, and `handle.exe` is not installed.
+- Research decode failures: **0** (run 1: 13). All 159 research workers returned `found=false`, with tools off.
+- 3 coach turns timed out after 25 s, around minute 145. The final memory update succeeded.
+- Working set 58.3 to 66.9 MB (+15%, under 20%). Private memory window medians 20.3 to 21.4 MB, single samples up to
+  30.4.
+- 0-3 child processes, never more prompt files than children; none left afterwards.
 
 ### Component soaks (opt-in tests, `CUE_SOAK=1`)
 
