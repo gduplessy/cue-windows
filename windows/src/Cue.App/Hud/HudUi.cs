@@ -1,5 +1,5 @@
 // Windows-only (plan 022): the few building blocks the ported views share (the HUD chrome primitives of
-// Sources/CueApp/HUD/HUDTheme.swift @ upstream 3c93cab).
+// macos/Sources/CueApp/HUD/HUDTheme.swift @ upstream 3c93cab).
 //
 // No tooltips, context menus or other popups anywhere in the HUD or banners: a popup is a separate window that the
 // display affinity does not cover, so it would show in screen shares. Help text appears inside the window instead.

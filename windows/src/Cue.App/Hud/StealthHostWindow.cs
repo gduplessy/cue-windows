@@ -1,4 +1,4 @@
-// Windows replacement for the NSPanel configuration in Sources/CueApp/HUDPanel.swift @ upstream 3c93cab: the base of
+// Windows replacement for the NSPanel configuration in macos/Sources/CueApp/HUDPanel.swift @ upstream 3c93cab: the base of
 // every always-on-top surface (HUD and banners). Styles and display affinity go through StealthWindow only.
 
 using System.Windows;

@@ -1,4 +1,4 @@
-// Windows: replaces the Core Audio process-object inspector (Sources/CueCore/Audio/AudioProcessInspector.swift)
+// Windows: replaces the Core Audio process-object inspector (macos/Sources/CueCore/Audio/AudioProcessInspector.swift)
 // with WASAPI audio sessions on every active render and capture endpoint (spike 006, hardened SessionMonitor).
 // Poll-only: no session callbacks are registered by Cue, so nothing can block inside a WASAPI callback.
 

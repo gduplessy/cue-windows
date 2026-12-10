@@ -1,4 +1,4 @@
-// Windows replacement for the UserDefaults backing of Sources/CueCore/Models/SettingsStore.swift.
+// Windows replacement for the UserDefaults backing of macos/Sources/CueCore/Models/SettingsStore.swift.
 // Not a ported file.
 
 using Cue.Core.Platform;

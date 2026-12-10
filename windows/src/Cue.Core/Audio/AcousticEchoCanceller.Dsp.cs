@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Audio/AcousticEchoCanceller.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Audio/AcousticEchoCanceller.swift @ upstream 3c93cab
 // RealFFT, HighPassFilter80Hz and StreamingLinearResampler (private in Swift; internal here for unit tests).
 
 using System.Runtime.CompilerServices;

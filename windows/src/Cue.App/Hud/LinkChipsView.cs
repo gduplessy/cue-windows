@@ -1,4 +1,4 @@
-// Ported from Sources/CueApp/LinkChipsView.swift @ upstream 3c93cab. Windows: what a click does is decided by
+// Ported from macos/Sources/CueApp/LinkChipsView.swift @ upstream 3c93cab. Windows: what a click does is decided by
 // LinkLauncher (open web and mail, reveal local files, copy everything else); there is no Option-click.
 
 using System.Windows;

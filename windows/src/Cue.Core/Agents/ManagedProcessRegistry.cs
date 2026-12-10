@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Agents/ManagedProcessRegistry.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Agents/ManagedProcessRegistry.swift @ upstream 3c93cab
 // Windows: holds IManagedProcess handles. Kill() closes the child's Job Object, so the whole tree dies
 // (upstream SIGTERMs direct children only). A crash of Cue closes the job handles too.
 

@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Agents/PromptTemplates.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Agents/PromptTemplates.swift @ upstream 3c93cab
 // Windows: prompt text is copied character for character from the Swift literals. Multi-line raw
 // literals go through Lf/LfText, which turn the source file's CRLF line breaks into the LF the Swift
 // strings contain; interpolated values are passed through untouched.

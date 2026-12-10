@@ -2,7 +2,7 @@
 
 <div align="center">
 
-<img src="assets/cue-icon.png" alt="Cue App Icon" width="96" height="96" />
+<img src="macos/assets/cue-icon.png" alt="Cue App Icon" width="96" height="96" />
 
 # **Cue**
 
@@ -18,7 +18,7 @@
 
 <br />
 
-<img src="assets/cue-hud.png" alt="Cue Floating HUD during an active call showing live waveforms, Pre-Call Brief, metrics, Swift Charts graph, service table, and likely next questions" width="460" />
+<img src="macos/assets/cue-hud.png" alt="Cue Floating HUD during an active call showing live waveforms, Pre-Call Brief, metrics, Swift Charts graph, service table, and likely next questions" width="460" />
 
 </div>
 
@@ -86,13 +86,13 @@ flowchart LR
 ```bash
 git clone https://github.com/maccman/cue.git
 cd cue
-./scripts/build-app.sh release
+./macos/scripts/build-app.sh release
 open build/Cue.app
 ```
 
 <div align="center">
 <br />
-<img src="assets/cue-settings.png" alt="Cue Settings window showing Backend selection, System Readiness, During Calls toggles, Custom Vocabulary, and Automatic Updates" width="480" />
+<img src="macos/assets/cue-settings.png" alt="Cue Settings window showing Backend selection, System Readiness, During Calls toggles, Custom Vocabulary, and Automatic Updates" width="480" />
 </div>
 
 ## Requirements
@@ -125,24 +125,24 @@ Cue is engineered to be local-first, read-only during live calls, and verifiable
 - **Deterministic Process Cleanup** — Every spawned `claude` / `codex` child process is tracked in a central process registry and terminated cleanly when a session ends or when Cue quits.
 - **Hardened Auto-Updates** — `ReleaseUpdater` only downloads over HTTPS from trusted GitHub release hosts, verifies the downloaded archive's **SHA-256** digest against `SHA256SUMS.txt` using `CryptoKit`, validates **`codesign --verify --deep --strict`**, pins the installed **Apple Developer ID `TeamIdentifier`** to prevent signing-identity downgrade attacks, and performs an atomic `.app` swap with automatic rollback.
 
-See [`SECURITY.md`](SECURITY.md) for vulnerability reporting and security architecture details.
+See [`SECURITY.md`](macos/SECURITY.md) for vulnerability reporting and security architecture details.
 
 ## Building & Releasing
 
 ```bash
 # Run the full Swift Testing suite (strict Swift 6 warnings-as-errors)
-swift test -Xswiftc -warnings-as-errors
+swift test --package-path macos -Xswiftc -warnings-as-errors
 
 # Build an ad-hoc signed debug bundle (outputs ./build/Cue.app)
-./scripts/build-app.sh debug
+./macos/scripts/build-app.sh debug
 
 # Build a release bundle, ZIP, DMG, and SHA256SUMS.txt
-./scripts/build-app.sh release --version 1.0.0 --build-number 1 --zip --dmg --checksums
+./macos/scripts/build-app.sh release --version 1.0.0 --build-number 1 --zip --dmg --checksums
 ```
 
-- **Releasing, Signing & Notarization**: See [`docs/RELEASING.md`](docs/RELEASING.md) for cutting version tags (`v*`), configuring GitHub Actions Developer ID signing and Apple notarization (`./scripts/setup-github-signing.sh`), and local packaging.
-- **Contributing**: See [`CONTRIBUTING.md`](CONTRIBUTING.md) for development guidelines and pull request expectations.
-- **Security Policy**: See [`SECURITY.md`](SECURITY.md) for private security disclosures.
+- **Releasing, Signing & Notarization**: See [`macos/docs/RELEASING.md`](macos/docs/RELEASING.md) for cutting version tags (`v*`), configuring GitHub Actions Developer ID signing and Apple notarization (`./scripts/setup-github-signing.sh`), and local packaging.
+- **Contributing**: See [`CONTRIBUTING.md`](macos/CONTRIBUTING.md) for development guidelines and pull request expectations.
+- **Security Policy**: See [`SECURITY.md`](macos/SECURITY.md) for private security disclosures.
 
 ## License
 

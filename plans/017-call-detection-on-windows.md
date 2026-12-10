@@ -7,7 +7,7 @@
 > in `plans/README.md` — unless a reviewer dispatched you and told you they
 > maintain the index.
 >
-> **Drift check (run first)**: `git diff --stat ed90b84..HEAD -- Sources/CueCore/Audio/CallDetector.swift Sources/CueCore/Audio/CallEndMonitor.swift Sources/CueCore/Audio/AudioProcessInspector.swift Tests/CueCoreTests/AudioAndDetectorTests.swift Tests/CueCoreTests/CallEndIntegrationTests.swift`
+> **Drift check (run first)**: `git diff --stat ed90b84..HEAD -- macos/Sources/CueCore/Audio/CallDetector.swift macos/Sources/CueCore/Audio/CallEndMonitor.swift macos/Sources/CueCore/Audio/AudioProcessInspector.swift macos/Tests/CueCoreTests/AudioAndDetectorTests.swift macos/Tests/CueCoreTests/CallEndIntegrationTests.swift`
 > If any listed file changed since this plan was written, compare the
 > "Current state" facts against the live code before proceeding; on a
 > mismatch, treat it as a STOP condition.
@@ -65,10 +65,10 @@ Reusable spike code (copy and harden; the spike project is not referenced by the
 ### Repository facts (apply to every Windows-port plan)
 
 - This repo is `gduplessy/cue-windows`, an unofficial Windows port of the MIT-licensed macOS app `maccman/cue`. The only git remote is `origin` = `https://github.com/gduplessy/cue-windows.git`. Never add `maccman/cue` as a remote you push to.
-- The macOS app is Swift 6.2 (SwiftPM): `Sources/CueCore` (logic), `Sources/CueApp` (UI), `Tests/CueCoreTests` (177 Swift Testing `@Test`s). These upstream files are the **behavioral spec** for the port. They must stay byte-for-byte untouched so upstream merges never conflict.
+- The macOS app is Swift 6.2 (SwiftPM): `macos/Sources/CueCore` (logic), `macos/Sources/CueApp` (UI), `macos/Tests/CueCoreTests` (177 Swift Testing `@Test`s). These upstream files are the **behavioral spec** for the port. They must stay byte-for-byte untouched so upstream merges never conflict.
 - All Windows code lives under `windows/` (C# / .NET 10, WPF). Layout:
   - `windows/Cue.sln`
-  - `windows/src/Cue.Core/` — `net10.0`, pure logic ported 1:1 from `Sources/CueCore`, no Windows APIs
+  - `windows/src/Cue.Core/` — `net10.0`, pure logic ported 1:1 from `macos/Sources/CueCore`, no Windows APIs
   - `windows/src/Cue.Platform.Windows/` — `net10.0-windows`, Win32/WASAPI/process/OS integration
   - `windows/src/Cue.Speech/` — speech-to-text engine adapters
   - `windows/src/Cue.App/` — WPF app (tray, HUD, settings)
@@ -79,26 +79,26 @@ Reusable spike code (copy and harden; the spike project is not referenced by the
 
 ### Porting conventions (Swift → C#)
 
-- **Names stay 1:1** so future upstream diffs port mechanically: Swift type `CallEndStateMachine` → C# `CallEndStateMachine`; members become PascalCase (`selectBestMeeting` → `SelectBestMeeting`, `isFinal` → `IsFinal`). Enum cases → PascalCase enum members. Keep one C# file per Swift file, same base name, in a folder mirroring `Sources/CueCore/<Folder>/`. Namespace `Cue.Core.<Folder>` (e.g. `Cue.Core.Audio`).
+- **Names stay 1:1** so future upstream diffs port mechanically: Swift type `CallEndStateMachine` → C# `CallEndStateMachine`; members become PascalCase (`selectBestMeeting` → `SelectBestMeeting`, `isFinal` → `IsFinal`). Enum cases → PascalCase enum members. Keep one C# file per Swift file, same base name, in a folder mirroring `macos/Sources/CueCore/<Folder>/`. Namespace `Cue.Core.<Folder>` (e.g. `Cue.Core.Audio`).
 - Swift `struct` with value semantics → C# `record struct` or `sealed record` (use `record struct` for small hot-path values, `sealed record` otherwise). Swift `mutating func` on a value type → keep the type a `struct` and mutate in place, or return a new instance — match how the Swift caller uses it.
 - Swift `actor` → `sealed class` that serializes access with a private `SemaphoreSlim(1,1)` (async methods) or `lock` (sync methods). Swift `async throws` → `Task<T>` + exceptions. `Sendable` closures → `Action<T>` / `Func<T>`.
 - Swift `Codable` → `System.Text.Json` with `JsonSerializerDefaults.Web` (camelCase) so the JSON field names match the Swift ones exactly. Missing keys must decode to the same defaults the Swift `init(from:)` uses — read the Swift decoder for each type, not just the property defaults.
 - `Date` → `DateTimeOffset`; `TimeInterval` → `double` seconds (keep units identical to Swift; do not switch to `TimeSpan` in ported logic). Inject time as a parameter wherever Swift does (`at now: Date`) — never call `DateTimeOffset.Now` inside logic Swift receives as a parameter.
 - Regex: Swift `NSRegularExpression`/`Regex` → `System.Text.RegularExpressions.Regex` with `RegexOptions.CultureInvariant`; string comparisons use `StringComparison.Ordinal`/`OrdinalIgnoreCase` unless Swift uses locale-aware APIs.
-- Every C# file ported from Swift starts with: `// Ported from Sources/CueCore/<path>.swift @ upstream 3c93cab` — the sync process (§7 of the design doc) relies on this header.
+- Every C# file ported from Swift starts with: `// Ported from macos/Sources/CueCore/<path>.swift @ upstream 3c93cab` — the sync process (§7 of the design doc) relies on this header.
 - **Tests**: each Swift `@Suite` becomes one xUnit test class in `windows/tests/Cue.Core.Tests/<SameFileName>.cs`. Each `@Test("description") func name()` becomes `[Fact(DisplayName = "description")] public void Name()` (or `async Task`). Port assertions one-for-one (`#expect(a == b)` → `Assert.Equal(b, a)`); do not weaken, merge, or drop assertions. If a Swift test is impossible on Windows (macOS-only API), port it as `[Fact(Skip = "macOS-only: <reason>")]` and add a Windows-equivalent test next to it when the plan says so.
 
 - `windows/spikes/DetectionSpike/FINDINGS.md` (plan 006) is summarised in "Spike 006 decisions" above; read its "Windows exe family table" and "Go/no-go" sections if anything below is unclear. Those decisions are binding.
 - No `windows/src/` exists yet at planning time; plans 001/009/015 create it. Plan 015 pins **NAudio 3.3.0** (see `windows/spikes/AudioCaptureSpike/AudioCaptureSpike.csproj`), while the detection spike used `NAudio.Wasapi` 2.2.1 — use the version already referenced by `Cue.Platform.Windows`; some session/notification API names differ in 3.x (e.g. `MMDeviceEnumerator.CreateNotificationClient`).
 - Swift family matching (`CallDetector.swift` `matchFamily`, ~line 765): an id matches a family if it **starts with** any of the family's `prefixes`; `aggregateFamilies` (~line 666) skips the own app, then skips ids containing any `ignoredUtilitySubstrings` (line 114: `whisper, wispr, spokenly, voiceink, dictat, speech, siri, audacity, garageband, logicpro, ableton, obsproject, screenstudio, cleanshot`), and sets `mainPID` only when `id == family.id`. Swift family keys: `us.zoom.xos`, `com.microsoft.teams`, `com.apple.FaceTime`, `com.cisco.webex`, `co.around.Around` (dedicated); `org.whispersystems.signal-desktop`, `net.whatsapp.WhatsApp`, `com.tinyspeck.slackmacgap`, `com.hnc.Discord`, `ru.keepcoder.Telegram`, `com.google.Chrome`, `company.thebrowser.Browser`, `com.apple.Safari`, `com.brave.Browser`, `org.mozilla.firefox`, `com.microsoft.edgemac`, `app.zen-browser.zen` (duplex). `helperBundleSubstrings` (line 133) marks helpers whose exit is not "app quit".
-- Swift seam (`Sources/CueCore/Audio/AudioProcessInspector.swift`):
+- Swift seam (`macos/Sources/CueCore/Audio/AudioProcessInspector.swift`):
   ```swift
   public struct AudioProcessSnapshot { pid: pid_t; bundleID: String; isRunningInput: Bool; isRunningOutput: Bool }
   public struct AudioInspectionSnapshot { processes: [AudioProcessSnapshot]?; cameraHot: Bool? }   // nil = transient error
   public protocol AudioProcessInspecting: Sendable { func captureSnapshot() async -> AudioInspectionSnapshot }
   ```
-- `Sources/CueCore/Audio/CallDetector.swift` (789): `init(inspector:pollIntervalSeconds: 2.0, nowProvider:)`; callbacks `onCallDetected`, `onCallEnded`, `onMonitoringSnapshot`, `onTrackedAppTerminated`, `onSystemWillSleep`, `onSystemDidWake`; `setMode`, `bindTrackedFamily`, `setCueSessionActive`, `dismissCurrentDetection`, `resetDebounceState`, `start`, `stop`, `pollOnce`; statics `familyInfo(forBundleID:)` (595), `evaluateActiveCall` (608), `evaluateMonitoringSnapshot` (618). It subscribes to `NSWorkspace` sleep/wake/terminate notifications internally — on Windows these come from an injected `ISystemEvents` (below).
-- `Sources/CueCore/Audio/CallEndMonitor.swift` (706): wraps `CallEndStateMachine` (plan 009) and records snapshots, route changes, sleep/wake, audio levels, volatile/final speech, calendar timing, user actions; `tick(at:)`.
+- `macos/Sources/CueCore/Audio/CallDetector.swift` (789): `init(inspector:pollIntervalSeconds: 2.0, nowProvider:)`; callbacks `onCallDetected`, `onCallEnded`, `onMonitoringSnapshot`, `onTrackedAppTerminated`, `onSystemWillSleep`, `onSystemDidWake`; `setMode`, `bindTrackedFamily`, `setCueSessionActive`, `dismissCurrentDetection`, `resetDebounceState`, `start`, `stop`, `pollOnce`; statics `familyInfo(forBundleID:)` (595), `evaluateActiveCall` (608), `evaluateMonitoringSnapshot` (618). It subscribes to `NSWorkspace` sleep/wake/terminate notifications internally — on Windows these come from an injected `ISystemEvents` (below).
+- `macos/Sources/CueCore/Audio/CallEndMonitor.swift` (706): wraps `CallEndStateMachine` (plan 009) and records snapshots, route changes, sleep/wake, audio levels, volatile/final speech, calendar timing, user actions; `tick(at:)`.
 
 Design:
 - Core: port `AudioProcessInspector.swift` types (rename `bundleID` → `AppId`, documented as "macOS bundle id / Windows lower-cased exe file name, e.g. `zoom.exe`"); port `CallDetector` and `CallEndMonitor` 1:1, except the family table becomes data in `Cue.Core/Audio/AppFamilies.cs` with the Windows identifiers below (keep the same `familyKey` strings as Swift, e.g. `us.zoom.xos`, so `CallEndMonitor.defaultWakeOSAbsentCheck` and prompts keep working). Inject `ISystemEvents { event Action<DateTimeOffset> WillSleep; event Action<DateTimeOffset, double> DidWake; event Action<int /*pid*/> ProcessExited; void WatchProcess(int pid); }`.
@@ -133,7 +133,7 @@ Tests to port, with identifier substitution (replace each macOS bundle id in fix
 | Tests | `dotnet test windows/Cue.sln --filter "Category!=Device"` | `Passed!` with `Failed: 0` |
 | One test class | `dotnet test windows/tests/Cue.Core.Tests --filter "FullyQualifiedName~<ClassName>"` | `Failed: 0` |
 | Format check | `dotnet format windows/Cue.sln --verify-no-changes` | exit code 0 |
-| Upstream untouched | `git diff --stat main -- Sources Tests Package.swift scripts Resources .github/workflows/ci.yml .github/workflows/release.yml LICENSE` | empty output |
+| Upstream untouched | `git diff --stat main -- macos .github/workflows/ci.yml .github/workflows/release.yml LICENSE` | empty output |
 
 
 ## Scope
@@ -194,7 +194,7 @@ These come from FINDINGS "Scenarios"; none has been run with a real meeting app.
 - [ ] `dotnet build windows/Cue.sln -c Debug` → `0 Warning(s)`, `0 Error(s)`
 - [ ] `dotnet test windows/Cue.sln --filter "Category!=Device"` → `Failed: 0`
 - [ ] `dotnet format windows/Cue.sln --verify-no-changes` exits 0
-- [ ] Upstream untouched: `git diff --stat main -- Sources Tests Package.swift scripts Resources .github/workflows/ci.yml .github/workflows/release.yml LICENSE` prints nothing
+- [ ] Upstream untouched: `git diff --stat main -- macos .github/workflows/ci.yml .github/workflows/release.yml LICENSE` prints nothing
 - [ ] `plans/README.md` status row for this plan updated
 - [ ] Ported detector/monitor tests pass with unchanged timing constants
 - [ ] `Select-String windows/src -Recurse -Pattern "ConsentStore|CapabilityAccessManager"` → no matches (consent store not used as a live signal)

@@ -1,5 +1,5 @@
 // Windows: replaces the NSWorkspace sleep / wake / app-termination observers that Swift's CallDetector
-// installs internally (Sources/CueCore/Audio/CallDetector.swift installWorkspaceObservers).
+// installs internally (macos/Sources/CueCore/Audio/CallDetector.swift installWorkspaceObservers).
 
 namespace Cue.Core.Audio;
 

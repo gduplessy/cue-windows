@@ -1,4 +1,4 @@
-// Windows: replaces the AEC forwarding tasks of Sources/CueCore/Audio/DualAudioCaptureManager.swift.
+// Windows: replaces the AEC forwarding tasks of macos/Sources/CueCore/Audio/DualAudioCaptureManager.swift.
 // Swift feeds the canceller in arrival order. The canceller aligns by sample count, and WASAPI process loopback
 // delivers silence in bursts of about 100 ms (and re-stamps the first packet after a zero fill slightly into the
 // filled range), so arrival order would leave the reference up to 100 ms behind the microphone: non-causal for

@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Memory/MarkdownMemoryStore.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Memory/MarkdownMemoryStore.swift @ upstream 3c93cab
 // MARK: - File I/O Helpers (plus the Codable VaultMetadata / UndoSnapshot JSON, hand-written for trimming safety).
 
 using System.Globalization;

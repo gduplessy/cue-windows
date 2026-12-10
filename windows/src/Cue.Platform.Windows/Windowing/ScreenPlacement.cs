@@ -1,4 +1,4 @@
-// Ported from Sources/CueApp/HUDPanel.swift @ upstream 3c93cab (initial frame, ensurePanelOnScreen,
+// Ported from macos/Sources/CueApp/HUDPanel.swift @ upstream 3c93cab (initial frame, ensurePanelOnScreen,
 // bestTargetScreenFrame). Windows: everything is in physical pixels, scaled per monitor.
 
 namespace Cue.Platform.Windows.Windowing;

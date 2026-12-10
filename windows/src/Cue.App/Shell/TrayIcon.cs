@@ -1,4 +1,4 @@
-// Ported from Sources/CueApp/CueApp.swift @ upstream 3c93cab (menu bar item). Windows: a notification-area icon. It raises no
+// Ported from macos/Sources/CueApp/CueApp.swift @ upstream 3c93cab (menu bar item). Windows: a notification-area icon. It raises no
 // Windows notifications: those show in screen shares (see Banners).
 
 using System.Windows;

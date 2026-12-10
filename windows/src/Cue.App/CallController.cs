@@ -1,4 +1,4 @@
-// Ported from Sources/CueApp/CueApp.swift @ upstream 3c93cab (AppDelegate: session commands and call-detection
+// Ported from macos/Sources/CueApp/CueApp.swift @ upstream 3c93cab (AppDelegate: session commands and call-detection
 // wiring). Windows: banners go through INotifier; the update menu belongs to plan 024.
 
 using System.ComponentModel;

@@ -7,7 +7,7 @@
 > in `plans/README.md` — unless a reviewer dispatched you and told you they
 > maintain the index.
 >
-> **Drift check (run first)**: `git diff --stat ed90b84..HEAD -- Sources/CueCore/Transcription/TranscriptionEngine.swift Sources/CueCore/Transcription/AppleSpeechEngine.swift`
+> **Drift check (run first)**: `git diff --stat ed90b84..HEAD -- macos/Sources/CueCore/Transcription/TranscriptionEngine.swift macos/Sources/CueCore/Transcription/AppleSpeechEngine.swift`
 > If any listed file changed since this plan was written, compare the
 > "Current state" facts against the live code before proceeding; on a
 > mismatch, treat it as a STOP condition.
@@ -33,10 +33,10 @@ candidates on real call audio and settles open decision #1 in `docs/WINDOWS_PORT
 ### Repository facts (apply to every Windows-port plan)
 
 - This repo is `gduplessy/cue-windows`, an unofficial Windows port of the MIT-licensed macOS app `maccman/cue`. The only git remote is `origin` = `https://github.com/gduplessy/cue-windows.git`. Never add `maccman/cue` as a remote you push to.
-- The macOS app is Swift 6.2 (SwiftPM): `Sources/CueCore` (logic), `Sources/CueApp` (UI), `Tests/CueCoreTests` (177 Swift Testing `@Test`s). These upstream files are the **behavioral spec** for the port. They must stay byte-for-byte untouched so upstream merges never conflict.
+- The macOS app is Swift 6.2 (SwiftPM): `macos/Sources/CueCore` (logic), `macos/Sources/CueApp` (UI), `macos/Tests/CueCoreTests` (177 Swift Testing `@Test`s). These upstream files are the **behavioral spec** for the port. They must stay byte-for-byte untouched so upstream merges never conflict.
 - All Windows code lives under `windows/` (C# / .NET 10, WPF). Layout:
   - `windows/Cue.sln`
-  - `windows/src/Cue.Core/` — `net10.0`, pure logic ported 1:1 from `Sources/CueCore`, no Windows APIs
+  - `windows/src/Cue.Core/` — `net10.0`, pure logic ported 1:1 from `macos/Sources/CueCore`, no Windows APIs
   - `windows/src/Cue.Platform.Windows/` — `net10.0-windows`, Win32/WASAPI/process/OS integration
   - `windows/src/Cue.Speech/` — speech-to-text engine adapters
   - `windows/src/Cue.App/` — WPF app (tray, HUD, settings)
@@ -45,7 +45,7 @@ candidates on real call audio and settles open decision #1 in `docs/WINDOWS_PORT
   - `windows/spikes/` — throwaway Phase-0 console experiments (not in the main solution build)
 - Background design doc: `docs/WINDOWS_PORT_PLAN.md` (sections cited as §N). This plan is authoritative for this task if they disagree.
 
-- Engine contract to satisfy (`Sources/CueCore/Transcription/TranscriptionEngine.swift`, full file):
+- Engine contract to satisfy (`macos/Sources/CueCore/Transcription/TranscriptionEngine.swift`, full file):
   ```swift
   public struct TranscriptionUpdate: Sendable { let channel: AudioChannel; let text: String; let isFinal: Bool; let timestamp: Date }
   public protocol TranscriptionEngine: Sendable {
@@ -57,7 +57,7 @@ candidates on real call audio and settles open decision #1 in `docs/WINDOWS_PORT
   }
   ```
   Two channels run concurrently (`you`, `remote`); updates are *volatile* (partial, replaced) until `isFinal`.
-- `Sources/CueCore/Transcription/AppleSpeechEngine.swift` — reference behavior: per-channel analyzer, volatile + final results, vocabulary biasing re-synced live.
+- `macos/Sources/CueCore/Transcription/AppleSpeechEngine.swift` — reference behavior: per-channel analyzer, volatile + final results, vocabulary biasing re-synced live.
 - Candidate stack: **sherpa-onnx** (Apache-2.0; NuGet `org.k2fsa.sherpa.onnx`) — streaming Zipformer transducer (`OnlineRecognizer`, supports hotwords with `modified_beam_search`), and NVIDIA Parakeet TDT 0.6B (CC-BY-4.0, offline: `OfflineRecognizer` on Silero-VAD segments). Optional comparison: Whisper (MIT) via whisper.cpp bindings.
 - Test audio: the `mic.wav`/`remote.wav` pairs produced by the spike in plan 002 (ask the operator for 3 recordings of ≥5 minutes of real conversation with a hand-checked reference transcript, including at least 10 proper names).
 

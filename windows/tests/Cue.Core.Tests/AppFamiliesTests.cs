@@ -11,7 +11,7 @@ public class AppFamiliesTests
     [Fact(DisplayName = "Every Swift family key exists, in Swift order, with a Windows exe unless macOS-only")]
     public void FamilyKeysMatchSwift()
     {
-        var swift = File.ReadAllText(Path.Combine(RepoRoot(), "Sources", "CueCore", "Audio", "CallDetector.swift"));
+        var swift = File.ReadAllText(Path.Combine(RepoRoot(), "macos", "Sources", "CueCore", "Audio", "CallDetector.swift"));
         var swiftKeys = System.Text.RegularExpressions.Regex
             .Matches(swift, "AppFamily\\(\\s*id: \"([^\"]+)\"")
             .Select(m => m.Groups[1].Value)
@@ -100,7 +100,7 @@ public class AppFamiliesTests
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
         {
-            if (File.Exists(Path.Combine(dir.FullName, "Package.swift")))
+            if (File.Exists(Path.Combine(dir.FullName, "macos", "Package.swift")))
             {
                 return dir.FullName;
             }

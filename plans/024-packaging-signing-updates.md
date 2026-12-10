@@ -7,7 +7,7 @@
 > in `plans/README.md` — unless a reviewer dispatched you and told you they
 > maintain the index.
 >
-> **Drift check (run first)**: `git diff --stat ed90b84..HEAD -- Sources/CueCore/Updates/ReleaseUpdater.swift .github/workflows/release.yml docs/RELEASING.md`
+> **Drift check (run first)**: `git diff --stat ed90b84..HEAD -- macos/Sources/CueCore/Updates/ReleaseUpdater.swift .github/workflows/release.yml macos/docs/RELEASING.md`
 > If any listed file changed since this plan was written, compare the
 > "Current state" facts against the live code before proceeding; on a
 > mismatch, treat it as a STOP condition.
@@ -33,10 +33,10 @@ must never collide with upstream's macOS release workflow.
 ### Repository facts (apply to every Windows-port plan)
 
 - This repo is `gduplessy/cue-windows`, an unofficial Windows port of the MIT-licensed macOS app `maccman/cue`. The only git remote is `origin` = `https://github.com/gduplessy/cue-windows.git`. Never add `maccman/cue` as a remote you push to.
-- The macOS app is Swift 6.2 (SwiftPM): `Sources/CueCore` (logic), `Sources/CueApp` (UI), `Tests/CueCoreTests` (177 Swift Testing `@Test`s). These upstream files are the **behavioral spec** for the port. They must stay byte-for-byte untouched so upstream merges never conflict.
+- The macOS app is Swift 6.2 (SwiftPM): `macos/Sources/CueCore` (logic), `macos/Sources/CueApp` (UI), `macos/Tests/CueCoreTests` (177 Swift Testing `@Test`s). These upstream files are the **behavioral spec** for the port. They must stay byte-for-byte untouched so upstream merges never conflict.
 - All Windows code lives under `windows/` (C# / .NET 10, WPF). Layout:
   - `windows/Cue.sln`
-  - `windows/src/Cue.Core/` — `net10.0`, pure logic ported 1:1 from `Sources/CueCore`, no Windows APIs
+  - `windows/src/Cue.Core/` — `net10.0`, pure logic ported 1:1 from `macos/Sources/CueCore`, no Windows APIs
   - `windows/src/Cue.Platform.Windows/` — `net10.0-windows`, Win32/WASAPI/process/OS integration
   - `windows/src/Cue.Speech/` — speech-to-text engine adapters
   - `windows/src/Cue.App/` — WPF app (tray, HUD, settings)
@@ -46,7 +46,7 @@ must never collide with upstream's macOS release workflow.
 - Background design doc: `docs/WINDOWS_PORT_PLAN.md` (sections cited as §N). This plan is authoritative for this task if they disagree.
 
 - Upstream: `.github/workflows/release.yml` fires on `v*` tags (macOS). Windows releases use tags `win-v*` only, with a new workflow `windows-release.yml`. Do not edit `release.yml`.
-- `docs/RELEASING.md` documents the macOS process; add `windows/RELEASING.md` instead of editing it.
+- `macos/docs/RELEASING.md` documents the macOS process; add `windows/RELEASING.md` instead of editing it.
 - Ported pure logic (plan 014): `SemanticVersion`, `parseRelease` (with `assetPattern`), `isTrustedDownloadURL`, `parseSHA256Checksums`, `sha256Hex`. Swift tests `ReleaseUpdaterTests.swift:395, 439` (background vs user-initiated check, newer-release detection) are ported here against a fake HTTP handler.
 - Chosen tools: **Velopack** (per-user install to `%LOCALAPPDATA%`, delta updates, GitHub Releases source, built-in rollback); **Azure Trusted Signing** for Authenticode (owner provisions the account; secrets live in GitHub Actions secrets — never in files).
 - Signer pinning: before applying an update, verify the downloaded package's main executable with `WinVerifyTrust` and compare the signing certificate's subject + publisher thumbprint chain against values compiled into the app (`SignerPin.cs`). Updates come only from `https://github.com/gduplessy/cue-windows/releases`.
@@ -72,13 +72,13 @@ must never collide with upstream's macOS release workflow.
 | Tests | `dotnet test windows/Cue.sln --filter "Category!=Device"` | `Passed!` with `Failed: 0` |
 | One test class | `dotnet test windows/tests/Cue.Core.Tests --filter "FullyQualifiedName~<ClassName>"` | `Failed: 0` |
 | Format check | `dotnet format windows/Cue.sln --verify-no-changes` | exit code 0 |
-| Upstream untouched | `git diff --stat main -- Sources Tests Package.swift scripts Resources .github/workflows/ci.yml .github/workflows/release.yml LICENSE` | empty output |
+| Upstream untouched | `git diff --stat main -- macos .github/workflows/ci.yml .github/workflows/release.yml LICENSE` | empty output |
 
 
 ## Scope
 
 **In scope**: `windows/src/Cue.App/` (Velopack bootstrap in `Main`, update service + Settings "Updates" wiring, About dialog), `windows/src/Cue.Platform.Windows/Updates/**` (signer verification), `.github/workflows/windows-release.yml` (new), `windows/RELEASING.md`, tests, `windows/Directory.Packages.props`.
-**Out of scope**: editing upstream workflows or `docs/RELEASING.md`; Microsoft Store/MSIX (open decision); upstream files.
+**Out of scope**: editing upstream workflows or `macos/docs/RELEASING.md`; Microsoft Store/MSIX (open decision); upstream files.
 
 ## Git workflow
 
@@ -109,7 +109,7 @@ Signer verification tests, 2 ported updater tests, manual install → update `wi
 - [ ] `dotnet build windows/Cue.sln -c Debug` → `0 Warning(s)`, `0 Error(s)`
 - [ ] `dotnet test windows/Cue.sln --filter "Category!=Device"` → `Failed: 0`
 - [ ] `dotnet format windows/Cue.sln --verify-no-changes` exits 0
-- [ ] Upstream untouched: `git diff --stat main -- Sources Tests Package.swift scripts Resources .github/workflows/ci.yml .github/workflows/release.yml LICENSE` prints nothing
+- [ ] Upstream untouched: `git diff --stat main -- macos .github/workflows/ci.yml .github/workflows/release.yml LICENSE` prints nothing
 - [ ] `plans/README.md` status row for this plan updated
 - [ ] `.github/workflows/release.yml` unchanged
 - [ ] Operator verified install, auto-update, and rollback with two test tags

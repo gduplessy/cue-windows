@@ -1,4 +1,4 @@
-// Ported from Tests/CueCoreTests/ReleaseUpdaterTests.swift @ upstream 3c93cab
+// Ported from macos/Tests/CueCoreTests/ReleaseUpdaterTests.swift @ upstream 3c93cab
 // Plan 014: the pure release logic (Swift lines 10-374). Plan 024 ports the checkForUpdates tests (lines 395, 439).
 
 using System.Text;

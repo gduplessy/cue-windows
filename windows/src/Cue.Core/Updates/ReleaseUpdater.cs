@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Updates/ReleaseUpdater.swift @ upstream 3c93cab (checking, download, state).
+// Ported from macos/Sources/CueCore/Updates/ReleaseUpdater.swift @ upstream 3c93cab (checking, download, state).
 // Windows: the repository is the port's own, every redirect is followed by hand and re-validated, SHA256SUMS.txt is
 // mandatory, and installing (signer pinning, Velopack) is behind IUpdateInstaller.
 

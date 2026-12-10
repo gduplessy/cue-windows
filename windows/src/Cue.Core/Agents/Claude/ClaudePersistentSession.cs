@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Agents/Claude/ClaudePersistentSession.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Agents/Claude/ClaudePersistentSession.swift @ upstream 3c93cab
 // Windows: the actor is a sealed class whose state is guarded by one lock; no await happens inside it.
 // Differences: prompt files and env scrub (see ClaudeCLIBackend.PrepareLaunch); orderly shutdown closes stdin and
 // waits before killing the tree (recycle and StopAsync), while timeout/cancel kill at once; a failed `result`

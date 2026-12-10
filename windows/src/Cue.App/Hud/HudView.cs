@@ -1,4 +1,4 @@
-// Ported from Sources/CueApp/HUD/HUDView.swift @ upstream 3c93cab. Windows: the view observes the orchestrator and
+// Ported from macos/Sources/CueApp/HUD/HUDView.swift @ upstream 3c93cab. Windows: the view observes the orchestrator and
 // rebuilds changed sections; it holds no session logic. Adds the Stealth and Bluetooth strips of plan 022.
 
 using System.ComponentModel;

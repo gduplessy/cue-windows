@@ -7,7 +7,7 @@
 > in `plans/README.md` — unless a reviewer dispatched you and told you they
 > maintain the index.
 >
-> **Drift check (run first)**: `git diff --stat ed90b84..HEAD -- Sources/CueCore/Audio/ProcessAudioTap.swift Sources/CueCore/Audio/MicrophoneCapture.swift Sources/CueCore/Audio/DualAudioCaptureManager.swift`
+> **Drift check (run first)**: `git diff --stat ed90b84..HEAD -- macos/Sources/CueCore/Audio/ProcessAudioTap.swift macos/Sources/CueCore/Audio/MicrophoneCapture.swift macos/Sources/CueCore/Audio/DualAudioCaptureManager.swift`
 > If any listed file changed since this plan was written, compare the
 > "Current state" facts against the live code before proceeding; on a
 > mismatch, treat it as a STOP condition.
@@ -34,10 +34,10 @@ written. This spike answers that with evidence, in a throwaway console app.
 ### Repository facts (apply to every Windows-port plan)
 
 - This repo is `gduplessy/cue-windows`, an unofficial Windows port of the MIT-licensed macOS app `maccman/cue`. The only git remote is `origin` = `https://github.com/gduplessy/cue-windows.git`. Never add `maccman/cue` as a remote you push to.
-- The macOS app is Swift 6.2 (SwiftPM): `Sources/CueCore` (logic), `Sources/CueApp` (UI), `Tests/CueCoreTests` (177 Swift Testing `@Test`s). These upstream files are the **behavioral spec** for the port. They must stay byte-for-byte untouched so upstream merges never conflict.
+- The macOS app is Swift 6.2 (SwiftPM): `macos/Sources/CueCore` (logic), `macos/Sources/CueApp` (UI), `macos/Tests/CueCoreTests` (177 Swift Testing `@Test`s). These upstream files are the **behavioral spec** for the port. They must stay byte-for-byte untouched so upstream merges never conflict.
 - All Windows code lives under `windows/` (C# / .NET 10, WPF). Layout:
   - `windows/Cue.sln`
-  - `windows/src/Cue.Core/` — `net10.0`, pure logic ported 1:1 from `Sources/CueCore`, no Windows APIs
+  - `windows/src/Cue.Core/` — `net10.0`, pure logic ported 1:1 from `macos/Sources/CueCore`, no Windows APIs
   - `windows/src/Cue.Platform.Windows/` — `net10.0-windows`, Win32/WASAPI/process/OS integration
   - `windows/src/Cue.Speech/` — speech-to-text engine adapters
   - `windows/src/Cue.App/` — WPF app (tray, HUD, settings)
@@ -47,9 +47,9 @@ written. This spike answers that with evidence, in a throwaway console app.
 - Background design doc: `docs/WINDOWS_PORT_PLAN.md` (sections cited as §N). This plan is authoritative for this task if they disagree.
 
 - macOS behavior to match (read these Swift files for detail, do not port them here):
-  - `Sources/CueCore/Audio/ProcessAudioTap.swift` — global mono mixdown tap that excludes Cue's own process, wrapped in a private aggregate device; warns when the tap is silent; listens for sample-rate changes.
-  - `Sources/CueCore/Audio/MicrophoneCapture.swift` — mic capture that auto-restarts on route changes.
-  - `Sources/CueCore/Audio/DualAudioCaptureManager.swift` — starts both, delivers two streams.
+  - `macos/Sources/CueCore/Audio/ProcessAudioTap.swift` — global mono mixdown tap that excludes Cue's own process, wrapped in a private aggregate device; warns when the tap is silent; listens for sample-rate changes.
+  - `macos/Sources/CueCore/Audio/MicrophoneCapture.swift` — mic capture that auto-restarts on route changes.
+  - `macos/Sources/CueCore/Audio/DualAudioCaptureManager.swift` — starts both, delivers two streams.
 - Windows API to prove (Windows 10 2004+, build 19041):
   - `ActivateAudioInterfaceAsync` with device id `VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK` (the string `"VAD\\Process_Loopback"`), `IID_IAudioClient`, and a `PROPVARIANT` (`VT_BLOB`) wrapping `AUDIOCLIENT_ACTIVATION_PARAMS { ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, ProcessLoopbackParams = { TargetProcessId = <own PID>, ProcessLoopbackMode = PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE } }`.
   - The completion handler must implement `IActivateAudioInterfaceCompletionHandler` **and** `IAgileObject`; call from an MTA thread.

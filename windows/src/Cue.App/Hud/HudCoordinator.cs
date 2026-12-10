@@ -1,4 +1,4 @@
-// Ported from Sources/CueApp/{CueApp.swift (showHUD), HUD/HUDView.swift (environment)} @ upstream 3c93cab. Owns the
+// Ported from macos/Sources/CueApp/{CueApp.swift (showHUD), HUD/HUDView.swift (environment)} @ upstream 3c93cab. Owns the
 // HUD window and feeds the view what does not come from the orchestrator: detection, readiness, audio route, the
 // meeting's window title, Stealth results and link actions.
 

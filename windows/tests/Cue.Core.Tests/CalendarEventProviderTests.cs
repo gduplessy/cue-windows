@@ -1,4 +1,4 @@
-// Ported from Tests/CueCoreTests/CalendarEventProviderTests.swift @ upstream 3c93cab
+// Ported from macos/Tests/CueCoreTests/CalendarEventProviderTests.swift @ upstream 3c93cab
 // Windows: CalendarEventProvider.selectBestMeeting is CalendarMeetingSelector.SelectBestMeeting (plan 011);
 // the macOS app-bundle entitlements test is skipped.
 

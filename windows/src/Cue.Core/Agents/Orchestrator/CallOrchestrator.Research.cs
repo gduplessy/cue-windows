@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Agents/Orchestrator/CallOrchestrator+Research.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Agents/Orchestrator/CallOrchestrator+Research.swift @ upstream 3c93cab
 // Workstream 3: parallel deep research workers (warm primary plus atomic parallel overflow).
 using Cue.Core.Agents.Claude;
 using Cue.Core.Models;

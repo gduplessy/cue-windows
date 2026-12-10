@@ -1,4 +1,4 @@
-// Windows: replaces Sources/CueCore/Audio/MicrophoneCapture.swift (AVAudioEngine input) with NAudio
+// Windows: replaces macos/Sources/CueCore/Audio/MicrophoneCapture.swift (AVAudioEngine input) with NAudio
 // WasapiCapture on the default capture endpoint, ported from the plan-002 spike's MicRecorder.
 
 using System.Diagnostics;

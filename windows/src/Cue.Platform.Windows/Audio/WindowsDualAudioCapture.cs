@@ -1,4 +1,4 @@
-// Windows: implements the Sources/CueCore/Audio/DualAudioCaptureManager.swift contract (IDualAudioCapture).
+// Windows: implements the macos/Sources/CueCore/Audio/DualAudioCaptureManager.swift contract (IDualAudioCapture).
 // Echo cancellation (plan 016) runs through Cue.Core.Audio.EchoCancellationStage when both channels are captured.
 
 using System.Globalization;

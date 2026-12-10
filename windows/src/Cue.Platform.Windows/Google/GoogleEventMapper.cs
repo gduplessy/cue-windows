@@ -1,5 +1,5 @@
 // Windows-only (plan 023): Google Calendar event -> CalendarMeetingContext, with the field semantics of `mapEvent`
-// and `mapParticipantStatus` in Sources/CueCore/Calendar/CalendarEventProvider.swift @ upstream 3c93cab.
+// and `mapParticipantStatus` in macos/Sources/CueCore/Calendar/CalendarEventProvider.swift @ upstream 3c93cab.
 
 using System.Globalization;
 using Cue.Core.Calendar;

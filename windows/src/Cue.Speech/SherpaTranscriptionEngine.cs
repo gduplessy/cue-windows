@@ -1,4 +1,4 @@
-// Windows: replaces Sources/CueCore/Transcription/AppleSpeechEngine.swift (macOS SpeechAnalyzer) with
+// Windows: replaces macos/Sources/CueCore/Transcription/AppleSpeechEngine.swift (macOS SpeechAnalyzer) with
 // sherpa-onnx. Same contract: one pipeline per channel, volatile results replace each other, finals commit,
 // vocabulary applies live, StopAll finalizes pending text. Settings are the ones spike 005 measured.
 

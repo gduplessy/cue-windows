@@ -1,4 +1,4 @@
-// Ported from Tests/CueCoreTests/AudioAndDetectorTests.swift @ upstream 3c93cab
+// Ported from macos/Tests/CueCoreTests/AudioAndDetectorTests.swift @ upstream 3c93cab
 // Plan 008 ports the TranscriptCleaner tests, plan 015 the ring buffer, plan 017 CallDetector; AEC follows in plan 016.
 // Windows: CallDetector fixtures use the Windows exe name of each app family; family keys are unchanged.
 

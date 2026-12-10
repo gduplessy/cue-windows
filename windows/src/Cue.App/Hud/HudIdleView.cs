@@ -1,4 +1,4 @@
-// Ported from Sources/CueApp/HUD/HUDIdleView.swift @ upstream 3c93cab. Windows: setup problems come from System
+// Ported from macos/Sources/CueApp/HUD/HUDIdleView.swift @ upstream 3c93cab. Windows: setup problems come from System
 // Readiness (plan 021); there is no speech-recognition permission.
 
 using System.Windows;

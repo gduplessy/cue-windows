@@ -7,7 +7,7 @@
 > in `plans/README.md` — unless a reviewer dispatched you and told you they
 > maintain the index.
 >
-> **Drift check (run first)**: `git diff --stat ed90b84..HEAD -- Sources/CueCore/Models Sources/CueCore/Memory/MemoryModels.swift Tests/CueCoreTests/VocabularyAndSettingsTests.swift Tests/CueCoreTests/PersistenceAndSecurityTests.swift`
+> **Drift check (run first)**: `git diff --stat ed90b84..HEAD -- macos/Sources/CueCore/Models macos/Sources/CueCore/Memory/MemoryModels.swift macos/Tests/CueCoreTests/VocabularyAndSettingsTests.swift macos/Tests/CueCoreTests/PersistenceAndSecurityTests.swift`
 > If any listed file changed since this plan was written, compare the
 > "Current state" facts against the live code before proceeding; on a
 > mismatch, treat it as a STOP condition.
@@ -33,10 +33,10 @@ stable vocabulary and catches JSON-compatibility mistakes early, while the code 
 ### Repository facts (apply to every Windows-port plan)
 
 - This repo is `gduplessy/cue-windows`, an unofficial Windows port of the MIT-licensed macOS app `maccman/cue`. The only git remote is `origin` = `https://github.com/gduplessy/cue-windows.git`. Never add `maccman/cue` as a remote you push to.
-- The macOS app is Swift 6.2 (SwiftPM): `Sources/CueCore` (logic), `Sources/CueApp` (UI), `Tests/CueCoreTests` (177 Swift Testing `@Test`s). These upstream files are the **behavioral spec** for the port. They must stay byte-for-byte untouched so upstream merges never conflict.
+- The macOS app is Swift 6.2 (SwiftPM): `macos/Sources/CueCore` (logic), `macos/Sources/CueApp` (UI), `macos/Tests/CueCoreTests` (177 Swift Testing `@Test`s). These upstream files are the **behavioral spec** for the port. They must stay byte-for-byte untouched so upstream merges never conflict.
 - All Windows code lives under `windows/` (C# / .NET 10, WPF). Layout:
   - `windows/Cue.sln`
-  - `windows/src/Cue.Core/` — `net10.0`, pure logic ported 1:1 from `Sources/CueCore`, no Windows APIs
+  - `windows/src/Cue.Core/` — `net10.0`, pure logic ported 1:1 from `macos/Sources/CueCore`, no Windows APIs
   - `windows/src/Cue.Platform.Windows/` — `net10.0-windows`, Win32/WASAPI/process/OS integration
   - `windows/src/Cue.Speech/` — speech-to-text engine adapters
   - `windows/src/Cue.App/` — WPF app (tray, HUD, settings)
@@ -47,20 +47,20 @@ stable vocabulary and catches JSON-compatibility mistakes early, while the code 
 
 ### Porting conventions (Swift → C#)
 
-- **Names stay 1:1** so future upstream diffs port mechanically: Swift type `CallEndStateMachine` → C# `CallEndStateMachine`; members become PascalCase (`selectBestMeeting` → `SelectBestMeeting`, `isFinal` → `IsFinal`). Enum cases → PascalCase enum members. Keep one C# file per Swift file, same base name, in a folder mirroring `Sources/CueCore/<Folder>/`. Namespace `Cue.Core.<Folder>` (e.g. `Cue.Core.Audio`).
+- **Names stay 1:1** so future upstream diffs port mechanically: Swift type `CallEndStateMachine` → C# `CallEndStateMachine`; members become PascalCase (`selectBestMeeting` → `SelectBestMeeting`, `isFinal` → `IsFinal`). Enum cases → PascalCase enum members. Keep one C# file per Swift file, same base name, in a folder mirroring `macos/Sources/CueCore/<Folder>/`. Namespace `Cue.Core.<Folder>` (e.g. `Cue.Core.Audio`).
 - Swift `struct` with value semantics → C# `record struct` or `sealed record` (use `record struct` for small hot-path values, `sealed record` otherwise). Swift `mutating func` on a value type → keep the type a `struct` and mutate in place, or return a new instance — match how the Swift caller uses it.
 - Swift `actor` → `sealed class` that serializes access with a private `SemaphoreSlim(1,1)` (async methods) or `lock` (sync methods). Swift `async throws` → `Task<T>` + exceptions. `Sendable` closures → `Action<T>` / `Func<T>`.
 - Swift `Codable` → `System.Text.Json` with `JsonSerializerDefaults.Web` (camelCase) so the JSON field names match the Swift ones exactly. Missing keys must decode to the same defaults the Swift `init(from:)` uses — read the Swift decoder for each type, not just the property defaults.
 - `Date` → `DateTimeOffset`; `TimeInterval` → `double` seconds (keep units identical to Swift; do not switch to `TimeSpan` in ported logic). Inject time as a parameter wherever Swift does (`at now: Date`) — never call `DateTimeOffset.Now` inside logic Swift receives as a parameter.
 - Regex: Swift `NSRegularExpression`/`Regex` → `System.Text.RegularExpressions.Regex` with `RegexOptions.CultureInvariant`; string comparisons use `StringComparison.Ordinal`/`OrdinalIgnoreCase` unless Swift uses locale-aware APIs.
-- Every C# file ported from Swift starts with: `// Ported from Sources/CueCore/<path>.swift @ upstream 3c93cab` — the sync process (§7 of the design doc) relies on this header.
+- Every C# file ported from Swift starts with: `// Ported from macos/Sources/CueCore/<path>.swift @ upstream 3c93cab` — the sync process (§7 of the design doc) relies on this header.
 - **Tests**: each Swift `@Suite` becomes one xUnit test class in `windows/tests/Cue.Core.Tests/<SameFileName>.cs`. Each `@Test("description") func name()` becomes `[Fact(DisplayName = "description")] public void Name()` (or `async Task`). Port assertions one-for-one (`#expect(a == b)` → `Assert.Equal(b, a)`); do not weaken, merge, or drop assertions. If a Swift test is impossible on Windows (macOS-only API), port it as `[Fact(Skip = "macOS-only: <reason>")]` and add a Windows-equivalent test next to it when the plan says so.
 
 Files to port (Swift is the spec — read each fully):
-- `Sources/CueCore/Models/CallModels.swift` (583 lines) — `AudioChannel`, `TranscriptSegment`, `TipKind`, `TipPriority`, `TipCard`, `PreemptedQuestion`, `WorkerState`, `ResearchWorkerStatus`, `CallDossier`, `DetectedCall`, `AgentBackendChoice`, `PostCallReport`, `AppSettings`.
-- `Sources/CueCore/Models/VisualModels.swift` (648) — `LinkKind`, `CardLink` (URL scheme allowlist: `validatedURL`), `MetricItem`, `TableVisual`, `ChartStyle`, `ChartPoint`, `ChartVisual`, `QuoteVisual`, `PersonVisual`, `ChecklistItem`, `CardVisual`, `LenientCardVisual`.
-- `Sources/CueCore/Models/SettingsStore.swift` (376) — `SettingsStore` (UserDefaults JSON at key `com.cueapp.Cue.settings.v1`, corrupted-data backup at `…v1.corrupted_backup`, `migrateIfNeeded` v1→v2→v3), `VocabularyHelper`, `AppSettings` extensions.
-- `Sources/CueCore/Memory/MemoryModels.swift` (649) — `MemoryEntityKind`, `MemoryFrontmatter`, `MemoryPatch` and the other memory DTOs (models only; the store is plan 013).
+- `macos/Sources/CueCore/Models/CallModels.swift` (583 lines) — `AudioChannel`, `TranscriptSegment`, `TipKind`, `TipPriority`, `TipCard`, `PreemptedQuestion`, `WorkerState`, `ResearchWorkerStatus`, `CallDossier`, `DetectedCall`, `AgentBackendChoice`, `PostCallReport`, `AppSettings`.
+- `macos/Sources/CueCore/Models/VisualModels.swift` (648) — `LinkKind`, `CardLink` (URL scheme allowlist: `validatedURL`), `MetricItem`, `TableVisual`, `ChartStyle`, `ChartPoint`, `ChartVisual`, `QuoteVisual`, `PersonVisual`, `ChecklistItem`, `CardVisual`, `LenientCardVisual`.
+- `macos/Sources/CueCore/Models/SettingsStore.swift` (376) — `SettingsStore` (UserDefaults JSON at key `com.cueapp.Cue.settings.v1`, corrupted-data backup at `…v1.corrupted_backup`, `migrateIfNeeded` v1→v2→v3), `VocabularyHelper`, `AppSettings` extensions.
+- `macos/Sources/CueCore/Memory/MemoryModels.swift` (649) — `MemoryEntityKind`, `MemoryFrontmatter`, `MemoryPatch` and the other memory DTOs (models only; the store is plan 013).
 
 Facts that need Windows decisions (already decided — apply them):
 - `AppSettings.default` (`CallModels.swift:441-480`) uses `FileManager.default.homeDirectoryForCurrentUser` and `NSFullUserName()`. In C#, create `Cue.Core/Platform/CuePaths.cs`: a static class with overridable `Func<string>` providers — `Home` (default `Environment.GetFolderPath(SpecialFolder.UserProfile)`), `Documents` (default `SpecialFolder.MyDocuments`, which follows OneDrive redirection), `LocalAppData`, `AppData`, and `UserFullName` (default `Environment.UserName`; `Cue.Platform.Windows` will later override with the display name). Defaults: `exportDirectory = Path.Combine(Documents, "Cue Calls")`, `memoryDirectory = Path.Combine(Documents, "Cue Calls", "Memory")`, `workingDirectory = Home`.
@@ -69,10 +69,10 @@ Facts that need Windows decisions (already decided — apply them):
 - `CardLink.validatedURL` must also reject Windows-dangerous schemes even if the Swift allowlist would pass them: it is an allowlist, so verify that `ms-msdt:`, `search-ms:`, `ms-officecmd:`, `ms-excel:`, `file:` to UNC hosts (`file://server/share`) are rejected; add tests (see Test plan).
 
 Tests to port (Swift → `windows/tests/Cue.Core.Tests/`):
-- `Tests/CueCoreTests/VocabularyAndSettingsTests.swift` — all 10 tests.
-- From `Tests/CueCoreTests/PersistenceAndSecurityTests.swift`: lines 43 (`CardLink classifies Google Docs…`), 66 (`CardVisual decodes primitives…`), 166 (`CardLink.validatedURL enforces strict scheme allowlist…`), 300 (`CardVisual clamps…`). Put them in `PersistenceAndSecurityTests.cs`; the remaining tests of that suite are ported by plans 012 and 014.
-- From `Tests/CueCoreTests/MemoryStoreTests.swift`: line 741 (`AppSettings and PostCallReport decode legacy JSON…`) into `MemoryStoreTests.cs`.
-- From `Tests/CueCoreTests/ReleaseUpdaterTests.swift`: line 494 (`AppSettings decodes legacy JSON missing autoCheckForUpdates…`) into `ReleaseUpdaterTests.cs`.
+- `macos/Tests/CueCoreTests/VocabularyAndSettingsTests.swift` — all 10 tests.
+- From `macos/Tests/CueCoreTests/PersistenceAndSecurityTests.swift`: lines 43 (`CardLink classifies Google Docs…`), 66 (`CardVisual decodes primitives…`), 166 (`CardLink.validatedURL enforces strict scheme allowlist…`), 300 (`CardVisual clamps…`). Put them in `PersistenceAndSecurityTests.cs`; the remaining tests of that suite are ported by plans 012 and 014.
+- From `macos/Tests/CueCoreTests/MemoryStoreTests.swift`: line 741 (`AppSettings and PostCallReport decode legacy JSON…`) into `MemoryStoreTests.cs`.
+- From `macos/Tests/CueCoreTests/ReleaseUpdaterTests.swift`: line 494 (`AppSettings decodes legacy JSON missing autoCheckForUpdates…`) into `ReleaseUpdaterTests.cs`.
 
 ## Commands you will need
 
@@ -83,7 +83,7 @@ Tests to port (Swift → `windows/tests/Cue.Core.Tests/`):
 | Tests | `dotnet test windows/Cue.sln --filter "Category!=Device"` | `Passed!` with `Failed: 0` |
 | One test class | `dotnet test windows/tests/Cue.Core.Tests --filter "FullyQualifiedName~<ClassName>"` | `Failed: 0` |
 | Format check | `dotnet format windows/Cue.sln --verify-no-changes` | exit code 0 |
-| Upstream untouched | `git diff --stat main -- Sources Tests Package.swift scripts Resources .github/workflows/ci.yml .github/workflows/release.yml LICENSE` | empty output |
+| Upstream untouched | `git diff --stat main -- macos .github/workflows/ci.yml .github/workflows/release.yml LICENSE` | empty output |
 
 
 ## Scope
@@ -132,7 +132,7 @@ Mark the four Swift files `DONE` in `windows/UPSTREAM_SYNC.md` with their C# pat
 - [ ] `dotnet build windows/Cue.sln -c Debug` → `0 Warning(s)`, `0 Error(s)`
 - [ ] `dotnet test windows/Cue.sln --filter "Category!=Device"` → `Failed: 0`
 - [ ] `dotnet format windows/Cue.sln --verify-no-changes` exits 0
-- [ ] Upstream untouched: `git diff --stat main -- Sources Tests Package.swift scripts Resources .github/workflows/ci.yml .github/workflows/release.yml LICENSE` prints nothing
+- [ ] Upstream untouched: `git diff --stat main -- macos .github/workflows/ci.yml .github/workflows/release.yml LICENSE` prints nothing
 - [ ] `plans/README.md` status row for this plan updated
 - [ ] `dotnet test windows/tests/Cue.Core.Tests` → 18 new tests passed (plus scaffold test)
 - [ ] `grep -rn "Environment.GetFolderPath" windows/src/Cue.Core` → matches only in `Platform/CuePaths.cs`

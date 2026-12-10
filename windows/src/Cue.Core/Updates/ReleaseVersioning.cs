@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Updates/ReleaseUpdater.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Updates/ReleaseUpdater.swift @ upstream 3c93cab
 // The pure parts: versions, models, errors, release/checksum parsing and verification. Checking and downloading
 // are in ReleaseUpdater.cs (plan 024); installing is Windows-specific (Cue.App/Updates).
 

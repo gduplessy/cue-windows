@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Audio/AcousticEchoCanceller.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Audio/AcousticEchoCanceller.swift @ upstream 3c93cab
 // PBFDAF weight update, Wiener post-filter and automatic delay estimator.
 // Windows: the per-partition bin loops run four bins per Vector128, in the scalar operation order.
 

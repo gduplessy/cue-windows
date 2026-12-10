@@ -1,4 +1,4 @@
-<!-- Ported from Sources/CueApp/HUD/HUDTheme.swift @ upstream 3c93cab. Dark only, as upstream. System colors are the
+<!-- Ported from macos/Sources/CueApp/HUD/HUDTheme.swift @ upstream 3c93cab. Dark only, as upstream. System colors are the
      macOS dark-appearance values. Windows: a flat translucent fill stands in for ultraThinMaterial. -->
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"

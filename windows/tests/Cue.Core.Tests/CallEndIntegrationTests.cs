@@ -1,4 +1,4 @@
-// Ported from Tests/CueCoreTests/CallEndIntegrationTests.swift @ upstream 3c93cab
+// Ported from macos/Tests/CueCoreTests/CallEndIntegrationTests.swift @ upstream 3c93cab
 // Plan 017 ports the CallEndMonitor and CallDetector tests; the CallOrchestrator tests are plan 019.
 // Windows: CallDetector fixtures use the Windows exe name of each app family; family keys are unchanged.
 

@@ -1,4 +1,4 @@
-// Ported from Sources/CueApp/{HUD/HUDTheme.swift,HUD/HUDTipCardView.swift,HUD/HUDDossierCardView.swift,
+// Ported from macos/Sources/CueApp/{HUD/HUDTheme.swift,HUD/HUDTipCardView.swift,HUD/HUDDossierCardView.swift,
 // VisualCardView.swift} @ upstream 3c93cab: the pure text rules of the views.
 
 using System.Globalization;

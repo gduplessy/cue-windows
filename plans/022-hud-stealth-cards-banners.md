@@ -7,7 +7,7 @@
 > in `plans/README.md` — unless a reviewer dispatched you and told you they
 > maintain the index.
 >
-> **Drift check (run first)**: `git diff --stat ed90b84..HEAD -- Sources/CueApp/HUDPanel.swift Sources/CueApp/HUD Sources/CueApp/VisualCardView.swift Sources/CueApp/LinkChipsView.swift`
+> **Drift check (run first)**: `git diff --stat ed90b84..HEAD -- macos/Sources/CueApp/HUDPanel.swift macos/Sources/CueApp/HUD macos/Sources/CueApp/VisualCardView.swift macos/Sources/CueApp/LinkChipsView.swift`
 > If any listed file changed since this plan was written, compare the
 > "Current state" facts against the live code before proceeding; on a
 > mismatch, treat it as a STOP condition.
@@ -97,10 +97,10 @@ Everything below is binding for this plan; you do not need to re-read FINDINGS t
 ### Repository facts (apply to every Windows-port plan)
 
 - This repo is `gduplessy/cue-windows`, an unofficial Windows port of the MIT-licensed macOS app `maccman/cue`. The only git remote is `origin` = `https://github.com/gduplessy/cue-windows.git`. Never add `maccman/cue` as a remote you push to.
-- The macOS app is Swift 6.2 (SwiftPM): `Sources/CueCore` (logic), `Sources/CueApp` (UI), `Tests/CueCoreTests` (177 Swift Testing `@Test`s). These upstream files are the **behavioral spec** for the port. They must stay byte-for-byte untouched so upstream merges never conflict.
+- The macOS app is Swift 6.2 (SwiftPM): `macos/Sources/CueCore` (logic), `macos/Sources/CueApp` (UI), `macos/Tests/CueCoreTests` (177 Swift Testing `@Test`s). These upstream files are the **behavioral spec** for the port. They must stay byte-for-byte untouched so upstream merges never conflict.
 - All Windows code lives under `windows/` (C# / .NET 10, WPF). Layout:
   - `windows/Cue.sln`
-  - `windows/src/Cue.Core/` — `net10.0`, pure logic ported 1:1 from `Sources/CueCore`, no Windows APIs
+  - `windows/src/Cue.Core/` — `net10.0`, pure logic ported 1:1 from `macos/Sources/CueCore`, no Windows APIs
   - `windows/src/Cue.Platform.Windows/` — `net10.0-windows`, Win32/WASAPI/process/OS integration
   - `windows/src/Cue.Speech/` — speech-to-text engine adapters
   - `windows/src/Cue.App/` — WPF app (tray, HUD, settings)
@@ -111,18 +111,18 @@ Everything below is binding for this plan; you do not need to re-read FINDINGS t
 
 ### Porting conventions (Swift → C#)
 
-- **Names stay 1:1** so future upstream diffs port mechanically: Swift type `CallEndStateMachine` → C# `CallEndStateMachine`; members become PascalCase (`selectBestMeeting` → `SelectBestMeeting`, `isFinal` → `IsFinal`). Enum cases → PascalCase enum members. Keep one C# file per Swift file, same base name, in a folder mirroring `Sources/CueCore/<Folder>/`. Namespace `Cue.Core.<Folder>` (e.g. `Cue.Core.Audio`).
+- **Names stay 1:1** so future upstream diffs port mechanically: Swift type `CallEndStateMachine` → C# `CallEndStateMachine`; members become PascalCase (`selectBestMeeting` → `SelectBestMeeting`, `isFinal` → `IsFinal`). Enum cases → PascalCase enum members. Keep one C# file per Swift file, same base name, in a folder mirroring `macos/Sources/CueCore/<Folder>/`. Namespace `Cue.Core.<Folder>` (e.g. `Cue.Core.Audio`).
 - Swift `struct` with value semantics → C# `record struct` or `sealed record` (use `record struct` for small hot-path values, `sealed record` otherwise). Swift `mutating func` on a value type → keep the type a `struct` and mutate in place, or return a new instance — match how the Swift caller uses it.
 - Swift `actor` → `sealed class` that serializes access with a private `SemaphoreSlim(1,1)` (async methods) or `lock` (sync methods). Swift `async throws` → `Task<T>` + exceptions. `Sendable` closures → `Action<T>` / `Func<T>`.
 - Swift `Codable` → `System.Text.Json` with `JsonSerializerDefaults.Web` (camelCase) so the JSON field names match the Swift ones exactly. Missing keys must decode to the same defaults the Swift `init(from:)` uses — read the Swift decoder for each type, not just the property defaults.
 - `Date` → `DateTimeOffset`; `TimeInterval` → `double` seconds (keep units identical to Swift; do not switch to `TimeSpan` in ported logic). Inject time as a parameter wherever Swift does (`at now: Date`) — never call `DateTimeOffset.Now` inside logic Swift receives as a parameter.
 - Regex: Swift `NSRegularExpression`/`Regex` → `System.Text.RegularExpressions.Regex` with `RegexOptions.CultureInvariant`; string comparisons use `StringComparison.Ordinal`/`OrdinalIgnoreCase` unless Swift uses locale-aware APIs.
-- Every C# file ported from Swift starts with: `// Ported from Sources/CueCore/<path>.swift @ upstream 3c93cab` — the sync process (§7 of the design doc) relies on this header.
+- Every C# file ported from Swift starts with: `// Ported from macos/Sources/CueCore/<path>.swift @ upstream 3c93cab` — the sync process (§7 of the design doc) relies on this header.
 - **Tests**: each Swift `@Suite` becomes one xUnit test class in `windows/tests/Cue.Core.Tests/<SameFileName>.cs`. Each `@Test("description") func name()` becomes `[Fact(DisplayName = "description")] public void Name()` (or `async Task`). Port assertions one-for-one (`#expect(a == b)` → `Assert.Equal(b, a)`); do not weaken, merge, or drop assertions. If a Swift test is impossible on Windows (macOS-only API), port it as `[Fact(Skip = "macOS-only: <reason>")]` and add a Windows-equivalent test next to it when the plan says so.
 
 - Window style and Stealth behavior are fixed by "Spike 003 decisions" above (from `windows/spikes/StealthSpike/FINDINGS.md`). Translucent rounded window: confirmed. Opaque fallback: not needed.
-- Swift UI to port (read each fully): `Sources/CueApp/HUDPanel.swift` (507: `StealthFloatingPanel`, banner controller, `ensurePanelOnScreen`), `Sources/CueApp/HUD/` — `HUDView` (448), `HUDHeaderView` (286), `HUDIdleView` (214), `HUDDossierCardView` (226), `HUDTipCardView` (389), `HUDPreemptedQuestionsView` (138), `HUDTranscriptDrawerView` (73), `HUDPostCallView` (260), `HUDTheme` (353: colors, fonts, spacing — port as a WPF `ResourceDictionary`), `Sources/CueApp/VisualCardView.swift` (536: metrics, table, bar/hbar/line chart, quote, person, checklist), `Sources/CueApp/LinkChipsView.swift` (185).
-- `Sources/CueApp/DemoScreenshotRenderer.swift` (492) is a marketing-screenshot tool — do not port.
+- Swift UI to port (read each fully): `macos/Sources/CueApp/HUDPanel.swift` (507: `StealthFloatingPanel`, banner controller, `ensurePanelOnScreen`), `macos/Sources/CueApp/HUD/` — `HUDView` (448), `HUDHeaderView` (286), `HUDIdleView` (214), `HUDDossierCardView` (226), `HUDTipCardView` (389), `HUDPreemptedQuestionsView` (138), `HUDTranscriptDrawerView` (73), `HUDPostCallView` (260), `HUDTheme` (353: colors, fonts, spacing — port as a WPF `ResourceDictionary`), `macos/Sources/CueApp/VisualCardView.swift` (536: metrics, table, bar/hbar/line chart, quote, person, checklist), `macos/Sources/CueApp/LinkChipsView.swift` (185).
+- `macos/Sources/CueApp/DemoScreenshotRenderer.swift` (492) is a marketing-screenshot tool — do not port.
 - View models bind to `CallOrchestrator` (an `ObservableObject` from plan 019).
 - Window: the "Window recipe" in "Spike 003 decisions" (translucent, rounded, `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST`, `WS_EX_APPWINDOW` cleared, `SetWindowPos(HWND_TOPMOST, …|SWP_FRAMECHANGED)`). Put the style + Stealth code in one shared helper, `windows/src/Cue.Platform.Windows/Windowing/StealthWindow.cs` (static `ApplyToolWindowStyles(IntPtr hwnd)` and `ApplyStealth(IntPtr hwnd, bool enabled) → StealthResult(RequestedMode, AppliedMode, Readback, Win32Error)`), with P/Invokes in `Windowing/NativeMethods.cs`; HUD and banners both use it.
 - "Ask" text box (not covered by the spike): `WS_EX_NOACTIVATE` windows cannot take keyboard focus. On `PreviewMouseDown` in the Ask box: remember `GetForegroundWindow()`, clear `WS_EX_NOACTIVATE` (+ `SetWindowPos` with `SWP_FRAMECHANGED|SWP_NOMOVE|SWP_NOSIZE`), `Activate()`, focus the box. On submit, Escape, or `LostKeyboardFocus`: restore `WS_EX_NOACTIVATE`, and on submit/Escape call `SetForegroundWindow(previous)` so the call app gets focus back. Keep `WS_EX_TOOLWINDOW` throughout. Re-check the affinity readback after each style flip.
@@ -144,7 +144,7 @@ Everything below is binding for this plan; you do not need to re-read FINDINGS t
 | Format check | `dotnet format windows/Cue.sln --verify-no-changes` | exit code 0 |
 | Stealth Device tests (local, interactive desktop, hands off mouse/keyboard) | `dotnet test windows/tests/Cue.Platform.Tests --filter "Category=Device&FullyQualifiedName~StealthWindow"` | `Failed: 0` |
 | Operator repro harness (from the spike) | `dotnet build windows/spikes/StealthSpike` then `windows/spikes/StealthSpike/bin/Debug/net10.0-windows10.0.19041.0/StealthSpike.exe --hold out 600 exclude` | HUD pair shows `readback: 0x11` |
-| Upstream untouched | `git diff --stat main -- Sources Tests Package.swift scripts Resources .github/workflows/ci.yml .github/workflows/release.yml LICENSE` | empty output |
+| Upstream untouched | `git diff --stat main -- macos .github/workflows/ci.yml .github/workflows/release.yml LICENSE` | empty output |
 
 
 ## Scope
@@ -212,7 +212,7 @@ until done. Repro steps: FINDINGS "OPERATOR repro steps".
 - [ ] `dotnet build windows/Cue.sln -c Debug` → `0 Warning(s)`, `0 Error(s)`
 - [ ] `dotnet test windows/Cue.sln --filter "Category!=Device"` → `Failed: 0`
 - [ ] `dotnet format windows/Cue.sln --verify-no-changes` exits 0
-- [ ] Upstream untouched: `git diff --stat main -- Sources Tests Package.swift scripts Resources .github/workflows/ci.yml .github/workflows/release.yml LICENSE` prints nothing
+- [ ] Upstream untouched: `git diff --stat main -- macos .github/workflows/ci.yml .github/workflows/release.yml LICENSE` prints nothing
 - [ ] `plans/README.md` status row for this plan updated
 - [ ] `LinkLauncherTests` pass
 - [ ] `StealthWindowTests` (Device) pass locally: readback `0x11`/`0x00`, exstyle correct, Hidden in GDI + WGC with Stealth ON, Visible with OFF, readback survives Hide/Show and the NOACTIVATE flip

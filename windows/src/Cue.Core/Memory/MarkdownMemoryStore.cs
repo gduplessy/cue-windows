@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Memory/MarkdownMemoryStore.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Memory/MarkdownMemoryStore.swift @ upstream 3c93cab
 // Split into partial files by Swift MARK sections: this file holds the public API in Swift order; see
 // MarkdownMemoryStore.PathSecurity.cs (validatedFileURL + Windows guard rules), MarkdownMemoryStore.Markdown.cs
 // (rendering, parsing, merging, matching, low-level utilities) and MarkdownMemoryStore.Persistence.cs

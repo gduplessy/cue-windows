@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Transcription/TranscriptionEngine.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Transcription/TranscriptionEngine.swift @ upstream 3c93cab
 
 using System.Threading.Channels;
 using Cue.Core.Audio;

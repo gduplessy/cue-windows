@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Agents/Claude/ClaudeCLIBackend.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Agents/Claude/ClaudeCLIBackend.swift @ upstream 3c93cab
 // Windows: prompts leave argv through WindowsPromptDelivery, the environment is scrubbed of hosting-session
 // variables, and a `result` with `is_error: true` raises AgentBackendError.TurnFailed instead of being returned
 // as an answer (upstream returns its text; on Windows the usual cause is an expired login).

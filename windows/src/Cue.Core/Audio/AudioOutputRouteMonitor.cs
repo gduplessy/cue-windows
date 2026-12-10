@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Audio/AudioOutputRouteMonitor.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Audio/AudioOutputRouteMonitor.swift @ upstream 3c93cab
 // Windows: only the route model and the pure headphone heuristic live in Core. The live monitor is
 // Cue.Platform.Windows.Audio.WindowsAudioOutputRouteMonitor (IAudioOutputRouteMonitor), which classifies
 // from PKEY_AudioEndpoint_FormFactor first and falls back to IsLikelyHeadphones.

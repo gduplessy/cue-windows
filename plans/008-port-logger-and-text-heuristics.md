@@ -7,7 +7,7 @@
 > in `plans/README.md` — unless a reviewer dispatched you and told you they
 > maintain the index.
 >
-> **Drift check (run first)**: `git diff --stat ed90b84..HEAD -- Sources/CueCore/Logging/CueLogger.swift Sources/CueCore/Transcription/TranscriptCleaner.swift Sources/CueCore/Agents/QuestionExtractor.swift Sources/CueCore/Audio/FarewellDetector.swift`
+> **Drift check (run first)**: `git diff --stat ed90b84..HEAD -- macos/Sources/CueCore/Logging/CueLogger.swift macos/Sources/CueCore/Transcription/TranscriptCleaner.swift macos/Sources/CueCore/Agents/QuestionExtractor.swift macos/Sources/CueCore/Audio/FarewellDetector.swift`
 > If any listed file changed since this plan was written, compare the
 > "Current state" facts against the live code before proceeding; on a
 > mismatch, treat it as a STOP condition.
@@ -42,10 +42,10 @@ pure, heavily tested, and Windows-independent, so they port mechanically and ear
 ### Repository facts (apply to every Windows-port plan)
 
 - This repo is `gduplessy/cue-windows`, an unofficial Windows port of the MIT-licensed macOS app `maccman/cue`. The only git remote is `origin` = `https://github.com/gduplessy/cue-windows.git`. Never add `maccman/cue` as a remote you push to.
-- The macOS app is Swift 6.2 (SwiftPM): `Sources/CueCore` (logic), `Sources/CueApp` (UI), `Tests/CueCoreTests` (177 Swift Testing `@Test`s). These upstream files are the **behavioral spec** for the port. They must stay byte-for-byte untouched so upstream merges never conflict.
+- The macOS app is Swift 6.2 (SwiftPM): `macos/Sources/CueCore` (logic), `macos/Sources/CueApp` (UI), `macos/Tests/CueCoreTests` (177 Swift Testing `@Test`s). These upstream files are the **behavioral spec** for the port. They must stay byte-for-byte untouched so upstream merges never conflict.
 - All Windows code lives under `windows/` (C# / .NET 10, WPF). Layout:
   - `windows/Cue.sln`
-  - `windows/src/Cue.Core/` — `net10.0`, pure logic ported 1:1 from `Sources/CueCore`, no Windows APIs
+  - `windows/src/Cue.Core/` — `net10.0`, pure logic ported 1:1 from `macos/Sources/CueCore`, no Windows APIs
   - `windows/src/Cue.Platform.Windows/` — `net10.0-windows`, Win32/WASAPI/process/OS integration
   - `windows/src/Cue.Speech/` — speech-to-text engine adapters
   - `windows/src/Cue.App/` — WPF app (tray, HUD, settings)
@@ -56,30 +56,30 @@ pure, heavily tested, and Windows-independent, so they port mechanically and ear
 
 ### Porting conventions (Swift → C#)
 
-- **Names stay 1:1** so future upstream diffs port mechanically: Swift type `CallEndStateMachine` → C# `CallEndStateMachine`; members become PascalCase (`selectBestMeeting` → `SelectBestMeeting`, `isFinal` → `IsFinal`). Enum cases → PascalCase enum members. Keep one C# file per Swift file, same base name, in a folder mirroring `Sources/CueCore/<Folder>/`. Namespace `Cue.Core.<Folder>` (e.g. `Cue.Core.Audio`).
+- **Names stay 1:1** so future upstream diffs port mechanically: Swift type `CallEndStateMachine` → C# `CallEndStateMachine`; members become PascalCase (`selectBestMeeting` → `SelectBestMeeting`, `isFinal` → `IsFinal`). Enum cases → PascalCase enum members. Keep one C# file per Swift file, same base name, in a folder mirroring `macos/Sources/CueCore/<Folder>/`. Namespace `Cue.Core.<Folder>` (e.g. `Cue.Core.Audio`).
 - Swift `struct` with value semantics → C# `record struct` or `sealed record` (use `record struct` for small hot-path values, `sealed record` otherwise). Swift `mutating func` on a value type → keep the type a `struct` and mutate in place, or return a new instance — match how the Swift caller uses it.
 - Swift `actor` → `sealed class` that serializes access with a private `SemaphoreSlim(1,1)` (async methods) or `lock` (sync methods). Swift `async throws` → `Task<T>` + exceptions. `Sendable` closures → `Action<T>` / `Func<T>`.
 - Swift `Codable` → `System.Text.Json` with `JsonSerializerDefaults.Web` (camelCase) so the JSON field names match the Swift ones exactly. Missing keys must decode to the same defaults the Swift `init(from:)` uses — read the Swift decoder for each type, not just the property defaults.
 - `Date` → `DateTimeOffset`; `TimeInterval` → `double` seconds (keep units identical to Swift; do not switch to `TimeSpan` in ported logic). Inject time as a parameter wherever Swift does (`at now: Date`) — never call `DateTimeOffset.Now` inside logic Swift receives as a parameter.
 - Regex: Swift `NSRegularExpression`/`Regex` → `System.Text.RegularExpressions.Regex` with `RegexOptions.CultureInvariant`; string comparisons use `StringComparison.Ordinal`/`OrdinalIgnoreCase` unless Swift uses locale-aware APIs.
-- Every C# file ported from Swift starts with: `// Ported from Sources/CueCore/<path>.swift @ upstream 3c93cab` — the sync process (§7 of the design doc) relies on this header.
+- Every C# file ported from Swift starts with: `// Ported from macos/Sources/CueCore/<path>.swift @ upstream 3c93cab` — the sync process (§7 of the design doc) relies on this header.
 - **Tests**: each Swift `@Suite` becomes one xUnit test class in `windows/tests/Cue.Core.Tests/<SameFileName>.cs`. Each `@Test("description") func name()` becomes `[Fact(DisplayName = "description")] public void Name()` (or `async Task`). Port assertions one-for-one (`#expect(a == b)` → `Assert.Equal(b, a)`); do not weaken, merge, or drop assertions. If a Swift test is impossible on Windows (macOS-only API), port it as `[Fact(Skip = "macOS-only: <reason>")]` and add a Windows-equivalent test next to it when the plan says so.
 
 Files to port:
-- `Sources/CueCore/Logging/CueLogger.swift` (577) — singleton `CueLogger.shared`; rotating `cue.log`; per-session JSONL traces (keep last 30, mirrored to `latest-session.jsonl`); opt-in LLM traces (`…-llm.jsonl`, owner-only `0600`, keep last 15). Public API includes `info/warn/error(category, message)`, `startSessionTrace(label:backend:)`, `endSessionTrace()`, `recordMetric`, `recordLLMExchange`, `setLLMTraceEnabled`, `flush()`, `sha256Prefix(_:)`. Log dir on macOS: `~/Library/Logs/Cue`.
-- `Sources/CueCore/Transcription/TranscriptCleaner.swift` (205) — `TranscriptCleaningDecision`, `TranscriptCleaner`.
-- `Sources/CueCore/Agents/QuestionExtractor.swift` — port **only** `ExtractedIntent`, `QuestionExtractionResult` (top of file) and `HeuristicSpeechTrigger` (starts at line 41, `public enum HeuristicSpeechTrigger {`). Do **not** port `GenerableIntent`, `GenerableExtraction`, or `AppleFoundationQuestionExtractor` (line 513 onward; Apple Foundation Models, Tier 0 — out of scope for v1).
-- `Sources/CueCore/Audio/FarewellDetector.swift` (361) — `FarewellState`, `FarewellUtteranceKind`, `FarewellDetector`, `SpeechTextChangeTracker`.
+- `macos/Sources/CueCore/Logging/CueLogger.swift` (577) — singleton `CueLogger.shared`; rotating `cue.log`; per-session JSONL traces (keep last 30, mirrored to `latest-session.jsonl`); opt-in LLM traces (`…-llm.jsonl`, owner-only `0600`, keep last 15). Public API includes `info/warn/error(category, message)`, `startSessionTrace(label:backend:)`, `endSessionTrace()`, `recordMetric`, `recordLLMExchange`, `setLLMTraceEnabled`, `flush()`, `sha256Prefix(_:)`. Log dir on macOS: `~/Library/Logs/Cue`.
+- `macos/Sources/CueCore/Transcription/TranscriptCleaner.swift` (205) — `TranscriptCleaningDecision`, `TranscriptCleaner`.
+- `macos/Sources/CueCore/Agents/QuestionExtractor.swift` — port **only** `ExtractedIntent`, `QuestionExtractionResult` (top of file) and `HeuristicSpeechTrigger` (starts at line 41, `public enum HeuristicSpeechTrigger {`). Do **not** port `GenerableIntent`, `GenerableExtraction`, or `AppleFoundationQuestionExtractor` (line 513 onward; Apple Foundation Models, Tier 0 — out of scope for v1).
+- `macos/Sources/CueCore/Audio/FarewellDetector.swift` (361) — `FarewellState`, `FarewellUtteranceKind`, `FarewellDetector`, `SpeechTextChangeTracker`.
 
 Windows decisions:
 - Log directory: `Path.Combine(CuePaths.LocalAppData(), "Cue", "Logs")` (add a `Logs` provider to `CuePaths` from plan 007).
 - "0600" → on Windows create LLM trace files with an owner-only ACL: in Core keep a hook `Func<string, Stream> CreateOwnerOnlyFile` defaulting to a normal `FileStream`; plan 021 (app composition root) replaces it with a DACL-setting implementation in `Cue.Platform.Windows`. The Swift test that checks `0600` permissions asserts the hook was used instead (see Test plan).
 
 Tests to port:
-- `Tests/CueCoreTests/AudioAndDetectorTests.swift` lines 89, 112, 148 (TranscriptCleaner) → `AudioAndDetectorTests.cs`.
-- `Tests/CueCoreTests/OrchestratorAndPromptsTests.swift` lines 105, 764, 1625 (HeuristicSpeechTrigger) → `OrchestratorAndPromptsTests.cs`.
-- `Tests/CueCoreTests/CallEndDetectionTests.swift` lines 16, 65, 98, 146 (FarewellDetector, SpeechTextChangeTracker) → `CallEndDetectionTests.cs`.
-- `Tests/CueCoreTests/LaunchSpecAndBackendsTests.swift` lines 232, 266, 315 (CueLogger) → `LaunchSpecAndBackendsTests.cs`.
+- `macos/Tests/CueCoreTests/AudioAndDetectorTests.swift` lines 89, 112, 148 (TranscriptCleaner) → `AudioAndDetectorTests.cs`.
+- `macos/Tests/CueCoreTests/OrchestratorAndPromptsTests.swift` lines 105, 764, 1625 (HeuristicSpeechTrigger) → `OrchestratorAndPromptsTests.cs`.
+- `macos/Tests/CueCoreTests/CallEndDetectionTests.swift` lines 16, 65, 98, 146 (FarewellDetector, SpeechTextChangeTracker) → `CallEndDetectionTests.cs`.
+- `macos/Tests/CueCoreTests/LaunchSpecAndBackendsTests.swift` lines 232, 266, 315 (CueLogger) → `LaunchSpecAndBackendsTests.cs`.
 
 ## Commands you will need
 
@@ -90,7 +90,7 @@ Tests to port:
 | Tests | `dotnet test windows/Cue.sln --filter "Category!=Device"` | `Passed!` with `Failed: 0` |
 | One test class | `dotnet test windows/tests/Cue.Core.Tests --filter "FullyQualifiedName~<ClassName>"` | `Failed: 0` |
 | Format check | `dotnet format windows/Cue.sln --verify-no-changes` | exit code 0 |
-| Upstream untouched | `git diff --stat main -- Sources Tests Package.swift scripts Resources .github/workflows/ci.yml .github/workflows/release.yml LICENSE` | empty output |
+| Upstream untouched | `git diff --stat main -- macos .github/workflows/ci.yml .github/workflows/release.yml LICENSE` | empty output |
 
 
 ## Scope
@@ -134,7 +134,7 @@ Time is passed in (`Date`) in Swift; keep it as a `DateTimeOffset` parameter.
 - [ ] `dotnet build windows/Cue.sln -c Debug` → `0 Warning(s)`, `0 Error(s)`
 - [ ] `dotnet test windows/Cue.sln --filter "Category!=Device"` → `Failed: 0`
 - [ ] `dotnet format windows/Cue.sln --verify-no-changes` exits 0
-- [ ] Upstream untouched: `git diff --stat main -- Sources Tests Package.swift scripts Resources .github/workflows/ci.yml .github/workflows/release.yml LICENSE` prints nothing
+- [ ] Upstream untouched: `git diff --stat main -- macos .github/workflows/ci.yml .github/workflows/release.yml LICENSE` prints nothing
 - [ ] `plans/README.md` status row for this plan updated
 - [ ] 13 new tests pass
 - [ ] `Select-String windows/src/Cue.Core/Agents/QuestionExtractor.cs -Pattern "FoundationModels|Generable"` → no matches

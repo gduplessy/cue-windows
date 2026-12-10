@@ -1,6 +1,6 @@
 namespace Cue.Core.Tests;
 
-/// <summary>Deterministic generators ported from Tests/CueCoreTests/AudioAndDetectorTests.swift.</summary>
+/// <summary>Deterministic generators ported from macos/Tests/CueCoreTests/AudioAndDetectorTests.swift.</summary>
 internal static class AecTestSignals
 {
     /// <summary>

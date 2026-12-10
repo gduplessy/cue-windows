@@ -1,4 +1,4 @@
-// Ported from Tests/CueCoreTests/OrchestratorAndPromptsTests.swift @ upstream 3c93cab
+// Ported from macos/Tests/CueCoreTests/OrchestratorAndPromptsTests.swift @ upstream 3c93cab
 // Plan 008 ports the HeuristicSpeechTrigger tests; plan 011 ports the PromptTemplates, PreemptedQuestionFilter and
 // ResearchWorkerOutput tests (the two Tier-0 extractor tests are skipped); plan 012 ports the CallContextStore tests.
 // CallOrchestrator tests, including the mixed one at Swift line 1942, follow in plan 019.

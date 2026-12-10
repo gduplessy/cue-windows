@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Calendar/CalendarEventProvider.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Calendar/CalendarEventProvider.swift @ upstream 3c93cab
 // Windows: only the platform-neutral parts are ported (CalendarAccessStatus, CalendarAttendee,
 // CalendarMeetingContext, CalendarFetchResult). The EventKit provider is not ported; plan 023 supplies a
 // Google Calendar provider. The static meeting selection lives in CalendarMeetingSelector.cs.

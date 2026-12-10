@@ -1,5 +1,5 @@
 // Windows-only settings (plan 021). They live beside settings.json instead of inside it, so that file keeps the
-// exact schema of Sources/CueCore AppSettings.
+// exact schema of macos/Sources/CueCore AppSettings.
 
 using System.IO;
 using System.Text.Json;

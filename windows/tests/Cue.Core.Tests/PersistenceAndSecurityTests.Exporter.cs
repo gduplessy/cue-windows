@@ -1,4 +1,4 @@
-// Ported from Tests/CueCoreTests/PersistenceAndSecurityTests.swift @ upstream 3c93cab
+// Ported from macos/Tests/CueCoreTests/PersistenceAndSecurityTests.swift @ upstream 3c93cab
 // Plan 014: the CallExporter tests (Swift lines 8, 34, 110, 152, 210, 250, 387) plus Windows-specific ones.
 
 using System.Text;

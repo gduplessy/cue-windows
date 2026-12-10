@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Agents/Claude/ClaudeStreamParser.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Agents/Claude/ClaudeStreamParser.swift @ upstream 3c93cab
 // Windows: Swift JSONSerialization dictionaries become JsonElement lookups (helpers in JsonLookup below).
 // Types are public (Swift internal + @testable) because plan 018's process host lives in another assembly.
 

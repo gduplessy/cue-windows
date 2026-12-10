@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Agents/QuestionExtractor.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Agents/QuestionExtractor.swift @ upstream 3c93cab
 using Cue.Core.Models;
 
 namespace Cue.Core.Agents;

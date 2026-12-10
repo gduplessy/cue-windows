@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Audio/CallEndStateMachine.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Audio/CallEndStateMachine.swift @ upstream 3c93cab
 
 using Cue.Core.Models;
 

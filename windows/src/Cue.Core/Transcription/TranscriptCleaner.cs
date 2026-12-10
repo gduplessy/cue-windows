@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Transcription/TranscriptCleaner.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Transcription/TranscriptCleaner.swift @ upstream 3c93cab
 
 using System.Text;
 using Cue.Core.Models;

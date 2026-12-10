@@ -1,4 +1,4 @@
-// Windows replacement for the POSIX 0600 mode Sources/CueCore sets on LLM trace files (plan 021).
+// Windows replacement for the POSIX 0600 mode macos/Sources/CueCore sets on LLM trace files (plan 021).
 
 using System.Security.AccessControl;
 using System.Security.Principal;

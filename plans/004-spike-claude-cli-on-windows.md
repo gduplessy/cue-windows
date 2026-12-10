@@ -7,7 +7,7 @@
 > in `plans/README.md` — unless a reviewer dispatched you and told you they
 > maintain the index.
 >
-> **Drift check (run first)**: `git diff --stat ed90b84..HEAD -- Sources/CueCore/Agents/Claude/ClaudePersistentSession.swift Sources/CueCore/Agents/Claude/ClaudeCLILaunchSpec.swift Sources/CueCore/Agents/CodexCLIBackend.swift Sources/CueCore/Agents/AgentBackend.swift Sources/CueCore/Agents/ManagedProcessRegistry.swift`
+> **Drift check (run first)**: `git diff --stat ed90b84..HEAD -- macos/Sources/CueCore/Agents/Claude/ClaudePersistentSession.swift macos/Sources/CueCore/Agents/Claude/ClaudeCLILaunchSpec.swift macos/Sources/CueCore/Agents/CodexCLIBackend.swift macos/Sources/CueCore/Agents/AgentBackend.swift macos/Sources/CueCore/Agents/ManagedProcessRegistry.swift`
 > If any listed file changed since this plan was written, compare the
 > "Current state" facts against the live code before proceeding; on a
 > mismatch, treat it as a STOP condition.
@@ -34,10 +34,10 @@ whole process tree (the CLI spawns MCP-server grandchildren). This spike proves 
 ### Repository facts (apply to every Windows-port plan)
 
 - This repo is `gduplessy/cue-windows`, an unofficial Windows port of the MIT-licensed macOS app `maccman/cue`. The only git remote is `origin` = `https://github.com/gduplessy/cue-windows.git`. Never add `maccman/cue` as a remote you push to.
-- The macOS app is Swift 6.2 (SwiftPM): `Sources/CueCore` (logic), `Sources/CueApp` (UI), `Tests/CueCoreTests` (177 Swift Testing `@Test`s). These upstream files are the **behavioral spec** for the port. They must stay byte-for-byte untouched so upstream merges never conflict.
+- The macOS app is Swift 6.2 (SwiftPM): `macos/Sources/CueCore` (logic), `macos/Sources/CueApp` (UI), `macos/Tests/CueCoreTests` (177 Swift Testing `@Test`s). These upstream files are the **behavioral spec** for the port. They must stay byte-for-byte untouched so upstream merges never conflict.
 - All Windows code lives under `windows/` (C# / .NET 10, WPF). Layout:
   - `windows/Cue.sln`
-  - `windows/src/Cue.Core/` — `net10.0`, pure logic ported 1:1 from `Sources/CueCore`, no Windows APIs
+  - `windows/src/Cue.Core/` — `net10.0`, pure logic ported 1:1 from `macos/Sources/CueCore`, no Windows APIs
   - `windows/src/Cue.Platform.Windows/` — `net10.0-windows`, Win32/WASAPI/process/OS integration
   - `windows/src/Cue.Speech/` — speech-to-text engine adapters
   - `windows/src/Cue.App/` — WPF app (tray, HUD, settings)
@@ -46,17 +46,17 @@ whole process tree (the CLI spawns MCP-server grandchildren). This spike proves 
   - `windows/spikes/` — throwaway Phase-0 console experiments (not in the main solution build)
 - Background design doc: `docs/WINDOWS_PORT_PLAN.md` (sections cited as §N). This plan is authoritative for this task if they disagree.
 
-- Persistent session (`Sources/CueCore/Agents/Claude/ClaudePersistentSession.swift:160-200, 458-476`): launches `claude` with args from `buildLaunchSpec(persistent: true, …)`, pipes stdin/stdout/stderr, and writes one JSON line per turn:
+- Persistent session (`macos/Sources/CueCore/Agents/Claude/ClaudePersistentSession.swift:160-200, 458-476`): launches `claude` with args from `buildLaunchSpec(persistent: true, …)`, pipes stdin/stdout/stderr, and writes one JSON line per turn:
   ```swift
   let payload: [String: Any] = ["type": "user", "message": ["role": "user", "content": userMessage]]
   var jsonData = try JSONSerialization.data(withJSONObject: payload)
   jsonData.append(0x0A)
   try stdinHandle.write(contentsOf: jsonData)
   ```
-- Launch args (`Sources/CueCore/Agents/Claude/ClaudeCLILaunchSpec.swift:54-171`): persistent = `-p --input-format stream-json --output-format stream-json --verbose --no-session-persistence`; tool-less mode adds `--tools "" --strict-mcp-config --permission-mode plan --disable-slash-commands --setting-sources ""` and `--system-prompt <text>`; tool modes add `--append-system-prompt <text>`; one-shot appends `-- <prompt>`; thinking-off adds `--settings {"alwaysThinkingEnabled":false}` and env `MAX_THINKING_TOKENS=0`.
-- Codex (`Sources/CueCore/Agents/CodexCLIBackend.swift:21-50`): `codex exec --json --skip-git-repo-check --sandbox read-only|workspace-write [-m model] [--search] <combinedPrompt>` — the full prompt is also on argv.
-- Cleanup (`Sources/CueCore/Agents/ManagedProcessRegistry.swift:38-47`): `terminateAll()` calls `process.terminate()` (SIGTERM) on direct children only.
-- PATH (`Sources/CueCore/Agents/AgentBackend.swift:247-299`): adds `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin` and resolves by name.
+- Launch args (`macos/Sources/CueCore/Agents/Claude/ClaudeCLILaunchSpec.swift:54-171`): persistent = `-p --input-format stream-json --output-format stream-json --verbose --no-session-persistence`; tool-less mode adds `--tools "" --strict-mcp-config --permission-mode plan --disable-slash-commands --setting-sources ""` and `--system-prompt <text>`; tool modes add `--append-system-prompt <text>`; one-shot appends `-- <prompt>`; thinking-off adds `--settings {"alwaysThinkingEnabled":false}` and env `MAX_THINKING_TOKENS=0`.
+- Codex (`macos/Sources/CueCore/Agents/CodexCLIBackend.swift:21-50`): `codex exec --json --skip-git-repo-check --sandbox read-only|workspace-write [-m model] [--search] <combinedPrompt>` — the full prompt is also on argv.
+- Cleanup (`macos/Sources/CueCore/Agents/ManagedProcessRegistry.swift:38-47`): `terminateAll()` calls `process.terminate()` (SIGTERM) on direct children only.
+- PATH (`macos/Sources/CueCore/Agents/AgentBackend.swift:247-299`): adds `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin` and resolves by name.
 
 ## Commands you will need
 

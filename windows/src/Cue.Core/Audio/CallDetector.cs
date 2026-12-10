@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Audio/CallDetector.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Audio/CallDetector.swift @ upstream 3c93cab
 // Windows: the family table lives in AppFamilies.cs; NSWorkspace observers are the injected ISystemEvents; the
 // currentAudioProcessSnapshots / isAnyInputAudioDeviceRunning / isAnyCameraRunning statics are not ported
 // (platform queries belong to the inspector).

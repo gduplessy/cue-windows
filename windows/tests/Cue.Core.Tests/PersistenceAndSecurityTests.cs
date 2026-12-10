@@ -1,4 +1,4 @@
-// Ported from Tests/CueCoreTests/PersistenceAndSecurityTests.swift @ upstream 3c93cab
+// Ported from macos/Tests/CueCoreTests/PersistenceAndSecurityTests.swift @ upstream 3c93cab
 // Plan 007 ports the CardLink/CardVisual tests (Swift lines 43, 66, 166, 300); plan 011 un-skipped line 66.
 // The CallExporter tests (plan 014) are in PersistenceAndSecurityTests.Exporter.cs.
 

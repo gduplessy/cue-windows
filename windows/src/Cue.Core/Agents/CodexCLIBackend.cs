@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Agents/CodexCLIBackend.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Agents/CodexCLIBackend.swift @ upstream 3c93cab
 // Windows: the prompt goes to stdin (WindowsPromptDelivery.ApplyCodex) and the environment is not scrubbed.
 // `turn.failed` / top-level `error` events raise AgentBackendError.TurnFailed so their text reaches the user
 // (upstream reports only exit status and stderr, where Codex does not print them).

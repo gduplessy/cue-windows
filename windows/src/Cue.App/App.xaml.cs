@@ -1,4 +1,4 @@
-// Ported from Sources/CueApp/CueApp.swift @ upstream 3c93cab (application lifecycle). Windows: a tray application
+// Ported from macos/Sources/CueApp/CueApp.swift @ upstream 3c93cab (application lifecycle). Windows: a tray application
 // with no main window; the composition root is Composition/CompositionRoot.cs.
 
 using System.ComponentModel;

@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Logging/CueLogger.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Logging/CueLogger.swift @ upstream 3c93cab
 
 using System.Diagnostics;
 using System.Globalization;

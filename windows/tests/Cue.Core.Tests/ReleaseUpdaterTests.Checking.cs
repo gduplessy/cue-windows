@@ -1,4 +1,4 @@
-// Ported from Tests/CueCoreTests/ReleaseUpdaterTests.swift @ upstream 3c93cab (lines 395 and 439), plan 024.
+// Ported from macos/Tests/CueCoreTests/ReleaseUpdaterTests.swift @ upstream 3c93cab (lines 395 and 439), plan 024.
 // The Swift dataFetcher seam is an HttpMessageHandler here; the download tests are Windows additions.
 
 using System.Net;

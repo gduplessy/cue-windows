@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Agents/ContextStore.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Agents/ContextStore.swift @ upstream 3c93cab
 // Windows: the static text helpers (SemanticTokens, ExtractEntityKeys, LevenshteinDistance,
 // AreEntityTokensMatching), their word sets and entity extraction live in ContextStore.TextHelpers.cs,
 // the other part of this class.

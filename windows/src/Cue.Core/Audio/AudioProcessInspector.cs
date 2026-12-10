@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Audio/AudioProcessInspector.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Audio/AudioProcessInspector.swift @ upstream 3c93cab
 // Windows: only the value types and the seam live in Core. The live inspector (WASAPI audio sessions) is
 // Cue.Platform.Windows.Detection.WindowsAudioProcessInspector.
 

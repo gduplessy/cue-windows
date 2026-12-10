@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Agents/QuestionExtractor.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Agents/QuestionExtractor.swift @ upstream 3c93cab
 // Windows: partial port. Only the extraction models and HeuristicSpeechTrigger are ported; the on-device
 // Apple Foundation Models extractor (Tier 0) is out of scope for v1 (see plans/008, plans/011).
 

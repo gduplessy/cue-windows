@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Persistence/CallExporter.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Persistence/CallExporter.swift @ upstream 3c93cab
 
 using System.Globalization;
 using System.Text;

@@ -1,4 +1,4 @@
-// Ported from Sources/CueApp/HUD/HUDPostCallView.swift @ upstream 3c93cab.
+// Ported from macos/Sources/CueApp/HUD/HUDPostCallView.swift @ upstream 3c93cab.
 // Windows (plan 027): Sync Recap asks for confirmation inside the HUD (no popup window).
 
 using System.Windows;

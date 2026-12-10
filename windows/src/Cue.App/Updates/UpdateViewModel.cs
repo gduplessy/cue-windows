@@ -1,4 +1,4 @@
-// Ported from Sources/CueApp/SettingsView.swift (Updates section) and CueApp.swift (background check) @ upstream 3c93cab.
+// Ported from macos/Sources/CueApp/SettingsView.swift (Updates section) and CueApp.swift (background check) @ upstream 3c93cab.
 
 using System.ComponentModel;
 using System.Globalization;

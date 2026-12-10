@@ -1,4 +1,4 @@
-// Ported from Sources/CueApp/SettingsView.swift @ upstream 3c93cab (view layer; state is in SettingsViewModel).
+// Ported from macos/Sources/CueApp/SettingsView.swift @ upstream 3c93cab (view layer; state is in SettingsViewModel).
 
 using System.ComponentModel;
 using System.IO;

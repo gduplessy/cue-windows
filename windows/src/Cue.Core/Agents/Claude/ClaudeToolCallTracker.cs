@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Agents/Claude/ClaudeToolCallTracker.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Agents/Claude/ClaudeToolCallTracker.swift @ upstream 3c93cab
 
 using System.Text.Encodings.Web;
 using System.Text.Json;

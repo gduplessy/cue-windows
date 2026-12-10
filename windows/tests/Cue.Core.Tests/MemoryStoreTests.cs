@@ -1,4 +1,4 @@
-// Ported from Tests/CueCoreTests/MemoryStoreTests.swift @ upstream 3c93cab
+// Ported from macos/Tests/CueCoreTests/MemoryStoreTests.swift @ upstream 3c93cab
 // Plan 007 ported the model-decoding test (Swift line 741); plan 013 ports the 22 MarkdownMemoryStore tests.
 
 using System.Globalization;

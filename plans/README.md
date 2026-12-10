@@ -100,7 +100,7 @@ Every upstream `@Test` is assigned to exactly one plan: 008 (13), 009 (20), 007 
 
 | # | Finding | Category | Impact | Effort | Evidence | Disposition |
 |---|---|---|---|---|---|---|
-| 1 | Codex also passes the whole prompt on argv; §6 only addressed Claude | correctness | Codex calls fail once prompts exceed ~32k chars | S | `Sources/CueCore/Agents/CodexCLIBackend.swift:38-50` | Fixed in plan doc §6; covered by plans 004, 010 |
+| 1 | Codex also passes the whole prompt on argv; §6 only addressed Claude | correctness | Codex calls fail once prompts exceed ~32k chars | S | `macos/Sources/CueCore/Agents/CodexCLIBackend.swift:38-50` | Fixed in plan doc §6; covered by plans 004, 010 |
 | 2 | "All 177 ported tests pass" is unreachable: 5 tests are macOS-only (entitlements, codesign, app bundle) and 2 cover Tier 0 Apple Foundation Models | tests | False exit criterion | S | `CalendarEventProviderTests.swift:615`, `ReleaseUpdaterTests.swift:354,374`, `OrchestratorAndPromptsTests.swift:799,844` | Plan doc §8 reworded; skips are explicit in plans 011, 014 |
 | 3 | Phase 1 said "port all 177 tests first, then make them pass" — tests mix pure and platform code, so this would sit red for weeks | process | Slower feedback | S | e.g. `AudioAndDetectorTests.swift` mixes ring buffer, AEC, and `CallDetector` | Replaced by per-module ports with their tests (007–019) |
 | 4 | `CallOrchestrator` hard-wires platform types (`DualAudioCaptureManager`, `AppleFoundationQuestionExtractor`, `CalendarEventProvider`, `ClaudePersistentSession`) | architecture | Core would not be testable or Windows-free without injection seams | M | `CallOrchestrator.swift:78,82,636,657`, `+Briefing.swift:29`, `+Pipeline.swift:296` | Seams defined in plans 015, 018, 019 |

@@ -7,7 +7,7 @@
 > in `plans/README.md` — unless a reviewer dispatched you and told you they
 > maintain the index.
 >
-> **Drift check (run first)**: `git diff --stat ed90b84..HEAD -- Sources/CueCore/Agents/AgentBackend.swift Sources/CueCore/Agents/Claude Sources/CueCore/Agents/CodexCLIBackend.swift Tests/CueCoreTests/LaunchSpecAndBackendsTests.swift`
+> **Drift check (run first)**: `git diff --stat ed90b84..HEAD -- macos/Sources/CueCore/Agents/AgentBackend.swift macos/Sources/CueCore/Agents/Claude macos/Sources/CueCore/Agents/CodexCLIBackend.swift macos/Tests/CueCoreTests/LaunchSpecAndBackendsTests.swift`
 > If any listed file changed since this plan was written, compare the
 > "Current state" facts against the live code before proceeding; on a
 > mismatch, treat it as a STOP condition.
@@ -50,10 +50,10 @@ moves prompt text to files/stdin.
 ### Repository facts (apply to every Windows-port plan)
 
 - This repo is `gduplessy/cue-windows`, an unofficial Windows port of the MIT-licensed macOS app `maccman/cue`. The only git remote is `origin` = `https://github.com/gduplessy/cue-windows.git`. Never add `maccman/cue` as a remote you push to.
-- The macOS app is Swift 6.2 (SwiftPM): `Sources/CueCore` (logic), `Sources/CueApp` (UI), `Tests/CueCoreTests` (177 Swift Testing `@Test`s). These upstream files are the **behavioral spec** for the port. They must stay byte-for-byte untouched so upstream merges never conflict.
+- The macOS app is Swift 6.2 (SwiftPM): `macos/Sources/CueCore` (logic), `macos/Sources/CueApp` (UI), `macos/Tests/CueCoreTests` (177 Swift Testing `@Test`s). These upstream files are the **behavioral spec** for the port. They must stay byte-for-byte untouched so upstream merges never conflict.
 - All Windows code lives under `windows/` (C# / .NET 10, WPF). Layout:
   - `windows/Cue.sln`
-  - `windows/src/Cue.Core/` — `net10.0`, pure logic ported 1:1 from `Sources/CueCore`, no Windows APIs
+  - `windows/src/Cue.Core/` — `net10.0`, pure logic ported 1:1 from `macos/Sources/CueCore`, no Windows APIs
   - `windows/src/Cue.Platform.Windows/` — `net10.0-windows`, Win32/WASAPI/process/OS integration
   - `windows/src/Cue.Speech/` — speech-to-text engine adapters
   - `windows/src/Cue.App/` — WPF app (tray, HUD, settings)
@@ -64,18 +64,18 @@ moves prompt text to files/stdin.
 
 ### Porting conventions (Swift → C#)
 
-- **Names stay 1:1** so future upstream diffs port mechanically: Swift type `CallEndStateMachine` → C# `CallEndStateMachine`; members become PascalCase (`selectBestMeeting` → `SelectBestMeeting`, `isFinal` → `IsFinal`). Enum cases → PascalCase enum members. Keep one C# file per Swift file, same base name, in a folder mirroring `Sources/CueCore/<Folder>/`. Namespace `Cue.Core.<Folder>` (e.g. `Cue.Core.Audio`).
+- **Names stay 1:1** so future upstream diffs port mechanically: Swift type `CallEndStateMachine` → C# `CallEndStateMachine`; members become PascalCase (`selectBestMeeting` → `SelectBestMeeting`, `isFinal` → `IsFinal`). Enum cases → PascalCase enum members. Keep one C# file per Swift file, same base name, in a folder mirroring `macos/Sources/CueCore/<Folder>/`. Namespace `Cue.Core.<Folder>` (e.g. `Cue.Core.Audio`).
 - Swift `struct` with value semantics → C# `record struct` or `sealed record` (use `record struct` for small hot-path values, `sealed record` otherwise). Swift `mutating func` on a value type → keep the type a `struct` and mutate in place, or return a new instance — match how the Swift caller uses it.
 - Swift `actor` → `sealed class` that serializes access with a private `SemaphoreSlim(1,1)` (async methods) or `lock` (sync methods). Swift `async throws` → `Task<T>` + exceptions. `Sendable` closures → `Action<T>` / `Func<T>`.
 - Swift `Codable` → `System.Text.Json` with `JsonSerializerDefaults.Web` (camelCase) so the JSON field names match the Swift ones exactly. Missing keys must decode to the same defaults the Swift `init(from:)` uses — read the Swift decoder for each type, not just the property defaults.
 - `Date` → `DateTimeOffset`; `TimeInterval` → `double` seconds (keep units identical to Swift; do not switch to `TimeSpan` in ported logic). Inject time as a parameter wherever Swift does (`at now: Date`) — never call `DateTimeOffset.Now` inside logic Swift receives as a parameter.
 - Regex: Swift `NSRegularExpression`/`Regex` → `System.Text.RegularExpressions.Regex` with `RegexOptions.CultureInvariant`; string comparisons use `StringComparison.Ordinal`/`OrdinalIgnoreCase` unless Swift uses locale-aware APIs.
-- Every C# file ported from Swift starts with: `// Ported from Sources/CueCore/<path>.swift @ upstream 3c93cab` — the sync process (§7 of the design doc) relies on this header.
+- Every C# file ported from Swift starts with: `// Ported from macos/Sources/CueCore/<path>.swift @ upstream 3c93cab` — the sync process (§7 of the design doc) relies on this header.
 - **Tests**: each Swift `@Suite` becomes one xUnit test class in `windows/tests/Cue.Core.Tests/<SameFileName>.cs`. Each `@Test("description") func name()` becomes `[Fact(DisplayName = "description")] public void Name()` (or `async Task`). Port assertions one-for-one (`#expect(a == b)` → `Assert.Equal(b, a)`); do not weaken, merge, or drop assertions. If a Swift test is impossible on Windows (macOS-only API), port it as `[Fact(Skip = "macOS-only: <reason>")]` and add a Windows-equivalent test next to it when the plan says so.
 
 Files to port:
-- `Sources/CueCore/Agents/AgentBackend.swift` — port the pure parts only: `AgentRole`, `AgentRunRequest`, `AgentTelemetry`, `AgentRunResponse`, `AgentBackendError`, `protocol AgentBackend` (→ `IAgentBackend`), `CLIInstallationStatus`, `SubprocessLimits`. **Do not port** `CLIEnvironment`, `ManagedPipeHandle`, `SubprocessRunner` (process I/O → plan 018).
-- `Sources/CueCore/Agents/Claude/ClaudeCLILaunchSpec.swift` (173) — `ClaudeCLILaunchSpec` and `buildLaunchSpec(…)`; excerpt of the security-critical branch:
+- `macos/Sources/CueCore/Agents/AgentBackend.swift` — port the pure parts only: `AgentRole`, `AgentRunRequest`, `AgentTelemetry`, `AgentRunResponse`, `AgentBackendError`, `protocol AgentBackend` (→ `IAgentBackend`), `CLIInstallationStatus`, `SubprocessLimits`. **Do not port** `CLIEnvironment`, `ManagedPipeHandle`, `SubprocessRunner` (process I/O → plan 018).
+- `macos/Sources/CueCore/Agents/Claude/ClaudeCLILaunchSpec.swift` (173) — `ClaudeCLILaunchSpec` and `buildLaunchSpec(…)`; excerpt of the security-critical branch:
   ```swift
   if !allowTools {
       args += ["--tools", "", "--strict-mcp-config", "--permission-mode", "plan",
@@ -85,9 +85,9 @@ Files to port:
       if !systemPrompt.isEmpty { args += ["--append-system-prompt", systemPrompt] } }
   if !persistent, let prompt { args.append("--"); args.append(prompt) }
   ```
-- `Sources/CueCore/Agents/Claude/ClaudeStreamParser.swift` (233) — `ClaudeStreamParser`, `ClaudeStreamLineBuffer`, `BoundedStderrTailBuffer`.
-- `Sources/CueCore/Agents/Claude/ClaudeToolCallTracker.swift` (137).
-- `Sources/CueCore/Agents/CodexCLIBackend.swift` — port the static JSONL parser (`codex exec --json` events → final message, thread ID, tool activity; around line 119) and an argument builder extracted from `run` lines 21–50 as `CodexCLIBackend.BuildArguments(request)` returning args **and** the combined prompt separately.
+- `macos/Sources/CueCore/Agents/Claude/ClaudeStreamParser.swift` (233) — `ClaudeStreamParser`, `ClaudeStreamLineBuffer`, `BoundedStderrTailBuffer`.
+- `macos/Sources/CueCore/Agents/Claude/ClaudeToolCallTracker.swift` (137).
+- `macos/Sources/CueCore/Agents/CodexCLIBackend.swift` — port the static JSONL parser (`codex exec --json` events → final message, thread ID, tool activity; around line 119) and an argument builder extracted from `run` lines 21–50 as `CodexCLIBackend.BuildArguments(request)` returning args **and** the combined prompt separately.
 
 Windows adapter (new; decisions from `windows/spikes/CliSpike/FINDINGS.md`, summarized in "Spike 004 decisions" above):
 - `Cue.Core/Agents/WindowsPromptDelivery.cs`: `static LaunchPlan Apply(ClaudeCLILaunchSpec spec, string tempDir)` returning `{ IReadOnlyList<string> Arguments, IReadOnlyDictionary<string,string> Env, string? StdinPayload, IReadOnlyList<string> TempFiles }`:
@@ -102,7 +102,7 @@ Windows adapter (new; decisions from `windows/spikes/CliSpike/FINDINGS.md`, summ
 - Codex: `WindowsPromptDelivery.ApplyCodex(IReadOnlyList<string> args, string combinedPrompt)` replaces the trailing positional `combinedPrompt` with `-` and sets `StdinPayload = combinedPrompt` (no trailing newline required; UTF-8 without BOM is the launcher's job). Leave `--search` exactly as `BuildArguments` emitted it; see the open item in Step 4.
 - No fallback to argv for any prompt-sized value. If a flag the adapter depends on turns out to be missing at runtime, that is a System Readiness failure in plan 018, not a reason to put text on argv.
 
-Tests to port: `Tests/CueCoreTests/LaunchSpecAndBackendsTests.swift` lines 8, 31, 47, 60 → `LaunchSpecAndBackendsTests.cs`. (192 `ManagedProcessRegistry` is plan 018; 232/266/315 were plan 008.) The Swift test at 60 asserts the exact argv from `buildLaunchSpec` — it must pass unchanged against the faithful port.
+Tests to port: `macos/Tests/CueCoreTests/LaunchSpecAndBackendsTests.swift` lines 8, 31, 47, 60 → `LaunchSpecAndBackendsTests.cs`. (192 `ManagedProcessRegistry` is plan 018; 232/266/315 were plan 008.) The Swift test at 60 asserts the exact argv from `buildLaunchSpec` — it must pass unchanged against the faithful port.
 
 ## Commands you will need
 
@@ -113,7 +113,7 @@ Tests to port: `Tests/CueCoreTests/LaunchSpecAndBackendsTests.swift` lines 8, 31
 | Tests | `dotnet test windows/Cue.sln --filter "Category!=Device"` | `Passed!` with `Failed: 0` |
 | One test class | `dotnet test windows/tests/Cue.Core.Tests --filter "FullyQualifiedName~<ClassName>"` | `Failed: 0` |
 | Format check | `dotnet format windows/Cue.sln --verify-no-changes` | exit code 0 |
-| Upstream untouched | `git diff --stat main -- Sources Tests Package.swift scripts Resources .github/workflows/ci.yml .github/workflows/release.yml LICENSE` | empty output |
+| Upstream untouched | `git diff --stat main -- macos .github/workflows/ci.yml .github/workflows/release.yml LICENSE` | empty output |
 
 
 ## Scope
@@ -166,7 +166,7 @@ New `WindowsPromptDeliveryTests.cs`:
 - [ ] `dotnet build windows/Cue.sln -c Debug` → `0 Warning(s)`, `0 Error(s)`
 - [ ] `dotnet test windows/Cue.sln --filter "Category!=Device"` → `Failed: 0`
 - [ ] `dotnet format windows/Cue.sln --verify-no-changes` exits 0
-- [ ] Upstream untouched: `git diff --stat main -- Sources Tests Package.swift scripts Resources .github/workflows/ci.yml .github/workflows/release.yml LICENSE` prints nothing
+- [ ] Upstream untouched: `git diff --stat main -- macos .github/workflows/ci.yml .github/workflows/release.yml LICENSE` prints nothing
 - [ ] `plans/README.md` status row for this plan updated
 - [ ] 4 ported + ≥12 new tests pass (one per Test plan bullet)
 - [ ] `windows/UPSTREAM_SYNC.md` records the open `--search` item for `CodexCLIBackend.swift`

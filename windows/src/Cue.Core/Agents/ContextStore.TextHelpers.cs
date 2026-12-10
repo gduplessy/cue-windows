@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Agents/ContextStore.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Agents/ContextStore.swift @ upstream 3c93cab
 // Windows: second part of CallContextStore (ported early by plan 013 for MarkdownMemoryStore): the static, stateless
 // text helpers (semanticTokens, extractEntityKeys, levenshteinDistance, areEntityTokensMatching), their word sets
 // and entity extraction. The store itself is ContextStore.cs.

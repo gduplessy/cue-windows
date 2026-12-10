@@ -1,4 +1,4 @@
-// Windows replacement for NSWorkspace.open / activateFileViewerSelecting in Sources/CueApp/LinkChipsView.swift
+// Windows replacement for NSWorkspace.open / activateFileViewerSelecting in macos/Sources/CueApp/LinkChipsView.swift
 // (plan 022). Security boundary: links come from the model, and Windows protocol handlers and file associations
 // execute code. Changes need review against the scheme and extension lists.
 

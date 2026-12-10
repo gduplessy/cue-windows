@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Agents/Orchestrator/CallOrchestrator.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Agents/Orchestrator/CallOrchestrator.swift @ upstream 3c93cab
 using CommunityToolkit.Mvvm.ComponentModel;
 using Cue.Core.Agents.Claude;
 using Cue.Core.Audio;

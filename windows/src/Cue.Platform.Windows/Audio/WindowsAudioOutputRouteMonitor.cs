@@ -1,4 +1,4 @@
-// Windows: replaces the Core Audio listener half of Sources/CueCore/Audio/AudioOutputRouteMonitor.swift.
+// Windows: replaces the Core Audio listener half of macos/Sources/CueCore/Audio/AudioOutputRouteMonitor.swift.
 // The pure model and heuristic are in Cue.Core.Audio.AudioOutputRouteMonitor.
 
 using System.Runtime.InteropServices;

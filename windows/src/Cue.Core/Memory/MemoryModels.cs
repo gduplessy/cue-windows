@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Memory/MemoryModels.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Memory/MemoryModels.swift @ upstream 3c93cab
 
 using System.Text.Json;
 using System.Text.Json.Serialization;

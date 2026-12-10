@@ -1,4 +1,4 @@
-// Ported from Sources/CueApp/HUDPanel.swift @ upstream 3c93cab. Windows: a non-activating panel is a tool window with
+// Ported from macos/Sources/CueApp/HUDPanel.swift @ upstream 3c93cab. Windows: a non-activating panel is a tool window with
 // WS_EX_NOACTIVATE, cleared only while the Ask box has the keyboard; moved by dragging the header; not resizable.
 
 using System.ComponentModel;

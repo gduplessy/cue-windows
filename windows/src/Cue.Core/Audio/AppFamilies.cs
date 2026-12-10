@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Audio/CallDetector.swift @ upstream 3c93cab (family table and substring lists).
+// Ported from macos/Sources/CueCore/Audio/CallDetector.swift @ upstream 3c93cab (family table and substring lists).
 // Windows: the table is data in its own file so exe names have a single place to change. Family keys, display
 // names, order and the macOS prefixes are Swift's; the `*.exe` entries are the Windows additions.
 //

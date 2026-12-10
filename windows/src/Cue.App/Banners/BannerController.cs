@@ -1,4 +1,4 @@
-// Ported from Sources/CueApp/CueApp.swift @ upstream 3c93cab (call-detected and auto-end panels). Windows: windows
+// Ported from macos/Sources/CueApp/CueApp.swift @ upstream 3c93cab (call-detected and auto-end panels). Windows: windows
 // with the HUD's recipe, bottom-right near the tray, so they follow Stealth. Not Windows notifications: those show in
 // screen shares. Banners have no warning of their own; a Stealth failure surfaces in the HUD header and the log.
 

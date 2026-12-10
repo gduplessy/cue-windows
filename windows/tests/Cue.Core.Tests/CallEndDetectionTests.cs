@@ -1,4 +1,4 @@
-// Ported from Tests/CueCoreTests/CallEndDetectionTests.swift @ upstream 3c93cab
+// Ported from macos/Tests/CueCoreTests/CallEndDetectionTests.swift @ upstream 3c93cab
 
 using Cue.Core.Audio;
 using Cue.Core.Models;

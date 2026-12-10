@@ -1,4 +1,4 @@
-// Ported from Tests/CueCoreTests/LaunchSpecAndBackendsTests.swift @ upstream 3c93cab
+// Ported from macos/Tests/CueCoreTests/LaunchSpecAndBackendsTests.swift @ upstream 3c93cab
 // Plan 010: Swift tests at lines 8, 31, 47 and 60 (stream parsers and launch specs). Kept in a separate
 // partial file so the CueLogger tests (plan 008) and process-registry test (plan 018) merge cleanly.
 

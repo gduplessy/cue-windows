@@ -1,4 +1,4 @@
-// Windows replacement for NSPanel's non-activating style and `sharingType = .none` (Sources/CueApp/HUDPanel.swift,
+// Windows replacement for NSPanel's non-activating style and `sharingType = .none` (macos/Sources/CueApp/HUDPanel.swift,
 // plan 022). Recipe and fallback chain from windows/spikes/StealthSpike/FINDINGS.md (plan 003). This is the single
 // place that sets window styles and display affinity: every always-on-top surface must go through it.
 

@@ -1,4 +1,4 @@
-// Ported from Sources/CueApp/HUD/{HUDTipCardView,HUDDossierCardView}.swift @ upstream 3c93cab (one shared card
+// Ported from macos/Sources/CueApp/HUD/{HUDTipCardView,HUDDossierCardView}.swift @ upstream 3c93cab (one shared card
 // layout; the dossier adds attendees and likely topics). Windows: no hover-dependent opacity or glow animation.
 
 using System.Windows;

@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Memory/MarkdownMemoryStore.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Memory/MarkdownMemoryStore.swift @ upstream 3c93cab
 // MARK: - Path Security (validatedFileURL), hardened for Windows (plan 013 rules 1-6).
 // SECURITY: entity names come from live call audio and become file names. Every upstream change to
 // validatedFileURL, slugify, or file writes needs a Windows-focused security review.

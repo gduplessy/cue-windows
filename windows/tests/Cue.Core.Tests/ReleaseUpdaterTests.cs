@@ -1,4 +1,4 @@
-// Ported from Tests/CueCoreTests/ReleaseUpdaterTests.swift @ upstream 3c93cab
+// Ported from macos/Tests/CueCoreTests/ReleaseUpdaterTests.swift @ upstream 3c93cab
 // Plan 007 ports the AppSettings test (Swift line 494). The release tests are in ReleaseUpdaterTests.Releases.cs (plan 014).
 
 using Cue.Core.Models;

@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Audio/DualAudioCaptureManager.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Audio/DualAudioCaptureManager.swift @ upstream 3c93cab
 // Windows: Swift exchanges AsyncStream<AVAudioPCMBuffer>; Windows has no such type, so Core defines small
 // platform-neutral contracts (plan 015) that Cue.Platform.Windows implements and tests can fake.
 

@@ -1,4 +1,4 @@
-// Windows replacement for the macOS path APIs used by Sources/CueCore
+// Windows replacement for the macOS path APIs used by macos/Sources/CueCore
 // (FileManager.homeDirectoryForCurrentUser, NSFullUserName). Not a ported file.
 // This is the only place in Cue.Core that may call Environment.GetFolderPath.
 

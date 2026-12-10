@@ -24,7 +24,7 @@ C = {
     "ink": "#0B0F18", "surface": "#151D2A", "raised": "#1D2736", "line": "#2A3547",
     "text": "#F2F5F9", "muted": "#9AA6B8", "paper": "#F6F8FB", "inkOnPaper": "#0F1726",
     "teal": "#14B8A6", "cyan": "#22D3EE", "cue": "#FAB329",
-    # Card kinds: same values the HUD uses (Sources/CueApp/HUD/HUDTheme.swift).
+    # Card kinds: same values the HUD uses (macos/Sources/CueApp/HUD/HUDTheme.swift).
     "answer": "#3CD3FE", "nudge": "#FFD60A", "contradiction": "#FF9F0A",
     "research": "#30D158", "preempt": "#DB34F2", "dossier": "#0091FF", "danger": "#E5383F",
 }

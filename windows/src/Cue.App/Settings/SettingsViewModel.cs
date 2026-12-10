@@ -1,4 +1,4 @@
-// Ported from Sources/CueApp/SettingsView.swift @ upstream 3c93cab (bindings, memory actions, status text).
+// Ported from macos/Sources/CueApp/SettingsView.swift @ upstream 3c93cab (bindings, memory actions, status text).
 // Windows adds startup, hotkeys, transcription mode, models folder and System Readiness.
 
 using System.Collections.ObjectModel;

@@ -28,7 +28,7 @@ client in `%APPDATA%\Cue\oauth.json`; see "Google sign-in client" in `RELEASING.
 
 ## Layout
 
-- `src/Cue.Core`: platform-neutral logic ported 1:1 from `Sources/CueCore` (`net10.0`, no Windows APIs)
+- `src/Cue.Core`: platform-neutral logic ported 1:1 from `macos/Sources/CueCore` (`net10.0`, no Windows APIs)
 - `src/Cue.Platform.Windows`: Win32, WASAPI, process and OS integration
 - `src/Cue.Speech`: speech-to-text engine adapters
 - `src/Cue.App`: WPF app (tray, HUD, settings)

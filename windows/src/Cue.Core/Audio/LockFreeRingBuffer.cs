@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Audio/LockFreeRingBuffer.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Audio/LockFreeRingBuffer.swift @ upstream 3c93cab
 
 namespace Cue.Core.Audio;
 

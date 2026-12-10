@@ -1,4 +1,4 @@
-// Ported from Sources/CueApp/HUD/HUDHeaderView.swift @ upstream 3c93cab. Windows: the Stealth button shows what
+// Ported from macos/Sources/CueApp/HUD/HUDHeaderView.swift @ upstream 3c93cab. Windows: the Stealth button shows what
 // Windows reports for the window (the affinity readback), not the setting; no pulse animation.
 
 using System.Windows;

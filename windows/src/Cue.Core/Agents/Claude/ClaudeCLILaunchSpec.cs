@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Agents/Claude/ClaudeCLILaunchSpec.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Agents/Claude/ClaudeCLILaunchSpec.swift @ upstream 3c93cab
 // Windows: this file is the faithful, byte-for-byte flag builder. Prompt text is moved off argv
 // afterwards by WindowsPromptDelivery (plan 010); launching is plan 018.
 

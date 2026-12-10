@@ -1,4 +1,4 @@
-// Ported from Sources/CueApp/VisualCardView.swift @ upstream 3c93cab. Charts: LiveCharts2 instead of Swift Charts
+// Ported from macos/Sources/CueApp/VisualCardView.swift @ upstream 3c93cab. Charts: LiveCharts2 instead of Swift Charts
 // (no area fill under single points, no gradients on bars). Chart tooltips are off: popups escape Stealth.
 
 using System.Windows;

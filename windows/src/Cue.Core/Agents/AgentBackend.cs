@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Agents/AgentBackend.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Agents/AgentBackend.swift @ upstream 3c93cab
 // Windows: models only. CLIEnvironment is in CliEnvironment.cs; SubprocessResult and SubprocessRunner are in
 // SubprocessRunner.cs. ManagedPipeHandle has no counterpart (one blocking reader per pipe).
 

@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Agents/AgentBackend.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Agents/AgentBackend.swift @ upstream 3c93cab
 // Covers Swift `SubprocessResult` and `enum SubprocessRunner`. Windows: Foundation `Process` is replaced by the
 // IProcessLauncher seam (Job Object host in Cue.Platform.Windows); `ManagedPipeHandle` is not needed because
 // each pipe has exactly one blocking reader. Swift hands the child the null device on stdin; here stdin carries

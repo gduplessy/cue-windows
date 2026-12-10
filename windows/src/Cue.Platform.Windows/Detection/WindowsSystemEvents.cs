@@ -1,5 +1,5 @@
 // Windows: replaces the NSWorkspace willSleep / didWake / didTerminateApplication notifications used by
-// Sources/CueCore/Audio/CallDetector.swift.
+// macos/Sources/CueCore/Audio/CallDetector.swift.
 
 using System.Collections.Concurrent;
 using System.ComponentModel;

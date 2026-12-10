@@ -1,4 +1,4 @@
-// Windows: replaces Sources/CueCore/Audio/ProcessAudioTap.swift (Core Audio process tap) with WASAPI process
+// Windows: replaces macos/Sources/CueCore/Audio/ProcessAudioTap.swift (Core Audio process tap) with WASAPI process
 // loopback in EXCLUDE_TARGET_PROCESS_TREE mode on Cue's own PID. Interop path proven by the plan-002 spike
 // (windows/spikes/AudioCaptureSpike/ProcessLoopbackCapture.cs).
 

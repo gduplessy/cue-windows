@@ -1,4 +1,4 @@
-// Windows: the menu-bar banners of Sources/CueApp/CueApp.swift, behind a seam so the call controller can be tested.
+// Windows: the menu-bar banners of macos/Sources/CueApp/CueApp.swift, behind a seam so the call controller can be tested.
 
 using Cue.Core.Audio;
 using Cue.Core.Models;

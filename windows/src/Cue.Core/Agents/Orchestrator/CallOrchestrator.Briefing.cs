@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Agents/Orchestrator/CallOrchestrator+Briefing.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Agents/Orchestrator/CallOrchestrator+Briefing.swift @ upstream 3c93cab
 // Workstream 1: pre-call briefing and live vocabulary refresh.
 using Cue.Core.Calendar;
 using Cue.Core.Models;

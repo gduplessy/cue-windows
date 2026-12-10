@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Models/SettingsStore.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Models/SettingsStore.swift @ upstream 3c93cab
 
 using System.ComponentModel;
 using System.Text.Json;

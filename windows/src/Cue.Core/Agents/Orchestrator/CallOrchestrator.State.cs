@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Agents/Orchestrator/CallOrchestrator.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Agents/Orchestrator/CallOrchestrator.swift @ upstream 3c93cab
 // Windows: the @Observable stored and computed properties, split out because INotifyPropertyChanged
 // needs a backing field per property. Lists are replaced, never mutated in place.
 using Cue.Core.Audio;

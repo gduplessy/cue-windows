@@ -1,4 +1,4 @@
-// Ported from Sources/CueApp/HUD/{HUDTheme.swift (HUDWarningStrip), HUDView.swift (HUDAutoEndStrip),
+// Ported from macos/Sources/CueApp/HUD/{HUDTheme.swift (HUDWarningStrip), HUDView.swift (HUDAutoEndStrip),
 // HUDTipCardView.swift (workers strip, docs tray)} @ upstream 3c93cab.
 
 using System.Windows;

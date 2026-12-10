@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Agents/Orchestrator/CallOrchestrator+Memory.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Agents/Orchestrator/CallOrchestrator+Memory.swift @ upstream 3c93cab
 // Cross-call Markdown memory hydration, feedback signals, consolidation, and maintenance.
 // Windows: MarkdownMemoryStore is synchronous and lock-based, so every call runs on the thread pool; the
 // await resumes on the UI context, matching the suspension points of the Swift actor calls.

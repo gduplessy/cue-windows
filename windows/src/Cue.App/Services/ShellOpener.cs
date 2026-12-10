@@ -1,4 +1,4 @@
-// Windows replacement for NSWorkspace.shared.open in Sources/CueApp (plan 021). Only folders and files Cue owns or
+// Windows replacement for NSWorkspace.shared.open in macos/Sources/CueApp (plan 021). Only folders and files Cue owns or
 // the user chose are opened here; model-provided links are plan 022's boundary.
 
 using System.ComponentModel;

@@ -1,4 +1,4 @@
-// Ported from Sources/CueApp/HUD/HUDPreemptedQuestionsView.swift @ upstream 3c93cab.
+// Ported from macos/Sources/CueApp/HUD/HUDPreemptedQuestionsView.swift @ upstream 3c93cab.
 
 using System.Windows;
 using Cue.App.Theme;

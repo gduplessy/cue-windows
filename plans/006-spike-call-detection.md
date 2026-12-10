@@ -7,7 +7,7 @@
 > in `plans/README.md` — unless a reviewer dispatched you and told you they
 > maintain the index.
 >
-> **Drift check (run first)**: `git diff --stat ed90b84..HEAD -- Sources/CueCore/Audio/CallDetector.swift Sources/CueCore/Audio/AudioProcessInspector.swift`
+> **Drift check (run first)**: `git diff --stat ed90b84..HEAD -- macos/Sources/CueCore/Audio/CallDetector.swift macos/Sources/CueCore/Audio/AudioProcessInspector.swift`
 > If any listed file changed since this plan was written, compare the
 > "Current state" facts against the live code before proceeding; on a
 > mismatch, treat it as a STOP condition.
@@ -35,10 +35,10 @@ evidence instead of guesses.
 ### Repository facts (apply to every Windows-port plan)
 
 - This repo is `gduplessy/cue-windows`, an unofficial Windows port of the MIT-licensed macOS app `maccman/cue`. The only git remote is `origin` = `https://github.com/gduplessy/cue-windows.git`. Never add `maccman/cue` as a remote you push to.
-- The macOS app is Swift 6.2 (SwiftPM): `Sources/CueCore` (logic), `Sources/CueApp` (UI), `Tests/CueCoreTests` (177 Swift Testing `@Test`s). These upstream files are the **behavioral spec** for the port. They must stay byte-for-byte untouched so upstream merges never conflict.
+- The macOS app is Swift 6.2 (SwiftPM): `macos/Sources/CueCore` (logic), `macos/Sources/CueApp` (UI), `macos/Tests/CueCoreTests` (177 Swift Testing `@Test`s). These upstream files are the **behavioral spec** for the port. They must stay byte-for-byte untouched so upstream merges never conflict.
 - All Windows code lives under `windows/` (C# / .NET 10, WPF). Layout:
   - `windows/Cue.sln`
-  - `windows/src/Cue.Core/` — `net10.0`, pure logic ported 1:1 from `Sources/CueCore`, no Windows APIs
+  - `windows/src/Cue.Core/` — `net10.0`, pure logic ported 1:1 from `macos/Sources/CueCore`, no Windows APIs
   - `windows/src/Cue.Platform.Windows/` — `net10.0-windows`, Win32/WASAPI/process/OS integration
   - `windows/src/Cue.Speech/` — speech-to-text engine adapters
   - `windows/src/Cue.App/` — WPF app (tray, HUD, settings)
@@ -47,7 +47,7 @@ evidence instead of guesses.
   - `windows/spikes/` — throwaway Phase-0 console experiments (not in the main solution build)
 - Background design doc: `docs/WINDOWS_PORT_PLAN.md` (sections cited as §N). This plan is authoritative for this task if they disagree.
 
-- `Sources/CueCore/Audio/AudioProcessInspector.swift` — the abstraction the detector consumes:
+- `macos/Sources/CueCore/Audio/AudioProcessInspector.swift` — the abstraction the detector consumes:
   ```swift
   public struct AudioProcessSnapshot: Sendable, Equatable {
       public let pid: pid_t; public let bundleID: String
@@ -55,7 +55,7 @@ evidence instead of guesses.
   public protocol AudioProcessInspecting: Sendable { func captureSnapshot() async -> AudioInspectionSnapshot }
   ```
   (`AudioInspectionSnapshot` also carries camera state; read the file for its exact fields.)
-- `Sources/CueCore/Audio/CallDetector.swift` — app families: *dedicated* call apps (Zoom, Teams, FaceTime, Webex, Around: mic input alone counts) vs *duplex* apps (Slack, Discord, Signal, WhatsApp, Telegram, browsers: need input AND (output OR camera)); denylist of dictation/recording tools; 2-poll debounce at a 2 s poll interval.
+- `macos/Sources/CueCore/Audio/CallDetector.swift` — app families: *dedicated* call apps (Zoom, Teams, FaceTime, Webex, Around: mic input alone counts) vs *duplex* apps (Slack, Discord, Signal, WhatsApp, Telegram, browsers: need input AND (output OR camera)); denylist of dictation/recording tools; 2-poll debounce at a 2 s poll interval.
 - Windows signals to evaluate:
   - `IAudioSessionManager2` on every active render **and** capture endpoint: `GetSessionEnumerator` → per session `IAudioSessionControl2::GetProcessId`, `GetState` (Active/Inactive/Expired); push via `RegisterSessionNotification` (call `GetSessionEnumerator` once first; MTA) and per-session `IAudioSessionEvents::OnStateChanged`.
   - Privacy store: `HKCU\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\{microphone,webcam}\NonPackaged\<exe path with '\' replaced by '#'>` values `LastUsedTimeStart`/`LastUsedTimeStop` (FILETIME QWORD); "in use" ⇔ `LastUsedTimeStop == 0`. Packaged apps appear under `ConsentStore\<capability>\<PackageFamilyName>`. Push via `RegNotifyChangeKeyValue` on the subtree.

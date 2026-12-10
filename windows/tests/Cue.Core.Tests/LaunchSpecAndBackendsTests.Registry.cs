@@ -1,4 +1,4 @@
-// Ported from Tests/CueCoreTests/LaunchSpecAndBackendsTests.swift @ upstream 3c93cab
+// Ported from macos/Tests/CueCoreTests/LaunchSpecAndBackendsTests.swift @ upstream 3c93cab
 // Plan 018: the process registry test, over IManagedProcess fakes.
 
 using Cue.Core.Agents;

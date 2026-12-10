@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Audio/AcousticEchoCanceller.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Audio/AcousticEchoCanceller.swift @ upstream 3c93cab
 // State, public API and the per-hop pipeline. Filter update, post-filter and delay estimator are in
 // AcousticEchoCanceller.Filters.cs; FFT, high-pass and resampler in AcousticEchoCanceller.Dsp.cs.
 // Windows: AVAudioPCMBuffer overloads take AudioFrame (already mono); Accelerate calls are plain loops; per-hop

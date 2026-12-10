@@ -1,7 +1,7 @@
 # Releasing Cue for Windows
 
 Windows releases use `win-v*` tags and `.github/workflows/windows-release.yml`. The macOS process
-(`docs/RELEASING.md`, `release.yml`, `v*` tags) is unrelated; do not push `v*` tags to this fork.
+(`macos/docs/RELEASING.md`, `release.yml`, `v*` tags) is unrelated; do not push `v*` tags to this fork.
 
 ## Status
 

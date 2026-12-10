@@ -17,6 +17,9 @@ jobs:
     name: Test & Build (macOS)
     runs-on: macos-26
     timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: macos
 
     steps:
       - name: Checkout repository
@@ -49,7 +52,7 @@ jobs:
         with:
           name: Cue-macOS
           path: |
-            build/Cue-*-macOS.zip
-            build/SHA256SUMS.txt
+            macos/build/Cue-*-macOS.zip
+            macos/build/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14

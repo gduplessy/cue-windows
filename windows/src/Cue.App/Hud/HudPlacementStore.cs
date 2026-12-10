@@ -1,4 +1,4 @@
-// Windows replacement for NSWindow's frame autosave (Sources/CueApp/HUDPanel.swift @ upstream 3c93cab): the HUD
+// Windows replacement for NSWindow's frame autosave (macos/Sources/CueApp/HUDPanel.swift @ upstream 3c93cab): the HUD
 // position is remembered per monitor arrangement.
 
 using System.IO;

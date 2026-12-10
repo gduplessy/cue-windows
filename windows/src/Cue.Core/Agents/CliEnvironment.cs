@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Agents/AgentBackend.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Agents/AgentBackend.swift @ upstream 3c93cab
 // Covers Swift `enum CLIEnvironment`. Windows: executable lookup is injected (ICliLocator, implemented in
 // Cue.Platform.Windows). `enrichedEnvironment()` is not ported: it repairs the PATH of Finder-launched macOS
 // apps, and Windows processes already inherit the user's PATH. Env scrub, auth-failure detection and

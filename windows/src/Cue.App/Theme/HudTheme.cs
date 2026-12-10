@@ -1,4 +1,4 @@
-// Ported from Sources/CueApp/HUD/HUDTheme.swift @ upstream 3c93cab (tokens and color rules). The values live in
+// Ported from macos/Sources/CueApp/HUD/HUDTheme.swift @ upstream 3c93cab (tokens and color rules). The values live in
 // HudTheme.xaml.
 
 using System.Windows;

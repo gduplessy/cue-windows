@@ -1,5 +1,5 @@
 // Windows-only test (no Swift counterpart), added by plan 011: guards the C# prompt text against drift
-// from the upstream Swift literals. It reads Sources/CueCore/Agents/PromptTemplates.swift at test time.
+// from the upstream Swift literals. It reads macos/Sources/CueCore/Agents/PromptTemplates.swift at test time.
 
 using System.Text;
 using Cue.Core.Agents;
@@ -11,7 +11,7 @@ public class PromptTemplatesSnapshotTests
 {
     private static readonly Lazy<string[]> SwiftLines = new(() =>
     {
-        var path = Path.Combine(FindRepoRoot(), "Sources", "CueCore", "Agents", "PromptTemplates.swift");
+        var path = Path.Combine(FindRepoRoot(), "macos", "Sources", "CueCore", "Agents", "PromptTemplates.swift");
         return File.ReadAllText(path).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
     });
 
@@ -159,11 +159,11 @@ public class PromptTemplatesSnapshotTests
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
         {
-            if (File.Exists(Path.Combine(dir.FullName, "Sources", "CueCore", "Agents", "PromptTemplates.swift")))
+            if (File.Exists(Path.Combine(dir.FullName, "macos", "Sources", "CueCore", "Agents", "PromptTemplates.swift")))
             {
                 return dir.FullName;
             }
         }
-        throw new DirectoryNotFoundException("Repository root with Sources/CueCore not found above the test output directory.");
+        throw new DirectoryNotFoundException("Repository root with macos/Sources/CueCore not found above the test output directory.");
     }
 }

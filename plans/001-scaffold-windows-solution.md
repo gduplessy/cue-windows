@@ -33,10 +33,10 @@ baseline to stay green against.
 ### Repository facts (apply to every Windows-port plan)
 
 - This repo is `gduplessy/cue-windows`, an unofficial Windows port of the MIT-licensed macOS app `maccman/cue`. The only git remote is `origin` = `https://github.com/gduplessy/cue-windows.git`. Never add `maccman/cue` as a remote you push to.
-- The macOS app is Swift 6.2 (SwiftPM): `Sources/CueCore` (logic), `Sources/CueApp` (UI), `Tests/CueCoreTests` (177 Swift Testing `@Test`s). These upstream files are the **behavioral spec** for the port. They must stay byte-for-byte untouched so upstream merges never conflict.
+- The macOS app is Swift 6.2 (SwiftPM): `macos/Sources/CueCore` (logic), `macos/Sources/CueApp` (UI), `macos/Tests/CueCoreTests` (177 Swift Testing `@Test`s). These upstream files are the **behavioral spec** for the port. They must stay byte-for-byte untouched so upstream merges never conflict.
 - All Windows code lives under `windows/` (C# / .NET 10, WPF). Layout:
   - `windows/Cue.sln`
-  - `windows/src/Cue.Core/` — `net10.0`, pure logic ported 1:1 from `Sources/CueCore`, no Windows APIs
+  - `windows/src/Cue.Core/` — `net10.0`, pure logic ported 1:1 from `macos/Sources/CueCore`, no Windows APIs
   - `windows/src/Cue.Platform.Windows/` — `net10.0-windows`, Win32/WASAPI/process/OS integration
   - `windows/src/Cue.Speech/` — speech-to-text engine adapters
   - `windows/src/Cue.App/` — WPF app (tray, HUD, settings)
@@ -53,7 +53,7 @@ baseline to stay green against.
   - `DetectionSpike/` (NAudio.Wasapi 2.2.1, System.Management 10.0.0)
 
   They must keep building after this plan. Do not edit them; isolate them instead (Step 2).
-- Repo root contains: `CONTRIBUTING.md LICENSE Package.swift README.md Resources/ SECURITY.md Sources/ Tests/ assets/ docs/ scripts/ plans/ windows/`.
+- Repo root contains: `LICENSE README.md README.macos.md macos/ docs/ plans/ windows/` (the macOS code moved into `macos/` after this plan was written).
 - Existing workflows: `.github/workflows/ci.yml` (macOS-26 Swift build/test) and `.github/workflows/release.yml` (fires on `v*` tags). Do NOT edit either; add a new file instead.
 - .NET SDK **10.0.404** is already installed on the dev machine (installed for the spikes). Step 1 is a check only.
 - `LICENSE` is MIT, "Copyright (c) 2026 Cue Contributors". It stays unchanged.
@@ -67,7 +67,7 @@ baseline to stay green against.
 | Tests | `dotnet test windows/Cue.sln --filter "Category!=Device"` | `Passed!` with `Failed: 0` |
 | One test class | `dotnet test windows/tests/Cue.Core.Tests --filter "FullyQualifiedName~<ClassName>"` | `Failed: 0` |
 | Format check | `dotnet format windows/Cue.sln --verify-no-changes` | exit code 0 |
-| Upstream untouched | `git diff --stat main -- Sources Tests Package.swift scripts Resources .github/workflows/ci.yml .github/workflows/release.yml LICENSE` | empty output |
+| Upstream untouched | `git diff --stat main -- macos .github/workflows/ci.yml .github/workflows/release.yml LICENSE` | empty output |
 
 (Until Step 2 finishes, only `dotnet --list-sdks` will work.)
 
@@ -147,7 +147,7 @@ Create `.github/workflows/windows-ci.yml`:
 
 ### Step 5: Add the sync ledger, notices, and README
 
-- `windows/UPSTREAM_SYNC.md`: states the last ported upstream commit is `3c93cab` (none ported yet), describes the sync procedure (fetch upstream into a temporary non-push remote only for the diff: `git fetch https://github.com/maccman/cue.git main` then `git diff <last>..FETCH_HEAD -- Sources Tests`; port deltas; bump the SHA), and contains a table with one row per Swift file under `Sources/CueCore` and `Sources/CueApp` (list them with `git ls-files Sources`), columns `Swift file | C# file | Plan | Status`, Status `TODO`.
+- `windows/UPSTREAM_SYNC.md`: states the last ported upstream commit is `3c93cab` (none ported yet), describes the sync procedure (fetch upstream into a temporary non-push remote only for the diff: `git fetch https://github.com/maccman/cue.git main` then `git diff <last>..FETCH_HEAD -- Sources Tests`; port deltas; bump the SHA), and contains a table with one row per Swift file under `macos/Sources/CueCore` and `macos/Sources/CueApp` (list them with `git ls-files Sources`), columns `Swift file | C# file | Plan | Status`, Status `TODO`.
 - `windows/THIRD_PARTY_NOTICES.md`: header plus a section "Cue (upstream)" reproducing the MIT license text from `LICENSE` verbatim; placeholder sections "NuGet packages" and "Models" to be filled by later plans.
 - `windows/README.md`: prerequisites (.NET 10 SDK, Windows 10 2004+), build/test commands from the table above, and a one-line pointer to `docs/WINDOWS_PORT_PLAN.md` and `plans/README.md`.
 
@@ -164,7 +164,7 @@ Create `.github/workflows/windows-ci.yml`:
 - [ ] `dotnet test windows/Cue.sln --filter "Category!=Device"` → `Failed: 0`
 - [ ] `dotnet format windows/Cue.sln --verify-no-changes` exits 0
 - [ ] Each `windows/spikes/*/*.csproj` still builds (`0 Error(s)`), and `dotnet sln windows/Cue.sln list` lists no path under `spikes`
-- [ ] Upstream untouched: `git diff --stat main -- Sources Tests Package.swift scripts Resources .github/workflows/ci.yml .github/workflows/release.yml LICENSE` prints nothing
+- [ ] Upstream untouched: `git diff --stat main -- macos .github/workflows/ci.yml .github/workflows/release.yml LICENSE` prints nothing
 - [ ] `plans/README.md` status row for this plan updated
 - [ ] `git status --porcelain` lists only paths under `windows/`, `.github/workflows/windows-ci.yml`, `plans/README.md`
 

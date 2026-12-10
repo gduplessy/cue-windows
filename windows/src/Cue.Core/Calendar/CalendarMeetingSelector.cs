@@ -1,4 +1,4 @@
-// Ported from Sources/CueCore/Calendar/CalendarEventProvider.swift @ upstream 3c93cab
+// Ported from macos/Sources/CueCore/Calendar/CalendarEventProvider.swift @ upstream 3c93cab
 // Windows: the static, platform-neutral part of CalendarEventProvider (selectBestMeeting, scoreMeeting,
 // hasVideoConferenceLink). EventKit fetching is not ported; plan 023 feeds Google Calendar events in here.
 

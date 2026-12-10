@@ -1,4 +1,4 @@
-// Windows System Readiness (plan 021), the counterpart of the readiness pills in Sources/CueApp/SettingsView.swift.
+// Windows System Readiness (plan 021), the counterpart of the readiness pills in macos/Sources/CueApp/SettingsView.swift.
 // Never reads credentials: the CLI checks are `--version` and flag probes that stop before authentication.
 
 using Cue.Core.Accounts;

@@ -1,4 +1,4 @@
-// Ported from Tests/CueCoreTests/LaunchSpecAndBackendsTests.swift @ upstream 3c93cab
+// Ported from macos/Tests/CueCoreTests/LaunchSpecAndBackendsTests.swift @ upstream 3c93cab
 // Plan 008 ports the CueLogger tests; the launch spec, parser and process registry tests follow in plans 010 and 018.
 
 using System.Collections.Concurrent;

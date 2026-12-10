@@ -1,4 +1,4 @@
-// Ported from Sources/CueApp/HUD/HUDTranscriptDrawerView.swift @ upstream 3c93cab. Windows: lines are not
+// Ported from macos/Sources/CueApp/HUD/HUDTranscriptDrawerView.swift @ upstream 3c93cab. Windows: lines are not
 // selectable (selection needs keyboard focus, which the HUD does not take).
 
 using System.Windows;
