@@ -32,7 +32,7 @@ oscillation (likely thread-pool and GC timing, not verified) from a slow leak, a
 Step 1 done. Step 2 run three times with `-RealCli` (two 3-hour runs, one 2-hour diagnostic with handle types); see
 `windows/QA/PARITY_REPORT.md`. Step 3 became a per-type sampler (`windows/QA/HandleTypes.ps1`, no `handle.exe`): only
 Event and Thread handles swing, together, and return to their floor. The criterion was then loosened by owner decision
-(`windows/QA/SoakVerdict.ps1`, rule in its header). The diagnostic run itself fails the new rule on its last windows.
+(`windows/QA/SoakVerdict.ps1`, rule in its header), then a second time to a whole-run rule. Run 4 passes it; the diagnostic run 3 fails it on a rising last three windows.
 
 ## STOP conditions
 
