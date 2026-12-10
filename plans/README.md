@@ -38,6 +38,19 @@ before starting, honor its STOP conditions, and update your row when done.
 | 027 | Untrusted-data rules and Windows prompt wording | 7 | P1 | S | 025 | DONE (2026-12-07; guardrail rule, in-HUD Sync Recap confirmation once per call report, no "Apple Calendar" in prompts; +2 App tests; OPERATOR open: confirmation seen in the running app; no injection attempted; follow-up: `<CALENDAR_EVENT>` closing tag in invite text is not escaped; two intermittent tests seen: `MemorySyncContentionTests`, `CommandLineLimitThrows206`) |
 | 028 | Echo canceller clock drift | 7 | P2 | M | 016, 025 | DONE (code, 2026-12-07; fixed in `EchoCancellationStage`, canceller unchanged; soak at 0 / ±50 ppm, also with 8 ms timestamp jitter: no minute under 28 dB; +4 stage test cases; OPERATOR open: step 1, 60-minute loudspeaker session, not run) |
 | 029 | Soak handle-count criterion | 7 | P3 | S | 025 | DONE (2026-12-09; windowed medians and per-type sampler in `windows/QA/`; real-CLI runs 1 and 2 FAIL the original every-window 5% rule, recorded unchanged; diagnostic run 3 shows only Event and Thread handles swing, together, back to floor: thread-pool churn, not a leak; rule loosened by owner after the data twice; current whole-run rule: second-half median within 10% of the first half, only Event and Thread move, no monotonic rise across the last three windows; run 4 (120 min, real CLI, handle types) PASSes it, run 3 FAILs it (last three medians rising); runs 1 and 2 UNCONFIRMED; earlier FAIL verdicts recorded unchanged; OPEN: one more passing real-CLI run would firm this up) |
+| 030 | Fix all three intermittent test failures | 8 | P1 | S | — | TODO (`plans/030-fix-intermittent-tests.md`, planned at `116186a`) |
+| 031 | Fix agent `empty-workspace` race and untrusted-data prompt delimiter breakouts | 8 | P1 | S | 030 | TODO (`plans/031-agent-isolation-and-prompt-boundaries.md`, planned at `116186a`) |
+| 032 | Fix kernel handle leaks, wait-handle teardown races, and WASAPI capture lifecycle | 8 | P1 | M | 030 | TODO (`plans/032-handle-leaks-and-wasapi-lifecycle.md`, planned at `116186a`) |
+| 033 | Protect memory and settings files from transient Windows/OneDrive read locks | 8 | P1 | S | 030 | TODO (`plans/033-onedrive-memory-read-and-settings-io.md`, planned at `116186a`) |
+| 034 | Update CLI readiness probes for plan 026 flags, preserve `CLAUDE_CODE_GIT_BASH_PATH`, harden CLI locator | 8 | P1 | S | 030 | TODO (`plans/034-cli-readiness-probes-and-git-bash.md`, planned at `116186a`) |
+| 035 | Harden `UpdatePackageVerifier`, `IcsCalendarProvider`, OIDC token checks, `LinkLauncher`, `LogRedactor`, prompt sweep | 8 | P1 | M | 030 | TODO (`plans/035-harden-update-verifier-ics-oidc-and-links.md`, planned at `116186a`) |
+| 036 | Fix `ClaudePersistentSession`, `CallOrchestrator`, and `CueLogger` lifecycle and concurrency bugs | 8 | P2 | M | 031, 032 | TODO (`plans/036-orchestrator-persistent-session-and-logger-lifecycle.md`, planned at `116186a`) |
+| 037 | Fix speech-pipeline bounds/disposal, Win32 callback safety, power-thread offload, and multi-exe ancestry | 8 | P2 | M | 032 | TODO (`plans/037-speech-detection-and-win32-callback-reliability.md`, planned at `116186a`) |
+| 038 | Fix WPF HUD, banner, Settings, shutdown, and Windows-parity bugs and expand `Cue.App` tests | 8 | P2 | M | 034 | TODO (`plans/038-wpf-hud-banners-settings-and-windows-polish.md`, planned at `116186a`) |
+| 039 | Ship missing third-party notices, harden CI/Release workflows, fix soak scripts, and clean up docs/dead code | 8 | P2 | S | 030, 035 | TODO (`plans/039-licenses-ci-release-soak-and-docs-hygiene.md`, planned at `116186a`) |
+| 040 | Consolidate v1.0 operator QA checklists into one runbook and helper script | 8 | P2 | S | 032, 034, 038, 039 | TODO (`plans/040-v1-operator-qa-runbook-and-script.md`, planned at `116186a`) |
+| 041 | Spike: settle default ALL-CAPS transcript UX and STT model default before v1.0 | 8 | P2 | M | 040 | TODO (`plans/041-spike-default-transcript-casing-and-stt-mode.md`, planned at `116186a`) |
+| 042 | Post-v1.0 spike: Microsoft Graph (Microsoft 365 / Outlook) calendar provider | 9 | P3 | M | 040 (post-v1.0) | TODO (`plans/042-spike-microsoft-graph-calendar-provider.md`, planned at `116186a`) |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 
@@ -82,6 +95,9 @@ Run with Stealth ON, then OFF as a control. None of these has been run.
 - **After 015–019**: a full session runs headless from the command line (`Cue.Harness`) with real CLIs; detection and capture work on real hardware.
 - **After 020–022**: a usable app: tray, live transcription, coach HUD hidden from screen shares.
 - **After 023–025**: v1.0: calendar via Google, signed installer with auto-update, QA reports.
+- **After 030–039** (Phase 8 — Post-preview hardening & polish, audited 2026-12-10 at `116186a`): deterministic CI, closed security/handle/OneDrive/WASAPI/UI/lifecycle defects, complete third-party notices, hardened release workflow, clean docs and soak scripts.
+- **After 040–041**: single v1.0 manual QA runbook + settled default transcript casing/model decision.
+- **After 042** (Phase 9 — post-v1.0): Microsoft Graph calendar provider go/no-go design.
 
 ## Dependency notes
 
@@ -91,6 +107,7 @@ Run with Stealth ON, then OFF as a control. None of these has been run.
 - 019 is the integration point for all Core ports; do not start it until 011–015, 017, 018 are DONE.
 - 023 can start its Google auth parts (steps 1–3) right after 021; only the calendar wiring needs 019.
 - Owner tasks that gate plans (start early, they take days to weeks): Google Cloud OAuth client + consent-screen verification (023); Azure Trusted Signing account (024); disabling upstream macOS workflows in the fork (`gh workflow disable CI`, `gh workflow disable Release`) (001).
+- Phase 8 execution order (plans 030–042): land `030` first so CI is deterministic; then `031`, `032`, `033`, `034`, `035` can run in parallel; `036` follows `031`+`032`; `037` follows `032`; `038` follows `034`; `039` follows `030`+`035`; `040` consolidates operator QA after the runtime/script fixes land; `041` runs the real-call STT UX spike; `042` is scheduled post-v1.0.
 
 ## Test coverage map (177 Swift tests)
 
@@ -122,3 +139,5 @@ Every upstream `@Test` is assigned to exactly one plan: 008 (13), 009 (20), 007 
 - **Share Swift code via Swift-on-Windows**: rejected in the design doc §2 (no SwiftUI/AppKit/Accelerate; thin UI bindings).
 - **Port `DemoScreenshotRenderer.swift`**: marketing-screenshot tool, no user value on Windows.
 - **Use the OS echo canceller instead of porting the AEC**: unproven parity; kept as a later experiment (plan 016 maintenance note).
+- **Split 1:1 ported monoliths (`MarkdownMemoryStore`, `ContextStore`, `CallOrchestrator`)**: intentionally structured to mirror upstream Swift for cheap `UPSTREAM_SYNC.md` diffs; splitting now hurts syncability for little gain (re-confirmed 2026-12-10).
+- **Override transitive `System.Management` 7.0.2**: pulled transitively by latest `Google.Apis.Auth` 1.79.0 and not referenced directly by Cue (re-confirmed 2026-12-10).
