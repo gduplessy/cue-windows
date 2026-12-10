@@ -95,6 +95,29 @@ failure. It was changed after seeing the results, so a pass under it is weaker e
 rule would have been. Under the new rule, runs 1 and 2 (no handle types) read UNCONFIRMED, not PASS; the 3-hour stub run
 reads UNCONFIRMED; the 45-minute stub run is INCOMPLETE (fewer than four windows).
 
+**Second loosening after the data (owner decision, 2026-12-09, after runs 3 and 4).** Runs 3 and 4 failed the rule above
+only on the timing of the last windows (last window +8.7% and +8.6% from the first; Event and Thread not at their floor
+in the last window), although only Event and Thread moved and nothing grew over the run. The rule in
+`windows/QA/SoakVerdict.ps1` is now a whole-run one: (a) the median handle count of the second half within 10% of the
+first half's; (b) only Event and Thread handles move (any other type moving by 10 or more fails); (c) no monotonic rise
+across the last three window medians. The last-window 5% check and the back-at-floor check are dropped. This is the
+second change to the pass condition made after seeing data, so a pass under it is weaker evidence than a pass under the
+original rule. Runs without `handle-types.csv` read UNCONFIRMED, never PASS. The per-window and per-type tables are still
+printed. The recorded FAIL verdicts of runs 1 and 2 (original rule), and of runs 3 and 4 (first loosened rule, below),
+are unchanged.
+
+Verdicts under the whole-run rule (`Get-SoakVerdict` on the saved samples):
+
+| Run | Verdict | Why |
+|---|---|---|
+| Real-CLI run 1 (3 h) | UNCONFIRMED | halves +3.2%, no climb; no handle types |
+| Real-CLI run 2 (3 h) | UNCONFIRMED | halves +3.7%, no climb; no handle types |
+| Diagnostic run 3 (2 h) | **FAIL** | halves -2.3% and only Event and Thread move, but the last three medians rise 365, 373, 386 |
+| Run 4 (2 h) | **PASS** | halves +6.6% (362 to 386), last three medians 381, 380, 393 (not rising), only Event (100-165) and Thread (16-48) move |
+
+The run 3 FAIL is a three-window rise of +5.7% that the same run's earlier windows (down to 360) do not continue; the
+rule is applied as written. One run passes; the other run with handle types fails the climb check.
+
 | Run | Verdict | Median handles per window |
 |---|---|---|
 | `-Minutes 180` | **PASS** | 297, 309, 309, 300, 306, 300, 300, 297, 300, 303, 300, 300 (0% to +4%) |
@@ -161,6 +184,34 @@ messages, 0 research decode failures, 0 timeouts. Window medians 355, 380.5, 363
   cause still fails it on timing of the last windows.
 - Open: this is an inference from the type pattern. Which component starts the extra threads was not traced.
 - The recorded FAIL verdicts of runs 1 and 2 are unchanged.
+
+Verdict run 4 (owner approved; `soak.ps1 -RealCli -HandleTypes -Minutes 120`, judged by the merged `SoakVerdict.ps1` rule
+unchanged): exit 0 after 120.7 minutes, no stderr, no plan-limit messages, 0 decode failures, 0 timeouts.
+
+Verdict: **FAIL** (`last window 8.6% from the first (outside 5%); last three medians 381, 380, 393 (not climbing);
+Event 100-165, last window low 135 (NOT back at floor); Thread 16-48, last window low 33 (NOT back at floor)`).
+
+| Window (min) | 0-15 | 15-30 | 30-45 | 45-60 | 60-75 | 75-90 | 90-105 | 105-120 |
+|---|---|---|---|---|---|---|---|---|
+| Median handles | 362 | 376 | 378.5 | 355 | 388.5 | 381 | 380 | 393 |
+| Delta from first | 0% | +3.9% | +4.6% | -1.9% | +7.3% | +5.2% | +5.0% | +8.6% |
+
+| Handle type | First-window median | Last-window median | Run min | Run max | Last-window min |
+|---|---|---|---|---|---|
+| Event | 125 | 145 | 100 | 165 | 135 |
+| Thread | 28 | 37 | 16 | 48 | 33 |
+| File | 53 | 53 | 50 | 56 | 50 |
+| Job, Process | 2 | 2 | 1 | 3 | 1 |
+| ALPC Port, TpWorkerFactory, Semaphore | flat | flat | | | |
+
+- Read: the window medians stay within about +9% and do not climb over the last three windows, so the rule's trend
+  check passes. The rule still fails the run twice: the last window is outside 5% of the first, and Event and Thread
+  were not at floor in the last window (last-window minimum 135 and 33 against run minimums 100 and 16). Only Event and
+  Thread move, as in run 3. Whether the higher plateau in the second half is more threads kept after bursts or a slow
+  rise cannot be told from this run: the lowest Event and Thread samples of the last window sit about 35 and 17 above
+  the run floor.
+- No rule or criterion was changed to fit this result. Two real-CLI runs (3 and 4) now FAIL the new rule, so the open
+  item stands: a passing real-CLI run, or a decision on the rule.
 
 ### Component soaks (opt-in tests, `CUE_SOAK=1`)
 
@@ -239,7 +290,7 @@ Mark each PASS or FAIL here.
    the release.
 5. **Live agents:** one real call with brief, research, Sync Recap, memory undo and compact; then quit from the tray and
    confirm no `claude`/`node` processes.
-6. **Real-CLI soak:** `pwsh windows/QA/soak.ps1 -RealCli` (3 hours of plan quota). It prints the plan 029 verdict; on
+6. **Real-CLI soak:** `pwsh windows/QA/soak.ps1 -RealCli` (3 hours of plan quota). It prints the plan 029 verdict (whole-run rule); on
    FAIL, follow step 3 of that plan.
 7. **Recordings:** the speech real-call gate (`windows/spikes/SttSpike/FINDINGS.md`) and call-detection scenarios.
 8. **OneDrive:** memory vault in a synced folder, run several updates, open the files.
