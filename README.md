@@ -39,7 +39,7 @@ The Windows version is a rewrite in C# (.NET 10 and WPF). The original Swift sou
 
 ## Status
 
-**Not ready for everyday use.** There is no published release yet; you build it from source. The pieces below have automated tests, but **a complete live call, from audio to exported notes, has not been verified end to end.**
+**Preview.** [0.1.0 preview 1](https://github.com/gduplessy/cue-windows/releases/tag/win-v0.1.0-preview.1) is out as an unsigned installer; you can also build from source. The pieces below have automated tests, but **a complete live call, from audio to exported notes, has not been verified end to end.**
 
 | Area | State |
 | --- | --- |
@@ -49,7 +49,7 @@ The Windows version is a rewrite in C# (.NET 10 and WPF). The original Swift sou
 | Call detection and automatic call end | Built; not yet checked against real meeting apps |
 | Tray app, global shortcuts, settings, System Readiness | Built; partly checked by hand |
 | Floating HUD, cards, link chips, banners | Built; screen capture test passes, hands-on and meeting-app checks open |
-| Installer and updates | Built and tried locally, unsigned; no release published |
+| Installer and updates | Unsigned preview installer published; updates are manual |
 | Code signing and in-app update install | Blocked until a signing certificate is set up |
 | Sign in with Google and Google Calendar | Built against test doubles; live sign-in needs a Google OAuth client |
 | Calendar from a private ICS address (no sign-in) | Built; not tried with a real feed |
@@ -106,7 +106,7 @@ flowchart LR
 ## Requirements
 
 - **Windows 10 version 2004 (build 19041) or later**, or Windows 11. Development and testing so far: Windows 11, x64.
-- **.NET 10 SDK** (building from source is currently the only way to run it).
+- **.NET 10 SDK** (only needed to build from source; the preview installer is self-contained).
 - At least one signed-in agent CLI:
   - [**Claude Code**](https://docs.anthropic.com/en/docs/claude-code) 2.1.299 or later. Recommended for live coaching.
   - [**OpenAI Codex CLI**](https://github.com/openai/codex) 0.156.0 or later, alone or in **Hybrid** mode. Codex coaching turns took about 17 to 19 seconds in testing, which is slow for live use.
@@ -115,10 +115,10 @@ flowchart LR
 
 ## Build and run
 
-The Windows code is on the `windows-port-plan` branch until it is merged into `main`.
+Download the installer from the [latest preview release](https://github.com/gduplessy/cue-windows/releases/tag/win-v0.1.0-preview.1), or build from source:
 
 ```powershell
-git clone -b windows-port-plan https://github.com/gduplessy/cue-windows.git
+git clone https://github.com/gduplessy/cue-windows.git
 cd cue-windows/windows
 dotnet run --project src/Cue.App -c Release
 ```
@@ -187,7 +187,7 @@ Read this before using Cue on a real call.
 | Prompt delivery to CLIs | Command-line arguments | Files and standard input, to fit Windows limits |
 | Agent tool access in briefing and research | Shell, file reads, MCP servers and skills | Off by default; listed folders (Claude) and opt-ins |
 | Updates | Verified auto-update | Checks for updates; installing waits for code signing |
-| Releases | Signed `.dmg` and `.zip` | None yet |
+| Releases | Signed `.dmg` and `.zip` | Unsigned preview installer (signing pending) |
 
 Small intentional differences in behavior are marked `// Windows:` in the source. One example: speech that is still being transcribed when a call stops is saved rather than dropped.
 
