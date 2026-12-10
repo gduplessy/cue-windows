@@ -1,0 +1,12 @@
+bin/
+obj/
+*.user
+.vs/
+TestResults/
+
+# Root .gitignore ignores *.app/ (macOS bundles); with core.ignorecase that also matches Cue.App/.
+!src/Cue.App/
+
+# vpk output (windows-release.yml, local packs).
+/release/
+Releases/

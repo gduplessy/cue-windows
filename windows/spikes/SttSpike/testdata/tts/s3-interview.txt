@@ -1,0 +1,25 @@
+# Scenario s3-interview: customer interview. Mic = A with background noise; remote = B narrowband (8 kHz phone band).
+# names: Thandiwe Nkosi | Guillaume | Fairbanks Capital | Stripe | Plaid | Ottawa | Brennan | QuickBooks | Notion | Kowalski | Mireille | Shopify
+A: Hi Thandiwe, thank you for agreeing to talk with us. I am joined by Guillaume from our product team, he will mostly listen.
+B: Happy to help. Sorry about the connection, I am calling from the train between Ottawa and Montreal.
+A: No problem at all. Could you start by describing your role at Fairbanks Capital?
+B: I lead finance operations. That means payments, reconciliation, vendor management, and a lot of spreadsheets.
+A: Which tools do you use day to day?
+B: We collect payments through Stripe, we connect bank accounts with Plaid, and the books live in QuickBooks. Our online store runs on Shopify.
+A: Where do things break down most often?
+B: Reconciliation. Every month end, Brennan on my team spends two full days matching Stripe payouts to bank deposits.
+A: What makes it take so long?
+B: Fees, refunds, and partial payouts. One payout can contain hundreds of charges, and the bank only shows a single deposit.
+A: Have you tried any tools to automate that?
+B: We trialed two products last year. Both worked for simple cases, but neither understood refunds that crossed months.
+A: How did you evaluate them?
+B: Mireille, our controller, built a test set from a messy month and we compared the results line by line. We keep the notes in Notion.
+A: That sounds rigorous. Would you be willing to share the structure of that test, without the actual numbers?
+B: I think so. I would need to check with Kowalski in compliance first, but I do not see why not.
+A: Thank you. If you had a magic wand, what would month end look like?
+B: Brennan would review a short list of exceptions instead of matching everything by hand. Maybe half a day instead of two.
+A: And what would make you trust an automated match?
+B: Seeing exactly why it matched. If the tool says this deposit equals these charges minus these fees, I can check it in a minute.
+A: That is really helpful. Guillaume, do you have any questions?
+A: Guillaume says he is all set. Thandiwe, thank you again, this was extremely useful.
+B: My pleasure. Send me the follow up notes and I will loop in Mireille.

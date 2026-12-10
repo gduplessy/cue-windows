@@ -1,0 +1,38 @@
+# StealthSpike self-test  2026-12-06 20:02:46
+OS: Microsoft Windows NT 10.0.26100.0  build=26100
+Primary: 2560x1440 px; virtual: 5120x1440
+OPAQUE: hwnd=0x1512F6 rect=(140,140)-(560,400) exstyle=0x08000088 [TOOLWINDOW|NOACTIVATE|TOPMOST] marker=(180,180)
+TRANSPARENT: hwnd=0x1111B2 rect=(640,140)-(1060,400) exstyle=0x08080088 [TOOLWINDOW|NOACTIVATE|TOPMOST|LAYERED] marker=(680,180)
+
+## Focus (click HUD while a separate-process 'call app' window is foreground and receiving typing)
+- target 0x1705AC class='HwndWrapper[StealthSpike;;0092a360-c67b-422b-a14b-0448cdb9fb2b]' title='StealthSpike TYPING TARGET' proc=StealthSpike foreground=True
+- click OPAQUE toggle button @(200,260): foreground after click = target (OK); after typing 'Ot1' = target (OK); WPF IsActive=True; click handled: stealth WDA_NONE -> WDA_EXCLUDEFROMCAPTURE
+- click OPAQUE body @(530,370): foreground after click = target (OK); after typing 'Ob1' = target (OK); WPF IsActive=True; click handled: stealth WDA_EXCLUDEFROMCAPTURE -> WDA_EXCLUDEFROMCAPTURE
+- click TRANSPARENT toggle button @(700,260): foreground after click = target (OK); after typing 'Tt1' = target (OK); WPF IsActive=True; click handled: stealth WDA_NONE -> WDA_EXCLUDEFROMCAPTURE
+- click TRANSPARENT body @(1030,370): foreground after click = 0xC136A class='Chrome_WidgetWin_1' title='<redacted>' proc=claude; after typing 'Tb1' = 0xC136A class='Chrome_WidgetWin_1' title='<redacted>' proc=claude; WPF IsActive=True; click handled: stealth WDA_EXCLUDEFROMCAPTURE -> WDA_EXCLUDEFROMCAPTURE
+- click OPAQUE toggle button @(199,260): foreground after click = target (OK); after typing 'Ot2' = target (OK); WPF IsActive=True; click handled: stealth WDA_EXCLUDEFROMCAPTURE -> WDA_NONE
+- click OPAQUE body @(530,370): foreground after click = 0x1A60A62 class='Chrome_WidgetWin_1' title='<redacted>' proc=chrome; after typing 'Ob2' = 0x1A60A62 class='Chrome_WidgetWin_1' title='<redacted>' proc=chrome; WPF IsActive=True; click handled: stealth WDA_NONE -> WDA_NONE
+- click TRANSPARENT toggle button @(699,260): foreground after click = target (OK); after typing 'Tt2' = target (OK); WPF IsActive=True; click handled: stealth WDA_EXCLUDEFROMCAPTURE -> WDA_EXCLUDEFROMCAPTURE
+- click TRANSPARENT body @(1030,370): foreground after click = target (OK); after typing 'Tb2' = target (OK); WPF IsActive=True; click handled: stealth WDA_EXCLUDEFROMCAPTURE -> WDA_EXCLUDEFROMCAPTURE
+- click OPAQUE toggle button @(199,260): foreground after click = target (OK); after typing 'Ot3' = target (OK); WPF IsActive=True; click handled: stealth WDA_EXCLUDEFROMCAPTURE -> WDA_NONE
+- click OPAQUE body @(530,370): foreground after click = target (OK); after typing 'Ob3' = target (OK); WPF IsActive=True; click handled: stealth WDA_NONE -> WDA_NONE
+- click TRANSPARENT toggle button @(699,260): foreground after click = target (OK); after typing 'Tt3' = target (OK); WPF IsActive=True; click handled: stealth WDA_EXCLUDEFROMCAPTURE -> WDA_NONE
+- click TRANSPARENT body @(1030,370): foreground after click = target (OK); after typing 'Tb3' = target (OK); WPF IsActive=True; click handled: stealth WDA_NONE -> WDA_NONE
+- text received by target process: 'start Ot1 Ob1 Tt1 Ot2 Tt2 Tb2 Ot3 Ob3 Tt3 Tb3 ' (expected 'start Ot1 Ob1 Tt1 Tb1 Ot2 Ob2 Tt2 Tb2 Ot3 Ob3 Tt3 Tb3 '); match=False
+
+## Alt+Tab
+- switcher window: XamlExplorerHostIslandWindow 'Task Switching'; 7 items (titles of other apps redacted)
+  - StealthSpike TYPING TARGET
+  - StealthSpike BACKDROP
+- OPAQUE HUD listed in Alt+Tab: False
+- TRANSPARENT HUD listed in Alt+Tab: False
+- positive controls listed: TYPING TARGET=True, BACKDROP (WPF ShowInTaskbar=false, no TOOLWINDOW)=True
+
+## Topmost over PowerPoint slideshow
+- slideshow window 0x500C8 class='screenClass' title='PowerPoint Slide Show - [Presentation1]' proc=POWERPNT rect=(2560,0)-(5120,1440)
+- PowerPoint slideshow: OPAQUE at (2970,330) -> WindowFromPoint root = HUD (on top: YES)
+- PowerPoint slideshow: TRANSPARENT at (3570,330) -> WindowFromPoint root = HUD (on top: YES)
+- PowerPoint slideshow: foreground = 0x115B0758 class='CASCADIA_HOSTING_WINDOW_CLASS' title='<redacted>' proc=WindowsTerminal
+- PowerPoint instance started by the test did not exit after Quit(); killed it
+
+DONE

@@ -1,0 +1,13 @@
+<Window x:Class="Cue.App.About.AboutWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="About Cue" Width="640" Height="560" MinWidth="420" MinHeight="320"
+        WindowStartupLocation="CenterScreen">
+  <DockPanel Margin="12">
+    <TextBlock x:Name="Heading" DockPanel.Dock="Top" FontSize="16" FontWeight="SemiBold" />
+    <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" Margin="0,4,0,8"
+               Text="Unofficial Windows port of Cue (https://github.com/maccman/cue). License and third-party notices:" />
+    <TextBox x:Name="Licenses" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+             FontFamily="Consolas" FontSize="12" AutomationProperties.Name="License and third-party notices" />
+  </DockPanel>
+</Window>

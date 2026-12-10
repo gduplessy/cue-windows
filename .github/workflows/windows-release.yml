@@ -1,0 +1,172 @@
+# Windows releases only. Tags are win-v*, so this never runs together with the macOS release.yml (v* tags).
+# See windows/RELEASING.md.
+name: Windows Release
+
+on:
+  push:
+    tags: ['win-v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to pack, e.g. 0.1.0 (builds artifacts only; creates no release or tag)'
+        required: true
+        type: string
+      unsigned:
+        description: 'Pack without code signing'
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  id-token: write
+
+concurrency:
+  group: windows-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, Sign & Release (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: windows
+        shell: pwsh
+    env:
+      SIGNING_ENDPOINT: ${{ vars.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+      SIGNING_ACCOUNT: ${{ vars.AZURE_TRUSTED_SIGNING_ACCOUNT }}
+      SIGNING_PROFILE: ${{ vars.AZURE_TRUSTED_SIGNING_PROFILE }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: windows/global.json
+
+      - name: Resolve version and signing mode
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_UNSIGNED: ${{ inputs.unsigned }}
+        run: |
+          $version = if ($env:EVENT -eq 'push') { $env:REF_NAME -replace '^win-v', '' } else { $env:INPUT_VERSION }
+          if ($version -cnotmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z][0-9A-Za-z.]*)?$') { throw "Not a release version: '$version'" }
+          $prerelease = $version.Contains('-')
+          $configured = $env:SIGNING_ENDPOINT -and $env:SIGNING_ACCOUNT -and $env:SIGNING_PROFILE
+
+          # Unsigned only when asked for, or for a prerelease test tag before signing exists. Never published.
+          $sign = $true
+          if ($env:INPUT_UNSIGNED -eq 'true') { $sign = $false }
+          elseif (-not $configured) {
+            if ($env:EVENT -eq 'push' -and $prerelease) { $sign = $false }
+            else { throw 'BLOCKED: Azure Trusted Signing is not configured (windows/RELEASING.md).' }
+          }
+          if (-not $sign) { Write-Output '::warning::Packing UNSIGNED binaries. They must not be given to users.' }
+
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "sign=$($sign.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          "draft=$((-not $sign -or $prerelease).ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+
+      - name: Test
+        run: |
+          dotnet build Cue.sln -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet test Cue.sln -c Release --no-build --filter "Category!=Device"
+
+      # After the tests, which require the checked-in placeholder to be empty. The client of an installed app is not
+      # confidential (PKCE protects the flow), but it stays out of the repository.
+      - name: Add the Google OAuth client
+        env:
+          GOOGLE_OAUTH_CLIENT_ID: ${{ vars.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+        run: |
+          if (-not ($env:GOOGLE_OAUTH_CLIENT_ID -and $env:GOOGLE_OAUTH_CLIENT_SECRET)) {
+            Write-Output '::warning::No Google OAuth client configured; this build has no Google sign-in.'
+            exit 0
+          }
+          @{ clientId = $env:GOOGLE_OAUTH_CLIENT_ID; clientSecret = $env:GOOGLE_OAUTH_CLIENT_SECRET } |
+            ConvertTo-Json | Set-Content src/Cue.App/appsettings.oauth.json
+
+      - name: Sign in to Azure
+        if: steps.plan.outputs.sign == 'true'
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # vpk signs the app files, its own updater and stub, and Setup.exe; signing before packing would miss those.
+      - name: Publish and pack
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          SIGN: ${{ steps.plan.outputs.sign }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ErrorActionPreference = 'Stop'
+          dotnet tool restore
+
+          $signing = @()
+          if ($env:SIGN -eq 'true') {
+            $metadata = Join-Path $env:RUNNER_TEMP 'trusted-signing.json'
+            @{ Endpoint = $env:SIGNING_ENDPOINT; CodeSigningAccountName = $env:SIGNING_ACCOUNT; CertificateProfileName = $env:SIGNING_PROFILE } |
+              ConvertTo-Json | Set-Content $metadata
+            $signing = @('--azureTrustedSignFile', $metadata)
+          }
+
+          foreach ($rid in 'win-x64', 'win-arm64') {
+            $publish = Join-Path $env:RUNNER_TEMP "publish\$rid"
+            dotnet publish src/Cue.App/Cue.App.csproj -c Release -r $rid --self-contained true "-p:Version=$env:VERSION" -o $publish
+            dotnet vpk pack --packId CueWindows --packTitle Cue --packAuthors 'Cue Contributors' `
+              --packVersion $env:VERSION --packDir $publish --mainExe Cue.App.exe --icon brand/icons/cue.ico `
+              --channel $rid --runtime $rid --delta None --noPortable --outputDir release @signing
+            Move-Item "release/CueWindows-$rid-Setup.exe" "release/Cue-$env:VERSION-$rid-Setup.exe"
+          }
+
+          # assets.*.json is vpk's own upload index; Cue does not read it.
+          Remove-Item release/assets.*.json
+          Get-ChildItem release -File | Sort-Object Name |
+            ForEach-Object { '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name } |
+            Set-Content release/SHA256SUMS.txt
+          Get-Content release/SHA256SUMS.txt
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: cue-windows-${{ steps.plan.outputs.version }}
+          path: windows/release/
+          if-no-files-found: error
+
+      # A signed release whose signer the app would refuse could never be updated from. Fails until SignerPin.cs
+      # names this certificate; the artifacts above are what you read it from.
+      - name: Verify signed packages against the compiled signer pin
+        if: steps.plan.outputs.sign == 'true'
+        env:
+          CUE_VERIFY_VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          foreach ($package in Get-ChildItem release -Filter '*-full.nupkg') {
+            $env:CUE_VERIFY_PACKAGE = $package.FullName
+            dotnet test tests/Cue.Platform.Tests -c Release --no-build --filter "FullyQualifiedName~ReleasePackageSatisfiesTheCompiledPin"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+
+      - name: Create GitHub Release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          DRAFT: ${{ steps.plan.outputs.draft }}
+          SIGN: ${{ steps.plan.outputs.sign }}
+        run: |
+          $arguments = @($env:TAG, '--repo', $env:GITHUB_REPOSITORY, '--verify-tag', '--title', "Cue for Windows $env:VERSION", '--generate-notes')
+          if ($env:DRAFT -eq 'true') { $arguments += '--draft' }
+          if ($env:VERSION.Contains('-')) { $arguments += '--prerelease' }
+          if ($env:SIGN -ne 'true') { $arguments += @('--notes', 'UNSIGNED test build. Do not distribute.') }
+          gh release create @arguments (Get-ChildItem release -File).FullName

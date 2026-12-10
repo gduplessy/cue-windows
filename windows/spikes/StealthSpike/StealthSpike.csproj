@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Phase-0 spike (plans/003-spike-stealth-hud.md). Throwaway; not part of Cue.sln.
+    Standalone on purpose: does not rely on windows/Directory.Build.props or
+    Directory.Packages.props. No NuGet package references (D3D11/DXGI are called
+    through raw COM vtables); the only external pack is the Windows SDK projection,
+    pinned below.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <WindowsSdkPackageVersion>10.0.19041.57</WindowsSdkPackageVersion>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>
+    <StartupObject>StealthSpike.Program</StartupObject>
+    <RootNamespace>StealthSpike</RootNamespace>
+  </PropertyGroup>
+
+</Project>

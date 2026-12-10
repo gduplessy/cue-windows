@@ -1,0 +1,9 @@
+bin/
+obj/
+models/
+out/
+*.onnx
+*.wav
+*.flac
+*.tar.bz2
+results/*.log

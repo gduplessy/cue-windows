@@ -1,0 +1,20 @@
+:root{
+  --cue-ink: #0B0F18;
+  --cue-surface: #151D2A;
+  --cue-raised: #1D2736;
+  --cue-line: #2A3547;
+  --cue-text: #F2F5F9;
+  --cue-muted: #9AA6B8;
+  --cue-paper: #F6F8FB;
+  --cue-inkOnPaper: #0F1726;
+  --cue-teal: #14B8A6;
+  --cue-cyan: #22D3EE;
+  --cue-cue: #FAB329;
+  --cue-answer: #3CD3FE;
+  --cue-nudge: #FFD60A;
+  --cue-contradiction: #FF9F0A;
+  --cue-research: #30D158;
+  --cue-preempt: #DB34F2;
+  --cue-dossier: #0091FF;
+  --cue-danger: #E5383F;
+}

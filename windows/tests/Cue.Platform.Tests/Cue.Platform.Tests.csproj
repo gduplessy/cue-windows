@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <!-- The Stealth test shows real windows and reads captured pixels back. -->
+    <UseWPF>true</UseWPF>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Using Include="System.IO" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Cue.Platform.Windows\Cue.Platform.Windows.csproj" />
+    <ProjectReference Include="..\..\src\Cue.Speech\Cue.Speech.csproj" />
+    <ProjectReference Include="..\Cue.TestChildTree\Cue.TestChildTree.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="Speech\assets\*.wav" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Google\fixtures\*.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

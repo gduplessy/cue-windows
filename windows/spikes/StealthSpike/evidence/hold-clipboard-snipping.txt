@@ -1,0 +1,10 @@
+20:05:40 OPAQUE affinity 0x11 ok=True readback=0x11 marker=(180,180)
+20:05:40 TRANSPARENT affinity 0x11 ok=True readback=0x11 marker=(680,180)
+20:05:40 READY; watching clipboard for 150s; auto actions: 'altprtsc,prtsc'
+20:05:42 action Alt+PrintScreen with BACKDROP foreground=True
+20:05:42 clip#1 1000x380: OPAQUE=Hidden rgb(0,200,0); TRANSPARENT=Hidden rgb(0,200,0)
+20:05:46 action PrintScreen key
+20:05:49   foreground 2.5s after PrintScreen: 0x21D0B9E class='HwndWrapper[StealthSpike;;67dd01e2-5465-4ca7-b94c-f8b042ff7db6]' title='StealthSpike BACKDROP' proc=StealthSpike
+20:05:49 clip#2 5120x1440: OPAQUE=Hidden rgb(0,200,0); TRANSPARENT=Hidden rgb(0,200,0)
+20:06:04 clip#3 1114x454: OPAQUE=Hidden rgb(0,200,0); TRANSPARENT=Hidden rgb(0,200,0)
+20:06:06 clip#4 1114x454: OPAQUE=Hidden rgb(0,200,0); TRANSPARENT=Hidden rgb(0,200,0)

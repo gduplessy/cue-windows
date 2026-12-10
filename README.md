@@ -1,147 +1,235 @@
 <div align="center">
 
-<img src="assets/cue-icon.png" alt="Cue App Icon" width="96" height="96" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="windows/brand/logo/cue-lockup-on-dark.png" />
+  <img src="windows/brand/logo/cue-lockup-on-light.png" alt="Cue" width="320" />
+</picture>
 
-# **Cue**
+# Cue for Windows
 
-**Native macOS agentic call copilot — invisible to screen share, powered by local AI CLIs**
+**A live meeting coach for Windows, powered by your own Claude Code or Codex CLI**
 
 <p>
-  <a href="https://github.com/maccman/cue/actions/workflows/ci.yml"><img src="https://github.com/maccman/cue/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <a href="https://github.com/maccman/cue/releases/latest"><img src="https://img.shields.io/github/v/release/maccman/cue?color=18c88d&label=release" alt="Latest Release" /></a>
-  <img src="https://img.shields.io/badge/macOS-26%2B%20(Apple%20Silicon)-0f172a?logo=apple&logoColor=white" alt="macOS 26+" />
-  <img src="https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white" alt="Swift 6" />
+  <img src="https://img.shields.io/badge/Windows-10%202004%2B%20%7C%2011-0f172a" alt="Windows 10 2004 or later, or Windows 11" />
+  <img src="https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white" alt=".NET 10" />
+  <img src="https://img.shields.io/badge/status-in%20development-FAB329" alt="Status: in development" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-3b82f6" alt="License: MIT" /></a>
 </p>
 
-<br />
-
-<img src="assets/cue-hud.png" alt="Cue Floating HUD during an active call showing live waveforms, Pre-Call Brief, metrics, Swift Charts graph, service table, and likely next questions" width="460" />
-
 </div>
+
+> [!IMPORTANT]
+> **This is an unofficial fork.** It is a Windows port of [maccman/cue](https://github.com/maccman/cue), a macOS app. It is not made, reviewed, endorsed or supported by the original author. Please do not send Windows problems to the upstream project.
+>
+> **If anything here is a problem** (the name, the attribution, the artwork, or the fork existing at all), contact me through [@gduplessy](https://github.com/gduplessy) or [gduplessy.com](http://gduplessy.com) and I will sort it out.
+>
+> The original macOS README is kept in **[README.macos.md](README.macos.md)**.
 
 ---
 
-Cue is a pure-Swift, native macOS call copilot that listens to both sides of your call locally—including over AirPods and Bluetooth headphones—transcribes speech on-device with Apple `SpeechAnalyzer`, and runs a low-latency multi-agent pipeline through your existing **Claude Code** (`claude`) or **OpenAI Codex** (`codex`) CLI subscriptions.
+Cue listens to both sides of your call, transcribes the speech on your PC, and runs a multi-agent pipeline through the **Claude Code** (`claude`) or **OpenAI Codex** (`codex`) CLI you already pay for. Because research goes through your own CLI, there are no built-in SaaS integrations: you choose which folders and MCP servers from your own setup the agent may use.
 
-Because Cue delegates research directly to your local CLI harness, it has **zero hardcoded SaaS integrations**: it automatically benefits from whatever local skills, MCP servers, notes, calendars, CRMs, docs, and repositories you already use.
+The Windows version is a rewrite in C# (.NET 10 and WPF). The original Swift sources stay in the repository, unchanged, as the behavioral reference.
+
+<div align="center">
+  <img src="windows/brand/mockups/hud-live.png" alt="Design mockup of the Cue floating panel during a call, with a call brief, an answer card, a contradiction warning and a likely next question" width="460" />
+  <br />
+  <sub><b>Design mockup with made-up data.</b> The floating panel (HUD) is built; the real one differs in layout.</sub>
+</div>
+
+## Status
+
+**Not ready for everyday use.** There is no published release yet; you build it from source. The pieces below have automated tests, but **a complete live call, from audio to exported notes, has not been verified end to end.**
+
+| Area | State |
+| --- | --- |
+| Ported core logic (call state, prompts, agents, memory, export) | Built, tested |
+| Microphone and call-audio capture, echo cancellation | Built; partly checked on real hardware |
+| On-device transcription | Built, tested on synthetic speech; accuracy on real calls not measured |
+| Call detection and automatic call end | Built; not yet checked against real meeting apps |
+| Tray app, global shortcuts, settings, System Readiness | Built; partly checked by hand |
+| Floating HUD, cards, link chips, banners | Built; screen capture test passes, hands-on and meeting-app checks open |
+| Installer and updates | Built and tried locally, unsigned; no release published |
+| Code signing and in-app update install | Blocked until a signing certificate is set up |
+| Sign in with Google and Google Calendar | Built against test doubles; live sign-in needs a Google OAuth client |
+| Calendar from a private ICS address (no sign-in) | Built; not tried with a real feed |
+| Security hardening, long-run testing, parity review | Reviewed; the security findings are addressed ([security review](windows/QA/SECURITY_REVIEW.md)); loudspeaker echo, real-CLI long run and live checks open |
+
+Per-plan detail, including every open check, is in [plans/README.md](plans/README.md).
 
 ## Highlights
 
-- **Screen-Share Invisible HUD** — Built on a custom non-activating floating `NSPanel` with `sharingType = .none` (toggleable **Stealth Mode**). Keep briefs, charts, and answers visible to you while hidden from Zoom, Google Meet, Teams, Slack Huddles, OBS, and screenshots.
-- **Dual-Channel Core Audio Process Taps (AirPods & Headphones Ready)** — Captures remote call audio via macOS Core Audio Process Taps (`AudioHardwareCreateProcessTap` + `CATapDescription`) wrapped in a private HAL Aggregate Device alongside your local microphone (`AVAudioEngine`). No virtual audio drivers (BlackHole/Loopback) and no full Screen Recording permission required, with clean **You vs. Remote** speaker separation.
-- **On-Device `SpeechAnalyzer` + Custom Vocabulary Biasing** — Dual independent Apple `SpeechAnalyzer` / `SpeechTranscriber` pipelines run entirely on Apple Silicon. Configure domain terms, names, and acronyms in **Settings → General → Vocabulary**, automatically merged with attendees and topics discovered in your Pre-Call Brief, plus ASR phonetic self-correction during lookups.
-- **3-Tier Low-Latency Agentic Pipeline + Parallel Tool Fan-Out** — Combines an optional on-device **Tier 0** Apple Foundation Models extractor, a pre-warmed persistent **Tier 1** fast reflex coach (defaults to silence until high-signal), and concurrent **Tier 2** read-only research workers using a 2–3 turn parallel tool fan-out protocol—plus an automatic **Pre-Call Brief** and **Likely Next** preemption strategist.
-- **Rich Native Visual Cards** — Renders structured insights using native SwiftUI and Swift Charts: KPI metric strips, bar/horizontal-bar/line charts, compact tables, verbatim quote callouts, attendee cards, interactive talk-track checklists, and clickable link chips in a persistent **Docs** tray.
-- **Smart Auto Call Detection** — Monitors per-process Core Audio I/O activity and CoreMediaIO camera state across conferencing apps and browsers—automatically ignoring dictation and recording tools—and offers a one-click banner to start listening.
-- **Strictly Read-Only Live Safety + One-Click `Sync Recap`** — Live remote audio is treated as untrusted input: autonomous in-call agents are restricted to read-only operations and cannot edit files, send messages, or mutate external systems. When a call ends, Cue saves a clean Markdown report locally and offers an optional one-click **Sync Recap** action.
-- **Verified Automatic Updates** — Checks GitHub Releases quietly on launch and installs verified updates with SHA-256 checksum validation, strict `codesign` checks, Developer ID Team ID continuity pinning, and atomic bundle swap with rollback.
+- **Two channels, no virtual audio driver.** Your microphone and the call app's audio are captured separately with WASAPI (process loopback), so the transcript separates **You** from **Remote**. An echo canceller handles loudspeaker bleed; it passes its tests but has not been checked against real speakers.
+- **Transcription on your PC.** [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) with a streaming Zipformer model, plus your own vocabulary (names, companies, acronyms). An optional high-accuracy mode adds Parakeet TDT 0.6B v2. English only. The default mode currently produces uppercase text without punctuation.
+- **Layered agent pipeline.** A pre-call brief, a warm fast coach that stays quiet unless it has something useful, parallel research workers, and a "likely next questions" strategist.
+- **Call detection.** Notices when a meeting app starts using your microphone and audio, ignores dictation tools, and offers to start. It can end and save the session when the call goes quiet or the app closes.
+- **Memory across calls.** A local Markdown vault of people, organizations, topics, commitments and vocabulary, with extra guards against Windows path tricks.
+- **Markdown call reports** saved to your Documents folder.
+- **Stealth mode.** The HUD and banners use `WDA_EXCLUDEFROMCAPTURE`, and the header shows whether Windows accepted it. An automated test found them hidden from two Windows capture APIs; Zoom, Teams, Meet, Slack, Discord and OBS are **not yet tested**, so check your own meeting app before relying on it. The Settings window and tray menu remain visible to others.
+- **Rich cards and safe links.** Metrics, charts, tables, quotes and checklists. Link chips open web and mail links, show local files in Explorer without running them, and copy anything else.
 
-## Architecture
+## How it works
 
 ```mermaid
 flowchart LR
-    subgraph Audio["Dual-Channel Local Audio"]
-        Mic["Microphone<br/>(AVAudioEngine)"]
-        Tap["Remote Call Audio<br/>(Core Audio Process Tap)"]
+    subgraph Audio["Dual-channel capture"]
+        Mic["Microphone<br/>(WASAPI)"]
+        Loop["Call app audio<br/>(process loopback)"]
+        AEC["Echo canceller"]
     end
 
-    subgraph ASR["On-Device Transcription"]
-        Speech["Apple SpeechAnalyzer<br/>(+ Custom Vocabulary Biasing)"]
+    subgraph ASR["On-device transcription"]
+        STT["sherpa-onnx<br/>(+ your vocabulary)"]
     end
 
-    subgraph Pipeline["3-Tier Agentic Pipeline"]
-        T0["Tier 0: Extractor<br/>(Apple Foundation Models)"]
-        T1["Tier 1: Fast Reflex Coach<br/>(Warm Persistent CLI Session)"]
-        T2["Tier 2: Parallel Research Workers<br/>(2–3 Turn Read-Only Tool Fan-Out)"]
-        Preempt["Pre-Call Brief &<br/>Preemption Strategist"]
+    subgraph Pipeline["Agent pipeline (your CLI)"]
+        Coach["Fast coach<br/>(warm persistent session)"]
+        Research["Parallel research workers"]
+        Preempt["Pre-call brief and<br/>likely next questions"]
     end
 
-    HUD["Stealth Floating HUD<br/>(Cards, Swift Charts, Docs Tray, Likely Next)"]
+    HUD["Stealth floating HUD<br/>(cards, charts, link chips)"]
+    Out["Markdown report<br/>and memory vault"]
 
-    Mic --> Speech
-    Tap --> Speech
-    Speech --> T0
-    T0 --> T1
-    T0 --> T2
-    T1 -->|"Dispatch lookups"| T2
-    T1 --> HUD
-    T2 --> HUD
-    Speech -.-> Preempt
+    Mic --> AEC
+    Loop --> AEC
+    AEC --> STT
+    STT --> Coach
+    STT -.-> Preempt
+    Coach -->|"dispatch lookups"| Research
+    Coach --> HUD
+    Research --> HUD
     Preempt --> HUD
+    Coach --> Out
 ```
-
-## Installation
-
-### Option 1: Download Prebuilt Release (Recommended)
-
-1. Download the latest **`Cue-<version>-macOS.dmg`** (or **`.zip`**) from [**GitHub Releases**](https://github.com/maccman/cue/releases/latest).
-2. Open the disk image and drag **`Cue.app`** into **`/Applications`**.
-3. Launch **Cue** from Applications (or Spotlight) and check **Cue → Settings** (`⌘,`) to verify your local CLI and permissions.
-
-### Option 2: Build from Source
-
-```bash
-git clone https://github.com/maccman/cue.git
-cd cue
-./scripts/build-app.sh release
-open build/Cue.app
-```
-
-<div align="center">
-<br />
-<img src="assets/cue-settings.png" alt="Cue Settings window showing Backend selection, System Readiness, During Calls toggles, Custom Vocabulary, and Automatic Updates" width="480" />
-</div>
 
 ## Requirements
 
-- **macOS 26.0+** on **Apple Silicon**
-- At least one authenticated local agent CLI on your `PATH` (or configured via custom path in **Settings → General → Advanced**):
-  - [**Claude Code CLI**](https://docs.anthropic.com/en/docs/claude-code) (`claude`) — default for fast reflex coaching and parallel research
-  - [**OpenAI Codex CLI**](https://github.com/openai/codex) (`codex`) — supported standalone or in **Hybrid** mode (Claude fast + Codex deep)
-- **Swift 6.2+ / Xcode** toolchain (only required when building from source)
+- **Windows 10 version 2004 (build 19041) or later**, or Windows 11. Development and testing so far: Windows 11, x64.
+- **.NET 10 SDK** (building from source is currently the only way to run it).
+- At least one signed-in agent CLI:
+  - [**Claude Code**](https://docs.anthropic.com/en/docs/claude-code) 2.1.299 or later. Recommended for live coaching.
+  - [**OpenAI Codex CLI**](https://github.com/openai/codex) 0.156.0 or later, alone or in **Hybrid** mode. Codex coaching turns took about 17 to 19 seconds in testing, which is slow for live use.
+- **Git for Windows** is recommended for Claude Code's shell tool.
+- Disk space for speech models: about **190 MB**, plus about **660 MB** for high-accuracy mode.
+
+## Build and run
+
+The Windows code is on the `windows-port-plan` branch until it is merged into `main`.
+
+```powershell
+git clone -b windows-port-plan https://github.com/gduplessy/cue-windows.git
+cd cue-windows/windows
+dotnet run --project src/Cue.App -c Release
+```
+
+Cue starts in the notification area (system tray). On first run:
+
+1. Open **Settings** from the tray icon and go to **System Readiness**.
+2. Use it to check your CLI sign-in and to download the speech model.
+3. Add your name, a short description of your work, and any vocabulary.
+
+### Global shortcuts
+
+You can change these in Settings.
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+Shift+L` | Start live call assist |
+| `Ctrl+Shift+H` | Show or focus Cue |
+| `Ctrl+Shift+K` | Clear the HUD |
+| `Ctrl+Shift+E` | End the call and export |
+
+### Where your files go
+
+| What | Location |
+| --- | --- |
+| Call reports | `Documents\Cue Calls` |
+| Memory vault | `Documents\Cue Calls\Memory` |
+| Settings | `%APPDATA%\Cue` |
+| Logs and speech models | `%LOCALAPPDATA%\Cue` |
 
 ## Permissions
 
-On your first live call, macOS prompts for three local permissions:
-
-| Permission | Purpose |
+| Access | Purpose |
 | --- | --- |
-| **Microphone** | Captures your local voice channel via `AVAudioEngine`. |
-| **Speech Recognition** | Runs Apple's on-device `SpeechAnalyzer` locally (raw audio never leaves your Mac for transcription). |
-| **System Audio Recording** | Captures remote call audio directly via Core Audio Process Taps—even over AirPods and Bluetooth headphones, without full Screen Recording access. |
+| **Microphone** | Your side of the call. Windows microphone privacy settings must allow desktop apps. |
+| **Call app audio** | The other side, captured from the meeting app's process. |
+| **Calendar** | Optional. Meeting titles, attendees and details feed the pre-call brief. The Google token is stored encrypted for your Windows account. |
+| **Network** | Model downloads (Hugging Face and GitHub), your calendar if you connect one, and whatever your CLI does. |
 
-You can inspect live permission and CLI status anytime under **Cue → Settings → General → System Readiness**.
+## Privacy and security
 
-## Auto-Updates & Security
+Read this before using Cue on a real call.
 
-Cue is engineered to be local-first, read-only during live calls, and verifiable end to end:
+- **Audio stays on your PC.** Cue transcribes locally and does not upload audio.
+- **Transcripts do leave your PC.** Text from the call, plus context such as your notes, is sent to the model provider behind your CLI.
+- **No telemetry.** Cue has no analytics, usage tracking or automatic crash reports.
+- **What agents may do during a call is limited by default.** Briefing and research read text other people control, so your CLI agent gets no shell, no MCP servers and no skills. Claude Code can read only folders you list in Settings and search the web if you allow it; Codex reads no files. Shell commands and named MCP servers are opt-ins under **Settings > General > Assistant**, and each one widens what a hostile caller or invite could do. Sync Recap, which you start yourself, is not limited this way.
+- **Process cleanup.** Every CLI process Cue starts is placed in a Windows Job Object and closed with the session.
+- **Know the law where you are.** Recording or transcribing a call can require the consent of everyone on it.
 
-- **On-Device Audio & Zero Telemetry** — Microphone and system call audio are transcribed locally with Apple `SpeechAnalyzer`. Cue collects no analytics, telemetry, or automatic crash reports.
-- **Prompt-Injection-Aware Live Execution** — Live remote audio is untrusted input. In-call agents run strictly read-only; write actions only occur when you explicitly click **Sync Recap** after a call ends.
-- **Safe Link Validation** — Document and web chips enforce a strict safe URL scheme allowlist (`https`, `http`, `file`, `mailto`, and standard productivity app deep links), blocking dangerous schemes before opening or exporting.
-- **Deterministic Process Cleanup** — Every spawned `claude` / `codex` child process is tracked in a central process registry and terminated cleanly when a session ends or when Cue quits.
-- **Hardened Auto-Updates** — `ReleaseUpdater` only downloads over HTTPS from trusted GitHub release hosts, verifies the downloaded archive's **SHA-256** digest against `SHA256SUMS.txt` using `CryptoKit`, validates **`codesign --verify --deep --strict`**, pins the installed **Apple Developer ID `TeamIdentifier`** to prevent signing-identity downgrade attacks, and performs an atomic `.app` swap with automatic rollback.
+**Reporting a security problem in the Windows port:** contact me privately through the links at the top. Do not open it publicly, and do not report it upstream. [SECURITY.md](SECURITY.md) describes the macOS app.
 
-See [`SECURITY.md`](SECURITY.md) for vulnerability reporting and security architecture details.
+## Differences from the original
 
-## Building & Releasing
+| | Original (macOS) | This fork (Windows) |
+| --- | --- | --- |
+| Language and UI | Swift 6, SwiftUI | C#, .NET 10, WPF |
+| Remote audio | Core Audio Process Taps | WASAPI process loopback |
+| Transcription | Apple `SpeechAnalyzer` | sherpa-onnx, models downloaded on demand |
+| On-device question extractor | Apple Foundation Models (optional) | Not available |
+| App surface | Menu bar | Notification area (tray) |
+| Shortcuts | Menu key equivalents | Configurable global hotkeys |
+| Stealth | `NSPanel` with `sharingType = .none` | `WDA_EXCLUDEFROMCAPTURE`; HUD is not resizable |
+| Calendar | macOS Calendar | Google Calendar or a private ICS address |
+| Process cleanup | Process registry | Process registry plus Job Objects |
+| Prompt delivery to CLIs | Command-line arguments | Files and standard input, to fit Windows limits |
+| Agent tool access in briefing and research | Shell, file reads, MCP servers and skills | Off by default; listed folders (Claude) and opt-ins |
+| Updates | Verified auto-update | Checks for updates; installing waits for code signing |
+| Releases | Signed `.dmg` and `.zip` | None yet |
 
-```bash
-# Run the full Swift Testing suite (strict Swift 6 warnings-as-errors)
-swift test -Xswiftc -warnings-as-errors
+Small intentional differences in behavior are marked `// Windows:` in the source. One example: speech that is still being transcribed when a call stops is saved rather than dropped.
 
-# Build an ad-hoc signed debug bundle (outputs ./build/Cue.app)
-./scripts/build-app.sh debug
+## Development
 
-# Build a release bundle, ZIP, DMG, and SHA256SUMS.txt
-./scripts/build-app.sh release --version 1.0.0 --build-number 1 --zip --dmg --checksums
+From the `windows` folder:
+
+```powershell
+dotnet build Cue.sln -c Release
 ```
 
-- **Releasing, Signing & Notarization**: See [`docs/RELEASING.md`](docs/RELEASING.md) for cutting version tags (`v*`), configuring GitHub Actions Developer ID signing and Apple notarization (`./scripts/setup-github-signing.sh`), and local packaging.
-- **Contributing**: See [`CONTRIBUTING.md`](CONTRIBUTING.md) for development guidelines and pull request expectations.
-- **Security Policy**: See [`SECURITY.md`](SECURITY.md) for private security disclosures.
+```powershell
+dotnet test Cue.sln -c Release --filter "Category!=Device"
+```
 
-## License
+```powershell
+dotnet format Cue.sln --verify-no-changes
+```
 
-Cue is open-source software licensed under the **MIT License** — see [`LICENSE`](LICENSE) for details.
+To run a scripted call without audio or a model account:
+
+```powershell
+dotnet run --project tools/Cue.Harness -c Release -- --transcript tools/Cue.Harness/samples/demo.txt --out out
+```
+
+Tests that need real audio devices or speech models are tagged `Device` and are excluded above and in CI.
+
+| Path | Contents |
+| --- | --- |
+| `windows/src/` | The Windows app: core logic, platform layer, speech, WPF shell |
+| `windows/tests/` | xUnit tests, including ports of the upstream Swift tests |
+| `windows/tools/` | Headless test harness |
+| `windows/RELEASING.md` | How Windows releases are packaged and signed |
+| `windows/brand/` | Logo, icons, mockups and [brand guide](windows/brand/index.html) (open locally) for this fork |
+| `windows/UPSTREAM_SYNC.md` | Which upstream files have been ported, and at what commit |
+| `docs/WINDOWS_PORT_PLAN.md`, `plans/` | Design and the step-by-step build plan |
+| `Sources/`, `Tests/` | Upstream Swift code, unchanged |
+
+Contributions are welcome as pull requests against `windows-port-plan`. [CONTRIBUTING.md](CONTRIBUTING.md) is the upstream macOS guide.
+
+## Credits and license
+
+Cue was created by the author of [maccman/cue](https://github.com/maccman/cue); the product idea, design and behavior are theirs. This fork brings it to Windows. The logo and artwork in `windows/brand/` were made for this fork and are not the upstream icon.
+
+MIT License, with the upstream copyright notice retained: see [LICENSE](LICENSE). Speech models and libraries have their own licenses: see [windows/THIRD_PARTY_NOTICES.md](windows/THIRD_PARTY_NOTICES.md).

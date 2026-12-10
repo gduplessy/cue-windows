@@ -1,0 +1,42 @@
+# Fictional sales call for Cue.Harness. All people and companies are invented.
+# Format: [mm:ss] you|remote: text
+[00:00] you: Hi Dana, thanks for making the time today.
+[00:04] remote: Of course. I only have about twenty minutes, so let's get straight into it.
+[00:10] you: Great. Last time we talked about a pilot for your two outpatient clinics.
+[00:16] remote: Right. Our operations lead is interested, but finance has questions.
+[00:23] you: Happy to take those. What are they most worried about?
+[00:28] remote: Mostly price. What does a pilot for two clinics actually cost us?
+[00:36] you: Let me walk you through how we structure it.
+[00:41] remote: And does that fee count toward the first year if we sign?
+[00:48] you: That is something we can do for design partners.
+[00:54] remote: Good. The next one is integration. We run an older records system.
+[01:01] you: Which version are you on today?
+[01:05] remote: I would have to check, but it was last upgraded in 2021.
+[01:12] remote: How long does the EHR integration usually take from kickoff?
+[01:19] you: It depends on how quickly your IT team can give us sandbox access.
+[01:26] remote: Assume they are slow. Realistically, what should I tell my director?
+[01:33] you: Plan for about a month after access is approved.
+[01:40] remote: Okay. Security is the other blocker. Do you have a SOC 2 Type II report?
+[01:47] you: Yes, the current report is available under NDA.
+[01:52] remote: And will you sign a business associate agreement?
+[01:58] you: Yes, we sign a BAA before any data moves.
+[02:04] remote: Where is the data stored? Our counsel will ask.
+[02:10] you: In a United States region, encrypted at rest and in transit.
+[02:17] remote: What happens to our data if the pilot does not continue?
+[02:24] you: We delete it and confirm that in writing.
+[02:30] remote: That helps. Who else in healthcare is using this today?
+[02:37] you: I can share two reference customers of a similar size.
+[02:43] remote: Please do. We were also looking at Contoso Analytics.
+[02:50] you: What did you like about their approach?
+[02:55] remote: Their dashboard was fine, but onboarding sounded painful.
+[03:02] you: Our onboarding is a guided two week setup with your team.
+[03:09] remote: What metrics would we use to call the pilot a success?
+[03:16] you: I would suggest no-show rate and time to close the weekly report.
+[03:23] remote: Those are reasonable. Our no-show rate is around fourteen percent.
+[03:31] you: Then we can set a target together in the kickoff.
+[03:37] remote: Can you send a one page summary before our review on Friday?
+[03:44] you: Yes, I will send the summary and the security documents by Wednesday.
+[03:51] remote: Perfect. I will bring finance and our IT manager to the next call.
+[03:58] you: I will send an invite for next week.
+[04:03] remote: Sounds good. Thanks Alex, talk soon.
+[04:07] you: Thanks Dana, bye.
