@@ -478,4 +478,206 @@ public class VocabularyAndSettingsTests
             }
         }
     }
+
+    [Fact(DisplayName = "SettingsStore falls back to defaults without overwriting disk when Read throws IOException")]
+    public void SettingsStoreFallsBackToDefaultsWithoutWritingWhenReadThrowsIOException()
+    {
+        var storage = new FaultingSettingsStorage { ReadException = new IOException("sharing violation") };
+        var log = new RecordingSettingsLog();
+
+        var store = new SettingsStore(storage, log);
+
+        Assert.Equal(AppSettings.Default, store.Settings);
+        Assert.False(store.DidRecoverFromCorruption);
+        Assert.Equal(0, storage.WriteCount);
+        Assert.Single(log.Warnings);
+    }
+
+    [Fact(DisplayName = "SettingsStore still recovers to defaults when WriteCorruptedBackup throws IOException")]
+    public void SettingsStoreStillRecoversToDefaultsWhenCorruptedBackupWriteThrowsIOException()
+    {
+        var storage = new FaultingSettingsStorage
+        {
+            Data = Encoding.UTF8.GetBytes("{ \"backendChoice\": 12345, broken-json"),
+            WriteCorruptedBackupException = new IOException("backup path locked"),
+        };
+        var log = new RecordingSettingsLog();
+
+        var store = new SettingsStore(storage, log);
+
+        Assert.True(store.DidRecoverFromCorruption);
+        Assert.Equal(AppSettings.Default, store.Settings);
+        Assert.Equal(1, storage.WriteCount);
+        Assert.Equal(2, log.Warnings.Count);
+    }
+
+    [Fact(DisplayName = "FileSettingsStorage Write and Read survive a brief contending reader on settings.json")]
+    public void FileSettingsStorageWriteAndReadSurviveBriefContendingReader()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"cue-settings-contention-{Guid.NewGuid():N}");
+        try
+        {
+            var storage = new FileSettingsStorage(dir);
+            storage.Write(CueJson.SerializeToUtf8Bytes(AppSettings.Default with { UserDisplayName = "Initial" }));
+
+            // Contending FileShare.Read reader: Read succeeds immediately, Write retries until release.
+            using (var hold = new SettingsFileHold(storage.SettingsPath, TimeSpan.FromMilliseconds(150), FileShare.Read))
+            {
+                Assert.True(hold.WaitUntilReady(TimeSpan.FromSeconds(5)));
+
+                var readDuringHold = storage.Read();
+                Assert.NotNull(readDuringHold);
+                Assert.Equal("Initial", CueJson.Deserialize<AppSettings>(readDuringHold).UserDisplayName);
+
+                storage.Write(CueJson.SerializeToUtf8Bytes(AppSettings.Default with { UserDisplayName = "Updated" }));
+                Assert.True(hold.Stop());
+            }
+
+            // Brief exclusive lock: Read retries until release and returns the updated payload.
+            using (var exclusiveHold = new SettingsFileHold(storage.SettingsPath, TimeSpan.FromMilliseconds(150), FileShare.None))
+            {
+                Assert.True(exclusiveHold.WaitUntilReady(TimeSpan.FromSeconds(5)));
+
+                var readAfterExclusiveHold = storage.Read();
+                Assert.NotNull(readAfterExclusiveHold);
+                Assert.Equal("Updated", CueJson.Deserialize<AppSettings>(readAfterExclusiveHold).UserDisplayName);
+
+                Assert.True(exclusiveHold.Stop());
+            }
+
+            Assert.Empty(Directory.GetFiles(dir, "*.tmp"));
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+    }
+
+    private sealed class FaultingSettingsStorage : ISettingsStorage
+    {
+        public byte[]? Data { get; set; }
+
+        public bool HasNonDataValue { get; set; }
+
+        public Exception? ReadException { get; set; }
+
+        public Exception? WriteCorruptedBackupException { get; set; }
+
+        public int WriteCount { get; private set; }
+
+        public byte[]? Read()
+        {
+            if (ReadException is not null)
+            {
+                throw ReadException;
+            }
+            return Data;
+        }
+
+        public void Write(byte[] data)
+        {
+            WriteCount++;
+            Data = data;
+            HasNonDataValue = false;
+        }
+
+        public void WriteCorruptedBackup(byte[] data)
+        {
+            if (WriteCorruptedBackupException is not null)
+            {
+                throw WriteCorruptedBackupException;
+            }
+        }
+    }
+
+    private sealed class RecordingSettingsLog : ISettingsStoreLog
+    {
+        public List<string> Warnings { get; } = [];
+
+        public List<string> Errors { get; } = [];
+
+        public void LogWarning(string category, string message) => Warnings.Add($"[{category}] {message}");
+
+        public void LogError(string category, string message) => Errors.Add($"[{category}] {message}");
+
+        public void SetLLMTraceEnabled(bool enabled)
+        {
+        }
+    }
+
+    private sealed class SettingsFileHold : IDisposable
+    {
+        private readonly ManualResetEventSlim _ready = new();
+        private readonly ManualResetEventSlim _cancel = new();
+        private readonly Thread _thread;
+        private bool _stopped;
+        private bool _joined;
+        private bool _disposed;
+
+        public SettingsFileHold(string path, TimeSpan duration, FileShare share)
+        {
+            var handle = new FileStream(path, FileMode.Open, FileAccess.Read, share);
+            _thread = new Thread(() =>
+            {
+                try
+                {
+                    _ready.Set();
+                    _cancel.Wait(duration);
+                }
+                finally
+                {
+                    handle.Dispose();
+                }
+            })
+            {
+                IsBackground = true,
+                Name = "Cue.VocabularyAndSettingsTests.SettingsFileHold",
+            };
+
+            try
+            {
+                _thread.Start();
+            }
+            catch
+            {
+                handle.Dispose();
+                _ready.Dispose();
+                _cancel.Dispose();
+                throw;
+            }
+        }
+
+        public bool WaitUntilReady(TimeSpan timeout) => _ready.Wait(timeout);
+
+        public bool Stop()
+        {
+            if (_stopped)
+            {
+                return _joined;
+            }
+
+            _stopped = true;
+            _cancel.Set();
+            _joined = _thread.Join(TimeSpan.FromSeconds(5));
+            return _joined;
+        }
+
+        public void Dispose()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            if (Stop())
+            {
+                _ready.Dispose();
+                _cancel.Dispose();
+            }
+        }
+    }
 }

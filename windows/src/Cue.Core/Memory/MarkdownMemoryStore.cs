@@ -1001,7 +1001,7 @@ public sealed partial class MarkdownMemoryStore
             var isoDate = FormatISODate(effectiveCallDate);
 
             // Load existing metadata before mutation (for undo restoration)
-            var previousMetadata = LoadMetadata();
+            var previousMetadata = LoadMetadata(throwOnLockFailure: true);
             var meta = previousMetadata?.Clone() ?? new VaultMetadata();
 
             var summaryItems = new List<string>();
@@ -1042,7 +1042,7 @@ public sealed partial class MarkdownMemoryStore
             }
 
             // 2. Plan MEMORY.md updates
-            var existingHotRaw = ReadRawFile(MemoryFileName);
+            var existingHotRaw = ReadRawFileForMutation(MemoryFileName);
             var hotDoc = existingHotRaw is not null
                 ? ParseHotMemory(existingHotRaw)
                 : MakeInitialHotMemory(userDisplayName, userContext);
@@ -1167,7 +1167,7 @@ public sealed partial class MarkdownMemoryStore
             {
                 // Preload existing entity index once so updates resolve against emails, domains,
                 // aliases, and orgs before allocating a new slug (disambiguating same-name collisions).
-                var existingIndexed = LoadAllIndexedEntities();
+                var existingIndexed = LoadAllIndexedEntities(throwOnLockFailure: true);
                 var stagedEntities = new Dictionary<string, StagedEntity>(StringComparer.Ordinal);
 
                 foreach (var update in entityUpdates)
@@ -1184,7 +1184,7 @@ public sealed partial class MarkdownMemoryStore
 
                     if (!stagedEntities.TryGetValue(relativePath, out var state))
                     {
-                        var existingRaw = ReadRawFile(relativePath);
+                        var existingRaw = ReadRawFileForMutation(relativePath);
                         if (existingRaw is not null)
                         {
                             state = new StagedEntity { Kind = update.Kind, Doc = ParseEntityDocument(existingRaw, cleanedName), ExistingRaw = existingRaw, IsNew = false };
@@ -1329,7 +1329,7 @@ public sealed partial class MarkdownMemoryStore
             // 4. Plan vocabulary.md updates
             if (patch.NewVocabulary is { IsEmpty: false } newVocab)
             {
-                var existingVocabRaw = ReadRawFile(VocabularyFileName);
+                var existingVocabRaw = ReadRawFileForMutation(VocabularyFileName);
                 var existingTerms = existingVocabRaw is null ? [] : ParseVocabulary(existingVocabRaw);
                 var cleanedNew = newVocab
                     .Select(SanitizeSingleLineFact)
@@ -1371,7 +1371,7 @@ public sealed partial class MarkdownMemoryStore
                 var previousFiles = new Dictionary<string, string?>(StringComparer.Ordinal);
                 foreach (var relPath in changedPaths)
                 {
-                    previousFiles[relPath] = ReadRawFile(relPath);
+                    previousFiles[relPath] = ReadRawFileForMutation(relPath);
                 }
                 var undoSnapshot = new UndoSnapshot(effectiveCallDate, callTitle, previousFiles, previousMetadata);
                 var undoPath = ValidatedFileURL(UndoFileName);
@@ -1420,12 +1420,11 @@ public sealed partial class MarkdownMemoryStore
         lock (_gate)
         {
             var undoPath = ValidatedFileURL(UndoFileName);
-            if (!File.Exists(undoPath))
+            if (ReadBytesWithRetry(undoPath, throwOnLockFailure: true) is not { } data)
             {
                 return [];
             }
 
-            var data = File.ReadAllBytes(undoPath);
             var snapshot = DecodeUndoSnapshot(data) ?? throw MemoryStoreError.UndoSnapshotCorrupted();
 
             var affectedPaths = new List<string>();
@@ -1434,7 +1433,7 @@ public sealed partial class MarkdownMemoryStore
             {
                 var targetPath = ValidatedFileURL(relPath);
                 var previousContent = snapshot.PreviousFiles[relPath];
-                var currentRaw = ReadRawFile(relPath);
+                var currentRaw = ReadRawFileForMutation(relPath);
 
                 if (previousContent is { } content)
                 {
@@ -1555,10 +1554,10 @@ public sealed partial class MarkdownMemoryStore
             var cutoffLocal = DateTime.SpecifyKind(localNow.AddDays(-StaleCommitmentDays), DateTimeKind.Unspecified);
             var cutoffDate = new DateTimeOffset(cutoffLocal, TimeZoneInfo.Local.GetUtcOffset(cutoffLocal));
 
-            var meta = LoadMetadata() ?? new VaultMetadata();
+            var meta = LoadMetadata(throwOnLockFailure: true) ?? new VaultMetadata();
 
             // 1. Compact MEMORY.md
-            if (ReadRawFile(MemoryFileName) is { } rawHot)
+            if (ReadRawFileForMutation(MemoryFileName) is { } rawHot)
             {
                 var beforeBytes = Encoding.UTF8.GetByteCount(rawHot);
                 var doc = ParseHotMemory(rawHot);
@@ -1590,7 +1589,7 @@ public sealed partial class MarkdownMemoryStore
             {
                 foreach (var relPath in ListMarkdownRelativePaths(kind.FolderName))
                 {
-                    if (ReadRawFile(relPath) is not { } raw)
+                    if (ReadRawFileForMutation(relPath) is not { } raw)
                     {
                         continue;
                     }
@@ -1653,7 +1652,7 @@ public sealed partial class MarkdownMemoryStore
             }
 
             // 3. Compact vocabulary.md
-            if (ReadRawFile(VocabularyFileName) is { } rawVocab)
+            if (ReadRawFileForMutation(VocabularyFileName) is { } rawVocab)
             {
                 var beforeBytes = Encoding.UTF8.GetByteCount(rawVocab);
                 var terms = VocabularyHelper.Normalize(ParseVocabulary(rawVocab), MaxStoredVocabularyTerms);

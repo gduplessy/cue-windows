@@ -41,7 +41,26 @@ public sealed class SettingsStore : INotifyPropertyChanged
         ArgumentNullException.ThrowIfNull(storage);
         _storage = storage;
         _log = log;
-        if (storage.Read() is { } data)
+        byte[]? data = null;
+        var readFailed = false;
+        try
+        {
+            data = storage.Read();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Windows: survive a locked/unreadable settings file at startup without crashing or overwriting it on disk.
+            readFailed = true;
+            _log?.LogWarning(
+                "settings",
+                $"Failed to read persisted settings ({ex.Message}); falling back to defaults without overwriting disk.");
+        }
+
+        if (readFailed)
+        {
+            _settings = AppSettings.Default;
+        }
+        else if (data is not null)
         {
             try
             {
@@ -59,7 +78,17 @@ public sealed class SettingsStore : INotifyPropertyChanged
                 _log?.LogWarning(
                     "settings",
                     $"Corrupted settings JSON ({data.Length} bytes): {error.Message}. Backing up to {CorruptedBackupKey} and resetting to defaults.");
-                storage.WriteCorruptedBackup(data);
+                try
+                {
+                    storage.WriteCorruptedBackup(data);
+                }
+                catch (Exception backupError) when (backupError is IOException or UnauthorizedAccessException)
+                {
+                    // Windows: backup write failure must not abort recovery to defaults.
+                    _log?.LogWarning(
+                        "settings",
+                        $"Failed to write corrupted settings backup ({backupError.Message}); continuing reset to defaults.");
+                }
                 DidRecoverFromCorruption = true;
                 _settings = AppSettings.Default;
                 Save();

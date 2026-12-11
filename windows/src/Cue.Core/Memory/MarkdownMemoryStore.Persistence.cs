@@ -24,7 +24,11 @@ public sealed partial class MarkdownMemoryStore
         }
     }
 
-    private string? ReadRawFile(string relativePath)
+    private string? ReadRawFile(string relativePath) => ReadRawFile(relativePath, throwOnLockFailure: false);
+
+    private string? ReadRawFileForMutation(string relativePath) => ReadRawFile(relativePath, throwOnLockFailure: true);
+
+    private string? ReadRawFile(string relativePath, bool throwOnLockFailure)
     {
         string path;
         try
@@ -35,18 +39,63 @@ public sealed partial class MarkdownMemoryStore
         {
             return null;
         }
-        if (!File.Exists(path))
+        var bytes = ReadBytesWithRetry(path, throwOnLockFailure);
+        if (bytes is null)
         {
             return null;
         }
         try
         {
             // Swift: String(contentsOf:encoding: .utf8) returns nil for invalid UTF-8.
-            return StrictUtf8.GetString(File.ReadAllBytes(path));
+            return StrictUtf8.GetString(bytes);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DecoderFallbackException)
+        catch (DecoderFallbackException)
         {
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Windows: reads <paramref name="path"/> with <see cref="FileShare.ReadWrite"/> | <see cref="FileShare.Delete"/>
+    /// and retries transient sharing violations up to <see cref="WriteAttempts"/> times with the same backoff as
+    /// <see cref="WriteBytesAtomic"/>, so OneDrive or antivirus scanners do not cause false missing-file reads.
+    /// </summary>
+    internal static byte[]? ReadBytesWithRetry(string path, bool throwOnLockFailure)
+    {
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var buffer = new MemoryStream();
+                stream.CopyTo(buffer);
+                return buffer.ToArray();
+            }
+            catch (FileNotFoundException)
+            {
+                return null;
+            }
+            catch (DirectoryNotFoundException)
+            {
+                return null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt < WriteAttempts)
+                {
+                    Thread.Sleep(Math.Min(FirstRetryDelayMilliseconds << (attempt - 1), MaxRetryDelayMilliseconds));
+                    continue;
+                }
+                if (throwOnLockFailure)
+                {
+                    throw;
+                }
+                return null;
+            }
         }
     }
 
@@ -106,7 +155,7 @@ public sealed partial class MarkdownMemoryStore
         }
     }
 
-    private VaultMetadata? LoadMetadata()
+    private VaultMetadata? LoadMetadata(bool throwOnLockFailure = false)
     {
         string path;
         try
@@ -117,16 +166,17 @@ public sealed partial class MarkdownMemoryStore
         {
             return null;
         }
-        if (!File.Exists(path))
+        var bytes = ReadBytesWithRetry(path, throwOnLockFailure);
+        if (bytes is null)
         {
             return null;
         }
         try
         {
-            using var document = JsonDocument.Parse(File.ReadAllBytes(path));
+            using var document = JsonDocument.Parse(bytes);
             return DecodeVaultMetadata(document.RootElement);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        catch (JsonException)
         {
             return null;
         }
@@ -141,19 +191,22 @@ public sealed partial class MarkdownMemoryStore
     private List<string> ListMarkdownRelativePaths(string folder)
     {
         var dirPath = Path.Combine(_rootPath, folder);
-        string[] entries;
+        FileInfo[] files;
         try
         {
-            entries = Directory.GetFileSystemEntries(dirPath).Select(p => Path.GetFileName(p)).ToArray();
+            // Swift: .skipsHiddenFiles. Windows: dot-prefixed names and the Hidden attribute; matches ComputeEntityIndexSignature.
+            files = new DirectoryInfo(dirPath).GetFiles();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return [];
         }
-        return entries
-            .Where(e => e.EndsWith(".md", StringComparison.Ordinal) && !e.StartsWith('.'))
-            .Order(StringComparer.Ordinal)
-            .Select(e => $"{folder}/{e}")
+        return files
+            .Where(f => !f.Name.StartsWith('.')
+                && !f.Attributes.HasFlag(FileAttributes.Hidden)
+                && Path.GetExtension(f.Name).Equals(".md", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(f => f.Name, StringComparer.Ordinal)
+            .Select(f => $"{folder}/{f.Name}")
             .ToList();
     }
 
@@ -188,7 +241,7 @@ public sealed partial class MarkdownMemoryStore
         return string.Join("|", parts);
     }
 
-    private List<IndexedEntity> LoadAllIndexedEntities()
+    private List<IndexedEntity> LoadAllIndexedEntities(bool throwOnLockFailure = false)
     {
         var signature = ComputeEntityIndexSignature();
         if (_entityIndexCache is { } cached && cached.Signature == signature)
@@ -197,12 +250,15 @@ public sealed partial class MarkdownMemoryStore
         }
 
         var results = new List<IndexedEntity>();
+        var complete = true;
         foreach (var kind in MemoryEntityKind.AllCases)
         {
             foreach (var relPath in ListMarkdownRelativePaths(kind.FolderName))
             {
-                if (ReadRawFile(relPath) is not { } raw)
+                var raw = throwOnLockFailure ? ReadRawFileForMutation(relPath) : ReadRawFile(relPath);
+                if (raw is null)
                 {
+                    complete = false;
                     continue;
                 }
                 var (parsedFM, body) = ParseFrontmatter(raw);
@@ -217,7 +273,10 @@ public sealed partial class MarkdownMemoryStore
                 results.Add(new IndexedEntity(key, kind, relPath, fm, body, raw, vocab));
             }
         }
-        _entityIndexCache = new EntityIndexCache(signature, results);
+        if (complete)
+        {
+            _entityIndexCache = new EntityIndexCache(signature, results);
+        }
         return results;
     }
 

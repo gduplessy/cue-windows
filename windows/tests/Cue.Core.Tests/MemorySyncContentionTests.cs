@@ -64,6 +64,77 @@ public sealed class MemorySyncContentionTests : IDisposable
         Assert.Empty(Directory.GetFiles(_vault, "*.tmp", SearchOption.AllDirectories));
     }
 
+    [Fact]
+    public void ApplyPatchWaitsOutBriefExclusiveLockAndPreservesUserNotes()
+    {
+        var store = new MarkdownMemoryStore(_vault);
+        store.EnsureVaultInitialized("Alex", "Founder");
+        store.ApplyPatch(new MemoryPatch(entities: new[]
+        {
+            new MemoryEntityUpdate(
+                MemoryEntityKind.Org,
+                "Northwind Health",
+                facts: new[] { new MemoryFactUpdate("Initial fact from call 1", sourceSpeaker: "you") }),
+        }));
+
+        var entityPath = Path.Combine(_vault, "orgs", "northwind-health.md");
+        const string userNote = "Private user note that must survive transient read lock.";
+        File.AppendAllText(entityPath, userNote + "\n");
+
+        using (var hold = new FileHold(entityPath, TimeSpan.FromMilliseconds(300), FileShare.None))
+        {
+            Assert.True(hold.WaitUntilReady(TimeSpan.FromSeconds(5)));
+            store.ApplyPatch(new MemoryPatch(entities: new[]
+            {
+                new MemoryEntityUpdate(
+                    MemoryEntityKind.Org,
+                    "Northwind Health",
+                    facts: new[] { new MemoryFactUpdate("Second fact from call 2", sourceSpeaker: "you") }),
+            }));
+            Assert.True(hold.Stop());
+        }
+
+        var updated = File.ReadAllText(entityPath);
+        Assert.Contains("Initial fact from call 1", updated, StringComparison.Ordinal);
+        Assert.Contains("Second fact from call 2", updated, StringComparison.Ordinal);
+        Assert.Contains(userNote, updated, StringComparison.Ordinal);
+        Assert.Empty(Directory.GetFiles(_vault, "*.tmp", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public void ApplyPatchThrowsAndLeavesFileIntactWhenExclusiveLockExceedsRetryBudget()
+    {
+        var store = new MarkdownMemoryStore(_vault);
+        store.EnsureVaultInitialized("Alex", "Founder");
+        store.ApplyPatch(new MemoryPatch(entities: new[]
+        {
+            new MemoryEntityUpdate(
+                MemoryEntityKind.Org,
+                "Northwind Health",
+                facts: new[] { new MemoryFactUpdate("Initial fact from call 1", sourceSpeaker: "you") }),
+        }));
+
+        var entityPath = Path.Combine(_vault, "orgs", "northwind-health.md");
+        File.AppendAllText(entityPath, "Private user note that must never be wiped.\n");
+        var originalContent = File.ReadAllText(entityPath);
+
+        using (var hold = new FileHold(entityPath, TimeSpan.FromSeconds(10), FileShare.None))
+        {
+            Assert.True(hold.WaitUntilReady(TimeSpan.FromSeconds(5)));
+            Assert.Throws<IOException>(() => store.ApplyPatch(new MemoryPatch(entities: new[]
+            {
+                new MemoryEntityUpdate(
+                    MemoryEntityKind.Org,
+                    "Northwind Health",
+                    facts: new[] { new MemoryFactUpdate("Update that must fail closed", sourceSpeaker: "you") }),
+            })));
+            Assert.True(hold.Stop());
+        }
+
+        Assert.Equal(originalContent, File.ReadAllText(entityPath));
+        Assert.Empty(Directory.GetFiles(_vault, "*.tmp", SearchOption.AllDirectories));
+    }
+
     /// <summary>Holds a single file open on a dedicated thread so ThreadPool starvation cannot stretch the hold.</summary>
     private sealed class FileHold : IDisposable
     {
@@ -74,9 +145,9 @@ public sealed class MemorySyncContentionTests : IDisposable
         private bool _joined;
         private bool _disposed;
 
-        public FileHold(string path, TimeSpan duration)
+        public FileHold(string path, TimeSpan duration, FileShare share = FileShare.Read)
         {
-            var handle = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var handle = new FileStream(path, FileMode.Open, FileAccess.Read, share);
             _thread = new Thread(() =>
             {
                 try

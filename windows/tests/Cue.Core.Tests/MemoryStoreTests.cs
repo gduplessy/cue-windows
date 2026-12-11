@@ -1210,4 +1210,51 @@ public sealed class MemoryStoreTests : IDisposable
         var sharedB = MarkdownMemoryStore.Shared(dir + "/");
         Assert.Same(sharedA, sharedB);
     }
+
+    // MARK: - Windows-specific
+
+    [Fact(DisplayName = "Vault discovery includes uppercase .MD files while ignoring hidden files and directories named *.md")]
+    public void VaultDiscoveryHandlesUppercaseExtensionHiddenFilesAndDirectories()
+    {
+        var dir = MakeTempVaultDir();
+        var store = new MarkdownMemoryStore(dir);
+        store.EnsureVaultInitialized(userDisplayName: "Alex");
+
+        var orgsDir = Path.Combine(dir, "orgs");
+
+        // Uppercase .MD entity file must be discovered by stats and entity index
+        File.WriteAllText(
+            Path.Combine(orgsDir, "ACME-UPPER.MD"),
+            L("""
+            ---
+            name: Acme Upper
+            domains: [acmeupper.example]
+            call_count: 1
+            ---
+
+            # Acme Upper
+
+            ## Key Facts
+            - [2026-12-01] Uppercase extension note
+            """));
+
+        // Dotfile and FileAttributes.Hidden .md file must both be ignored
+        File.WriteAllText(Path.Combine(orgsDir, ".dot-hidden.md"), "# Dot Hidden\n");
+        var attrHiddenPath = Path.Combine(orgsDir, "attr-hidden.md");
+        File.WriteAllText(attrHiddenPath, "# Attr Hidden\n");
+        File.SetAttributes(attrHiddenPath, File.GetAttributes(attrHiddenPath) | FileAttributes.Hidden);
+
+        // Directory named fake.md must be ignored
+        Directory.CreateDirectory(Path.Combine(orgsDir, "fake.md"));
+
+        var stats = store.VaultStats();
+        Assert.Equal(1, stats.OrgsCount);
+
+        var matches = store.MatchEntitiesInText("We met with Acme Upper today.", excludingKeys: new HashSet<string>());
+        var match = Assert.Single(matches);
+        Assert.Equal("Acme Upper", match.Name);
+        Assert.Equal("orgs/ACME-UPPER.MD", match.RelativePath);
+
+        Assert.True(store.MatchEntitiesInText("We met with Attr Hidden and Dot Hidden today.", excludingKeys: new HashSet<string>()).IsEmpty);
+    }
 }

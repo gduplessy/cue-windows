@@ -30,6 +30,9 @@ public sealed class FileSettingsStorage : ISettingsStorage
 {
     public const string SettingsFileName = "settings.json";
     public const string CorruptedBackupFileName = "settings.corrupted-backup.json";
+    private const int IoAttempts = 6;
+    private const int FirstRetryDelayMilliseconds = 20;
+    private const int MaxRetryDelayMilliseconds = 200;
 
     public FileSettingsStorage(string directoryPath)
     {
@@ -48,7 +51,35 @@ public sealed class FileSettingsStorage : ISettingsStorage
     /// <summary>Storage in <c>%APPDATA%\Cue</c>.</summary>
     public static FileSettingsStorage CreateDefault() => new(Path.Combine(CuePaths.AppData(), "Cue"));
 
-    public byte[]? Read() => File.Exists(SettingsPath) ? File.ReadAllBytes(SettingsPath) : null;
+    public byte[]? Read()
+    {
+        if (!File.Exists(SettingsPath))
+        {
+            return null;
+        }
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                using var stream = new FileStream(SettingsPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var buffer = new MemoryStream();
+                stream.CopyTo(buffer);
+                return buffer.ToArray();
+            }
+            catch (FileNotFoundException)
+            {
+                return null;
+            }
+            catch (DirectoryNotFoundException)
+            {
+                return null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && attempt < IoAttempts)
+            {
+                Thread.Sleep(Math.Min(FirstRetryDelayMilliseconds << (attempt - 1), MaxRetryDelayMilliseconds));
+            }
+        }
+    }
 
     public void Write(byte[] data)
     {
@@ -75,13 +106,40 @@ public sealed class FileSettingsStorage : ISettingsStorage
                 stream.Write(data);
                 stream.Flush(flushToDisk: true);
             }
-            File.Move(tempPath, path, overwrite: true);
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    if (File.Exists(path))
+                    {
+                        File.Replace(tempPath, path, destinationBackupFileName: null, ignoreMetadataErrors: true);
+                    }
+                    else
+                    {
+                        File.Move(tempPath, path, overwrite: true);
+                    }
+                    return;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && attempt < IoAttempts)
+                {
+                    Thread.Sleep(Math.Min(FirstRetryDelayMilliseconds << (attempt - 1), MaxRetryDelayMilliseconds));
+                }
+            }
         }
         finally
         {
-            if (File.Exists(tempPath))
+            try
             {
-                File.Delete(tempPath);
+                if (File.Exists(tempPath))
+                {
+                    File.Delete(tempPath);
+                }
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
             }
         }
     }
