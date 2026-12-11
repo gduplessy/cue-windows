@@ -90,17 +90,7 @@ Status values: `TODO`, `IN PROGRESS`, `DONE`, `REPLACED`, `SKIPPED` (with reason
 
 ## Call detection: manual verification (plan 017)
 
-OPERATOR scenarios from plan 017; none run with a real meeting app. Not done: do not treat detection as verified for any app below.
-
-| # | Scenario | Result |
-|---|---|---|
-| 1 | Teams (new) call, camera off | not run |
-| 2 | Zoom call, camera on | not run |
-| 3 | Google Meet in Chrome | not run |
-| 4 | Google Meet in Edge | not run |
-| 5 | Slack huddle | not run |
-| 6 | Discord voice channel | not run |
-| 7 | YouTube in Chrome, no mic | not run |
-| 8 | Win+H dictation / Voice Access | not run |
-| 9 | Sound Recorder recording | not run |
-| 10 | Zoom waiting room, join, hang up | not run |
+The 10 manual call-detection and auto-end scenarios (Teams, Zoom, Google Meet in Chrome/Edge, Slack, Discord, YouTube
+negative, Win+H/Voice Access and Sound Recorder denylist negatives, and Zoom waiting room) have been consolidated into
+[QA/V1_CHECKLIST.md](QA/V1_CHECKLIST.md#d-call-detection--auto-end-scenarios) (Section D, items D1–D10). None have been
+run with a real meeting app yet; update their status in `windows/QA/V1_CHECKLIST.md`.

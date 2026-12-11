@@ -279,22 +279,9 @@ Run from `windows/` on 2026-12-07:
 
 ## Operator checklist
 
-Mark each PASS or FAIL here.
-
-1. **Check research quality** with the restricted agents (plan 026) in a real call, and decide which folders to list.
-2. **Speakers:** play remote speech; no "You" lines of the other party; `aec` log shows delay under 240 ms and positive
-   ERLE. Switch speakers and headphones mid-call. Leave a real device idle and confirm no text.
-3. **Devices:** sleep/wake, unplug/replug the headset, switch the default device, each during a session.
-4. **Meeting apps:** Zoom, Teams, Meet (Chrome, Edge), Slack, Discord, OBS, RDP, PowerPoint: detection, auto-end, and
-   Stealth per the "Plan 022 operator checks" table in `plans/README.md`. A visible HUD with readback `0x11` blocks
-   the release.
-5. **Live agents:** one real call with brief, research, Sync Recap, memory undo and compact; then quit from the tray and
-   confirm no `claude`/`node` processes.
-6. **Real-CLI soak:** `pwsh windows/QA/soak.ps1 -RealCli -HandleTypes` (3 hours of plan quota). It prints the plan 029 verdict (whole-run rule); on
-   FAIL, follow step 3 of that plan.
-7. **Recordings:** the speech real-call gate (`windows/spikes/SttSpike/FINDINGS.md`) and call-detection scenarios.
-8. **OneDrive:** memory vault in a synced folder, run several updates, open the files.
-9. **Google:** create the OAuth client (`windows/RELEASING.md`), sign in, check the meeting title, sign out; try real
-   Google and Outlook ICS addresses, including a moved recurring instance.
-10. **Signing and release:** Azure Trusted Signing, pin the signer, run the workflow, signed update and rollback, arm64.
-11. **macOS export:** compare one export byte for byte.
+Consolidated into [V1_CHECKLIST.md](V1_CHECKLIST.md) (sections A–G) — the single source of truth for v1.0 manual
+sign-off, paired with the helper script `windows/QA/run-qa.ps1`. All 11 operator checks previously tracked here
+(restricted-agent research quality, speakers/AEC/idle, sleep/wake & device hot-swap, meeting-app detection/auto-end/Stealth,
+live agents/Sync Recap/memory/tray quit, real-CLI soak, recordings, OneDrive vault, Google OAuth & real ICS feeds,
+Azure Trusted Signing/release/update/rollback/arm64, and macOS export byte-compare) are tracked there; update statuses
+in [V1_CHECKLIST.md](V1_CHECKLIST.md) directly.

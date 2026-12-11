@@ -48,7 +48,7 @@ before starting, honor its STOP conditions, and update your row when done.
 | 037 | Fix speech-pipeline bounds/disposal, Win32 callback safety, power-thread offload, and multi-exe ancestry | 8 | P2 | M | 032 | DONE (2026-12-10; bounded 300-chunk speech channel, atomic engine disposal, async power queue, `[UnmanagedCallersOnly]` guards, same-family ancestry + stackalloc, route-monitor filter) |
 | 038 | Fix WPF HUD, banner, Settings, shutdown, and Windows-parity bugs and expand `Cue.App` tests | 8 | P2 | M | 034 | DONE (2026-12-10; `StealthStatus.Clear`, in-place Auto-End/transcript/card updates, debounced Settings + probe cancel + HQ download UX, `"PC slept"`, Windows `PathRegex`, +20 App tests) |
 | 039 | Ship missing third-party notices, harden CI/Release workflows, fix soak scripts, and clean up docs/dead code | 8 | P2 | S | 030, 035 | DONE (2026-12-10; Skia/HarfBuzz/GLFW notices, SHA-pinned split-job release workflow + CI caching/arm64, soak/HandleTypes fixes, root `CLAUDE.md`, `CuePaths.ExpandTilde`, docs/ledger reconciled) |
-| 040 | Consolidate v1.0 operator QA checklists into one runbook and helper script | 8 | P2 | S | 032, 034, 038, 039 | IN PROGRESS (`plans/040-v1-operator-qa-runbook-and-script.md`) |
+| 040 | Consolidate v1.0 operator QA checklists into one runbook and helper script | 8 | P2 | S | 032, 034, 038, 039 | DONE (2026-12-10; 50 deduplicated checks in `windows/QA/V1_CHECKLIST.md` + `windows/QA/run-qa.ps1`) |
 | 041 | Spike: settle default ALL-CAPS transcript UX and STT model default before v1.0 | 8 | P2 | M | 040 | BLOCKED: waiting on 3 operator real-call recordings (`windows/spikes/SttSpike/FINDINGS.md`) |
 | 042 | Post-v1.0 spike: Microsoft Graph (Microsoft 365 / Outlook) calendar provider | 9 | P3 | M | 040 (post-v1.0) | DONE (2026-12-10; design spike report in `windows/QA/GRAPH_CALENDAR_SPIKE.md`, conditional GO deferred post-v1.0) |
 
@@ -60,33 +60,7 @@ Spikes 002–006 ran before plan 001, as standalone projects under `windows/spik
 
 ### Open operator checks (manual, on real hardware or accounts)
 
-The automated parts of every spike passed. These manual checks are still open. Each gates the plan named, not plan 001.
-
-| Spike | Check | Gates | Repro |
-|---|---|---|---|
-| 002 | Mic speech with speaker echo, default-output switch mid-run, Bluetooth A2DP→HFP switch, mic unplug, 30-minute run, mic privacy toggle | 015, 016 | `AudioCaptureSpike/FINDINGS.md` "Scenario matrix" rows 2–7 |
-| 003 | HUD hidden in Zoom, Teams, Meet (Chrome and Edge), Slack, Discord, OBS, RDP; stays above a PowerPoint slideshow | 022 | `StealthSpike/FINDINGS.md` "OPERATOR repro steps" R1–R4 |
-| 005 | WER and name recall on 3 real calls (≥5 min each) recorded with the spike 002 tool | 020 (default model choice) | `SttSpike/FINDINGS.md` "OPERATOR: real-call validation" |
-| 006 | Teams, Zoom, Meet (Chrome and Edge), Slack, Discord calls; dictation and Sound Recorder denylist; Zoom waiting room | 017 | `DetectionSpike/FINDINGS.md` "Scenarios" |
-### Plan 022 operator checks (production HUD)
-
-Run with Stealth ON, then OFF as a control. None of these has been run.
-
-| Check | Status |
-|---|---|
-| Win+Shift+S region snip over the HUD and a banner shows what is behind, no black box | UNVERIFIED |
-| Typing in another app continues while clicking the HUD body and header buttons; drag by the header | UNVERIFIED |
-| HUD and banners absent from Alt+Tab and the taskbar | UNVERIFIED |
-| Ask box: click, type, Enter; the previous app is foreground again; Escape does the same | UNVERIFIED |
-| Zoom whole-screen share, each capture mode (R1) | UNVERIFIED |
-| Teams (new) screen share (R1) | UNVERIFIED |
-| Google Meet in Chrome and in Edge, entire screen (R1) | UNVERIFIED |
-| Slack huddle and Discord Go Live (R1) | UNVERIFIED |
-| OBS Display Capture, WGC and DXGI methods (R2) | UNVERIFIED |
-| RDP: HUD inside the session, and on the console seen from the client (R3) | UNVERIFIED |
-| PowerPoint slideshow: HUD stays above, clicking it keeps slideshow keyboard focus (R4) | UNVERIFIED |
-| Monitor unplug and DPI change move the HUD back on screen | UNVERIFIED |
-| Real call: detected banner, auto-end banner with HUD hidden, notes-saved banner, headset hands-free hint, meeting title in the header | UNVERIFIED |
+All open manual checks from spikes 002/003/005/006, plan 015, plan 017, plan 022 (production HUD & per-app Stealth matrix), plan 023 (Google/ICS), plan 024 (signing/release), and plan 025 are now consolidated into a single ordered runbook: **[`windows/QA/V1_CHECKLIST.md`](../windows/QA/V1_CHECKLIST.md)** (with helper script `windows/QA/run-qa.ps1`). Track PASS/FAIL/BLOCKED status there.
 
 ## Milestones (what you can see working after each group)
 
