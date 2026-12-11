@@ -4,6 +4,7 @@
 // await resumes on the UI context, matching the suspension points of the Swift actor calls.
 using Cue.Core.Memory;
 using Cue.Core.Models;
+using Cue.Core.Platform;
 
 namespace Cue.Core.Agents.Orchestrator;
 
@@ -58,7 +59,8 @@ public sealed partial class CallOrchestrator
         }
         var targetReportID = LastReport?.Id;
         var expectedGeneration = _sessionGeneration;
-        var store = MakeMemoryStore(_settingsStore.Settings);
+        var currentSettings = _settingsStore.Settings;
+        var store = MakeMemoryStore(currentSettings);
         try
         {
             await Task.Run(() => { store.UndoLastUpdate(); });
@@ -90,7 +92,7 @@ public sealed partial class CallOrchestrator
         {
             if (_sessionGeneration == expectedGeneration)
             {
-                ErrorMessage = $"Failed to undo memory update: {error.Message}";
+                ErrorMessage = $"Failed to undo memory update: {StorageErrorFormatter.DescribeWriteFailure(currentSettings.MemoryDirectory, error)}";
             }
         }
     }
@@ -112,9 +114,10 @@ public sealed partial class CallOrchestrator
         }
         IsCompactingMemory = true;
         var expectedGeneration = _sessionGeneration;
+        var currentSettings = _settingsStore.Settings;
         try
         {
-            var store = MakeMemoryStore(_settingsStore.Settings);
+            var store = MakeMemoryStore(currentSettings);
             var result = await Task.Run(() => store.CompactDeterministic());
             if (_sessionGeneration != expectedGeneration)
             {
@@ -153,7 +156,7 @@ public sealed partial class CallOrchestrator
         {
             if (_sessionGeneration == expectedGeneration)
             {
-                ErrorMessage = $"Memory compaction failed: {error.Message}";
+                ErrorMessage = $"Memory compaction failed: {StorageErrorFormatter.DescribeWriteFailure(currentSettings.MemoryDirectory, error)}";
             }
             return null;
         }
@@ -729,7 +732,7 @@ public sealed partial class CallOrchestrator
                 return;
             }
             _log.Warn("memory", $"Failed to apply memory patch: {error.Message}");
-            LastMemoryStatusMessage = $"Memory update failed: {error.Message}";
+            LastMemoryStatusMessage = $"Memory update failed: {StorageErrorFormatter.DescribeWriteFailure(currentSettings.MemoryDirectory, error)}";
         }
     }
 

@@ -302,6 +302,9 @@
                   <DataTrigger Binding="{Binding Fix}" Value="DownloadHighAccuracyModel">
                     <Setter TargetName="Fix" Property="Content" Value="Download" />
                   </DataTrigger>
+                  <DataTrigger Binding="{Binding Fix}" Value="UseDefaultFolders">
+                    <Setter TargetName="Fix" Property="Content" Value="Use default folder" />
+                  </DataTrigger>
                 </DataTemplate.Triggers>
               </DataTemplate>
             </ItemsControl.ItemTemplate>

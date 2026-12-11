@@ -18,6 +18,7 @@ using Cue.Core.Agents.Orchestrator;
 using Cue.Core.Logging;
 using Cue.Core.Memory;
 using Cue.Core.Models;
+using Cue.Core.Platform;
 using Cue.Platform.Windows.Hotkeys;
 using Cue.Platform.Windows.Security;
 using Cue.Platform.Windows.Startup;
@@ -176,7 +177,15 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         set => UpdateDebounced(nameof(UserContext), s => s with { UserContext = value }, nameof(UserContext));
     }
 
-    public string ExportDirectory { get => S.ExportDirectory; set => Update(s => s with { ExportDirectory = value }, nameof(ExportDirectory)); }
+    public string ExportDirectory
+    {
+        get => S.ExportDirectory;
+        set
+        {
+            Update(s => s with { ExportDirectory = value }, nameof(ExportDirectory));
+            RefreshLocalReadiness();
+        }
+    }
 
     // MARK: - Memory
 
@@ -190,6 +199,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             {
                 _ = RefreshMemoryStatsAsync();
             }
+            RefreshLocalReadiness();
         }
     }
 
@@ -203,6 +213,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             Update(s => s with { MemoryDirectory = value }, nameof(MemoryDirectory));
             MemoryMessage = "";
             _ = RefreshMemoryStatsAsync();
+            RefreshLocalReadiness();
         }
     }
 
@@ -532,8 +543,38 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             case ReadinessFix.ConnectCalendar:
                 await Account.ConnectCalendarCommand.ExecuteAsync(null);
                 break;
+            case ReadinessFix.UseDefaultFolders:
+                await UseDefaultFoldersAsync();
+                break;
             default:
                 break;
+        }
+    }
+
+    private async Task UseDefaultFoldersAsync()
+    {
+        FlushPendingEdits();
+        var current = _store.Settings;
+        var resetExport = string.IsNullOrWhiteSpace(current.ExportDirectory)
+            || !_readiness.FolderProbe(current.ExportDirectory).IsWritable;
+        var resetMemory = current.MemoryEnabled
+            && (string.IsNullOrWhiteSpace(current.MemoryDirectory)
+                || !_readiness.FolderProbe(current.MemoryDirectory).IsWritable);
+
+        if (resetExport || resetMemory)
+        {
+            Update(s => s with
+            {
+                ExportDirectory = resetExport ? AppSettings.DefaultExportDirectory : s.ExportDirectory,
+                MemoryDirectory = resetMemory ? AppSettings.DefaultMemoryDirectory : s.MemoryDirectory,
+            });
+        }
+
+        RefreshLocalReadiness();
+        if (resetMemory)
+        {
+            MemoryMessage = "";
+            await RefreshMemoryStatsAsync();
         }
     }
 
@@ -582,7 +623,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         catch (Exception error)
 #pragma warning restore CA1031
         {
-            MemoryMessage = $"Could not open MEMORY.md: {error.Message}";
+            MemoryMessage = $"Could not open MEMORY.md: {StorageErrorFormatter.DescribeWriteFailure(settings.MemoryDirectory, error)}";
         }
     }
 
@@ -789,6 +830,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             ReadinessFix.DownloadHighAccuracyModel));
         ReplaceRow(BuildCalendarRow());
         ReplaceRow(BuildToolAccessRow());
+        ReplaceRow(ReadinessService.BuildFoldersRow(S, _readiness.FolderProbe));
     }
 
     private void ReplaceRow(ReadinessRow updated)

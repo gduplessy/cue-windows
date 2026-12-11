@@ -712,7 +712,17 @@ public partial record struct AppSettings
     public const string DefaultPostCallSyncPrompt =
         "Review the saved call summary and transcript file below. Using any personal notes, CRM, or knowledge-base skills installed in your environment, record this call and its action items cleanly (avoiding duplicates). Report concisely what was saved.";
 
-    public static string DefaultMemoryDirectory => Path.Combine(CuePaths.Documents(), "Cue Calls", "Memory");
+    // Windows: %USERPROFILE%\Documents is often protected by Windows Defender Controlled Folder Access
+    // and OneDrive Known Folder Move, so default call reports and memory to %LOCALAPPDATA%\Cue.
+    public static string DefaultExportDirectory => Path.Combine(CuePaths.LocalAppData(), "Cue", "Calls");
+
+    // Windows: defaults alongside call reports under %LOCALAPPDATA%\Cue instead of Documents\Cue Calls\Memory.
+    public static string DefaultMemoryDirectory => Path.Combine(CuePaths.LocalAppData(), "Cue", "Memory");
+
+    // Windows: previous default folders under Documents, used by one-time startup migration.
+    public static string LegacyDocumentsExportDirectory => Path.Combine(CuePaths.Documents(), "Cue Calls");
+
+    public static string LegacyDocumentsMemoryDirectory => Path.Combine(CuePaths.Documents(), "Cue Calls", "Memory");
 
     public static AppSettings Default
     {
@@ -739,7 +749,7 @@ public partial record struct AppSettings
                 coachIntervalSeconds: 3,
                 preemptIntervalSeconds: 45,
                 maxConcurrentWorkers: 3,
-                exportDirectory: Path.Combine(CuePaths.Documents(), "Cue Calls"),
+                exportDirectory: DefaultExportDirectory,
                 workingDirectory: home,
                 userDisplayName: firstName,
                 userContext: "",
@@ -748,7 +758,7 @@ public partial record struct AppSettings
                 customVocabulary: "",
                 memoryEnabled: true,
                 autoUpdateMemory: true,
-                memoryDirectory: Path.Combine(CuePaths.Documents(), "Cue Calls", "Memory"),
+                memoryDirectory: DefaultMemoryDirectory,
                 memoryCompactionIntervalCalls: 10,
                 settingsVersion: CurrentSettingsVersion);
         }

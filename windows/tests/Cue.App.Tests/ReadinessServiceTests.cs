@@ -1,3 +1,4 @@
+using System.IO;
 using Cue.App.Readiness;
 using Cue.Core.Accounts;
 using Cue.Core.Agents;
@@ -15,6 +16,7 @@ public sealed class ReadinessServiceTests
     private ModelState _models = ModelState.Ready;
     private CalendarSetup _calendar = new(true, AccountState.SignedOut, false, false);
     private ToolAccessPolicy _toolAccess = ToolAccessPolicy.Locked;
+    private Func<string, FolderWriteCheck> _folderProbe = _ => FolderWriteCheck.Writable;
 
     [Fact]
     public async Task MissingClaudeShowsNotFoundWithAHintThenRecovers()
@@ -119,6 +121,81 @@ public sealed class ReadinessServiceTests
         Assert.Equal((ReadinessStatus.Optional, "Shell commands allowed"), (shell.Status, shell.Summary));
     }
 
+    [Fact]
+    public void BuildFoldersRowReportsReadyWhenWritableAndNeedsAttentionWhenBlocked()
+    {
+        var settings = AppSettings.Default with
+        {
+            ExportDirectory = @"C:\Users\alice\Documents\Cue Calls",
+            MemoryDirectory = @"C:\Users\alice\Documents\Cue Calls\Memory",
+            MemoryEnabled = true,
+        };
+
+        var ready = ReadinessService.BuildFoldersRow(settings, _ => FolderWriteCheck.Writable);
+        Assert.Equal((ReadinessService.FoldersRow, ReadinessStatus.Ready, "Writable", ReadinessFix.None), (ready.Id, ready.Status, ready.Summary, ready.Fix));
+
+        var blocked = ReadinessService.BuildFoldersRow(
+            settings,
+            path => path.Contains("Documents", StringComparison.OrdinalIgnoreCase)
+                ? new FolderWriteCheck(IsWritable: false, BlockedBySecurity: true, ErrorDetail: "Blocked by Windows Controlled Folder Access.")
+                : FolderWriteCheck.Writable);
+        Assert.Equal(
+            (ReadinessService.FoldersRow, ReadinessStatus.NeedsAttention, "Blocked", ReadinessFix.UseDefaultFolders),
+            (blocked.Id, blocked.Status, blocked.Summary, blocked.Fix));
+        Assert.Contains(settings.ExportDirectory, blocked.Hint, StringComparison.Ordinal);
+        Assert.Contains("Controlled Folder Access", blocked.Hint, StringComparison.Ordinal);
+
+        // When memory is disabled, a blocked memory path alone does not fail readiness.
+        var memoryOnlyBlocked = settings with
+        {
+            ExportDirectory = @"C:\Users\alice\AppData\Local\Cue\Calls",
+            MemoryEnabled = false,
+        };
+        var readyWithoutMemory = ReadinessService.BuildFoldersRow(
+            memoryOnlyBlocked,
+            path => path.Contains("Documents", StringComparison.OrdinalIgnoreCase)
+                ? new FolderWriteCheck(IsWritable: false, BlockedBySecurity: true, ErrorDetail: "Blocked")
+                : FolderWriteCheck.Writable);
+        Assert.Equal(ReadinessStatus.Ready, readyWithoutMemory.Status);
+    }
+
+    [Fact]
+    public async Task EvaluateAsyncIncludesFoldersRowFromInjectedProbe()
+    {
+        _folderProbe = _ => new FolderWriteCheck(IsWritable: false, BlockedBySecurity: true, ErrorDetail: "Blocked by security.");
+        var settings = AppSettings.Default with
+        {
+            ExportDirectory = @"C:\Protected\Cue Calls",
+            MemoryDirectory = @"C:\Protected\Cue Calls\Memory",
+            MemoryEnabled = true,
+        };
+
+        var row = await Row(ReadinessService.FoldersRow, settings);
+        Assert.Equal((ReadinessStatus.NeedsAttention, "Blocked", ReadinessFix.UseDefaultFolders), (row.Status, row.Summary, row.Fix));
+    }
+
+    [Fact]
+    public void ProbeFolderWritableChecksNearestExistingAncestorWithoutCreatingMissingChild()
+    {
+        var root = Directory.CreateTempSubdirectory("cue-probe-").FullName;
+        try
+        {
+            var missingChild = Path.Combine(root, "Calls", "Nested");
+            var result = ReadinessService.ProbeFolderWritable(missingChild);
+
+            Assert.True(result.IsWritable);
+            Assert.False(Directory.Exists(Path.Combine(root, "Calls")));
+            Assert.Empty(Directory.GetFiles(root, ".cue-probe-*.tmp"));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
     private async Task<ReadinessRow> Row(
         string id,
         AppSettings? settings = null,
@@ -131,7 +208,8 @@ public sealed class ReadinessServiceTests
             _ => new ModelStatus(_models),
             () => _authFailed,
             () => _calendar,
-            () => _toolAccess);
+            () => _toolAccess,
+            _folderProbe);
         var rows = await service.EvaluateAsync(settings ?? new AppSettings(), mode);
         return rows.Single(r => r.Id == id);
     }

@@ -64,7 +64,7 @@ Per-plan detail, including every open check, is in [plans/README.md](plans/READM
 - **Layered agent pipeline.** A pre-call brief, a warm fast coach that stays quiet unless it has something useful, parallel research workers, and a "likely next questions" strategist.
 - **Call detection.** Notices when a meeting app starts using your microphone and audio, ignores dictation tools, and offers to start. It can end and save the session when the call goes quiet or the app closes.
 - **Memory across calls.** A local Markdown vault of people, organizations, topics, commitments and vocabulary, with extra guards against Windows path tricks.
-- **Markdown call reports** saved to your Documents folder.
+- **Markdown call reports** saved locally (`%LOCALAPPDATA%\Cue\Calls` by default, configurable in Settings).
 - **Stealth mode.** The HUD and banners use `WDA_EXCLUDEFROMCAPTURE`, and the header shows whether Windows accepted it. An automated test found them hidden from two Windows capture APIs; Zoom, Teams, Meet, Slack, Discord and OBS are **not yet tested**, so check your own meeting app before relying on it. The Settings window and tray menu remain visible to others.
 - **Rich cards and safe links.** Metrics, charts, tables, quotes and checklists. Link chips open web and mail links, show local files in Explorer without running them, and copy anything else.
 
@@ -144,10 +144,12 @@ You can change these in Settings.
 
 | What | Location |
 | --- | --- |
-| Call reports | `Documents\Cue Calls` |
-| Memory vault | `Documents\Cue Calls\Memory` |
+| Call reports | `%LOCALAPPDATA%\Cue\Calls` |
+| Memory vault | `%LOCALAPPDATA%\Cue\Memory` |
 | Settings | `%APPDATA%\Cue` |
 | Logs and speech models | `%LOCALAPPDATA%\Cue` |
+
+Call reports and memory default to `%LOCALAPPDATA%\Cue` so Windows Defender Controlled Folder Access does not block writes. You can choose another folder (including `Documents`) in **Settings**.
 
 ## Permissions
 

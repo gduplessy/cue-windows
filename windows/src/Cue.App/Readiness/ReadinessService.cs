@@ -1,9 +1,12 @@
 // Windows System Readiness (plan 021), the counterpart of the readiness pills in macos/Sources/CueApp/SettingsView.swift.
 // Never reads credentials: the CLI checks are `--version` and flag probes that stop before authentication.
 
+using System.IO;
+using System.Security;
 using Cue.Core.Accounts;
 using Cue.Core.Agents;
 using Cue.Core.Models;
+using Cue.Core.Platform;
 using Cue.Speech;
 using Cue.Speech.Models;
 
@@ -30,6 +33,13 @@ public enum ReadinessFix
     SignInGoogle,
     ReconnectGoogle,
     ConnectCalendar,
+    UseDefaultFolders,
+}
+
+/// <summary>Result of testing whether Cue can create files in a configured folder.</summary>
+public sealed record FolderWriteCheck(bool IsWritable, bool BlockedBySecurity = false, string? ErrorDetail = null)
+{
+    public static FolderWriteCheck Writable { get; } = new(IsWritable: true);
 }
 
 /// <summary>What the calendar row is computed from.</summary>
@@ -50,7 +60,8 @@ public sealed class ReadinessService(
     Func<string, ModelStatus> modelStatus,
     Func<bool> claudeAuthFailed,
     Func<CalendarSetup> calendarSetup,
-    Func<ToolAccessPolicy> toolAccess)
+    Func<ToolAccessPolicy> toolAccess,
+    Func<string, FolderWriteCheck>? folderProbe = null)
 {
     public const string ClaudeRow = "claude";
     public const string CodexRow = "codex";
@@ -60,6 +71,9 @@ public sealed class ReadinessService(
     public const string HighAccuracyRow = "speech-high-accuracy";
     public const string CalendarRow = "calendar";
     public const string ToolAccessRow = "tool-access";
+    public const string FoldersRow = "folders";
+
+    internal Func<string, FolderWriteCheck> FolderProbe => folderProbe ?? ProbeFolderWritable;
 
     public async Task<IReadOnlyList<ReadinessRow>> EvaluateAsync(
         AppSettings settings,
@@ -89,7 +103,175 @@ public sealed class ReadinessService(
                 ReadinessFix.DownloadHighAccuracyModel),
             Calendar(settings.UseAppleCalendar, calendarSetup()),
             ToolAccess(toolAccess()),
+            BuildFoldersRow(settings, FolderProbe),
         ];
+    }
+
+    public static ReadinessRow BuildFoldersRow(AppSettings settings, Func<string, FolderWriteCheck>? probe = null)
+    {
+        const string Title = "Call reports and memory folders";
+        var check = probe ?? ProbeFolderWritable;
+
+        var exportConfigured = settings.ExportDirectory;
+        var exportCheck = string.IsNullOrWhiteSpace(exportConfigured)
+            ? FolderWriteCheck.Writable
+            : check(exportConfigured);
+
+        var checkMemory = settings.MemoryEnabled && !string.IsNullOrWhiteSpace(settings.MemoryDirectory);
+        FolderWriteCheck memoryCheck;
+        if (!checkMemory)
+        {
+            memoryCheck = FolderWriteCheck.Writable;
+        }
+        else if (string.Equals(settings.MemoryDirectory, exportConfigured, StringComparison.OrdinalIgnoreCase))
+        {
+            memoryCheck = exportCheck;
+        }
+        else
+        {
+            memoryCheck = check(settings.MemoryDirectory);
+        }
+
+        if (exportCheck.IsWritable && memoryCheck.IsWritable)
+        {
+            var exportDisplay = string.IsNullOrWhiteSpace(exportConfigured)
+                ? AppSettings.DefaultExportDirectory
+                : exportConfigured;
+            var memoryDisplay = string.IsNullOrWhiteSpace(settings.MemoryDirectory)
+                ? AppSettings.DefaultMemoryDirectory
+                : settings.MemoryDirectory;
+            var hint = settings.MemoryEnabled
+                ? $"Call reports: {exportDisplay}. Memory: {memoryDisplay}."
+                : $"Call reports: {exportDisplay}.";
+            return new ReadinessRow(FoldersRow, Title, ReadinessStatus.Ready, "Writable", hint);
+        }
+
+        var blockedBySecurity = exportCheck.BlockedBySecurity || memoryCheck.BlockedBySecurity;
+        var summary = blockedBySecurity ? "Blocked" : "Not writable";
+        var detail = (blockedBySecurity && !exportCheck.BlockedBySecurity ? memoryCheck.ErrorDetail : null)
+            ?? (!exportCheck.IsWritable ? exportCheck.ErrorDetail : memoryCheck.ErrorDetail);
+        var detailSuffix = string.IsNullOrWhiteSpace(detail) ? "" : " " + detail;
+
+        string locationHint;
+        if (!exportCheck.IsWritable && !memoryCheck.IsWritable)
+        {
+            locationHint = $"Cannot write to call reports ({exportConfigured}) or memory ({settings.MemoryDirectory}).{detailSuffix}";
+        }
+        else if (!exportCheck.IsWritable)
+        {
+            locationHint = $"Cannot write to call reports ({exportConfigured}).{detailSuffix}";
+        }
+        else
+        {
+            locationHint = $"Cannot write to memory ({settings.MemoryDirectory}).{detailSuffix}";
+        }
+
+        return new ReadinessRow(
+            FoldersRow,
+            Title,
+            ReadinessStatus.NeedsAttention,
+            summary,
+            locationHint,
+            ReadinessFix.UseDefaultFolders);
+    }
+
+    public static FolderWriteCheck ProbeFolderWritable(string? configuredPath)
+    {
+        if (string.IsNullOrWhiteSpace(configuredPath))
+        {
+            return FolderWriteCheck.Writable;
+        }
+
+        string fullPath;
+        try
+        {
+            fullPath = Path.GetFullPath(CuePaths.ExpandTilde(configuredPath.Trim()));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or SecurityException)
+        {
+            return new FolderWriteCheck(IsWritable: false, BlockedBySecurity: false, ErrorDetail: ex.Message);
+        }
+
+        if (File.Exists(fullPath))
+        {
+            return new FolderWriteCheck(
+                IsWritable: false,
+                BlockedBySecurity: false,
+                ErrorDetail: $"\"{fullPath}\" is a file, not a folder.");
+        }
+
+        // Walk up to the nearest existing ancestor so passive readiness checks never create empty
+        // folders on disk while still exercising real ACLs and Defender Controlled Folder Access.
+        var probeDir = FindNearestExistingDirectory(fullPath);
+        if (probeDir is null)
+        {
+            return new FolderWriteCheck(
+                IsWritable: false,
+                BlockedBySecurity: false,
+                ErrorDetail: $"Drive or folder \"{fullPath}\" is not available.");
+        }
+
+        var probePath = Path.Combine(probeDir, $".cue-probe-{Guid.NewGuid().ToString("N")}.tmp");
+        try
+        {
+            using (new FileStream(
+                probePath,
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.None,
+                1,
+                FileOptions.DeleteOnClose))
+            {
+            }
+
+            return FolderWriteCheck.Writable;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException || (ex is FileNotFoundException && Directory.Exists(probeDir)))
+        {
+            return new FolderWriteCheck(
+                IsWritable: false,
+                BlockedBySecurity: true,
+                ErrorDetail: "Blocked by Windows Controlled Folder Access or folder permissions. Switch to the default local folder or allow Cue in Windows Security.");
+        }
+        catch (IOException ex)
+        {
+            return new FolderWriteCheck(IsWritable: false, BlockedBySecurity: false, ErrorDetail: ex.Message);
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(probePath))
+                {
+                    File.Delete(probePath);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+    }
+
+    private static string? FindNearestExistingDirectory(string fullPath)
+    {
+        var candidate = Path.TrimEndingDirectorySeparator(fullPath);
+        while (!string.IsNullOrEmpty(candidate))
+        {
+            if (Directory.Exists(candidate))
+            {
+                return candidate;
+            }
+
+            var parent = Path.GetDirectoryName(candidate);
+            if (string.IsNullOrEmpty(parent) || string.Equals(parent, candidate, StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            candidate = parent;
+        }
+
+        return null;
     }
 
     private static ReadinessRow ToolAccess(ToolAccessPolicy policy)

@@ -6,6 +6,7 @@ using System.Text.Json;
 using Cue.Core.Agents;
 using Cue.Core.Logging;
 using Cue.Core.Models;
+using Cue.Core.Platform;
 using Cue.Platform.Windows.Hotkeys;
 using Cue.Speech;
 
@@ -28,6 +29,9 @@ public sealed record WindowsSettings
 
     /// <summary>Set once the user has answered the first-run "Start with Windows" question.</summary>
     public bool FirstRunCompleted { get; init; }
+
+    /// <summary>Set once the one-time migration away from protected Documents folders has run.</summary>
+    public bool MigratedLegacyDocumentsFolders { get; init; }
 
     /// <summary>Folders the brief and research agents may read, one per line (plan 026). Empty means none.</summary>
     public string AgentFolders { get; init; } = "";
@@ -129,6 +133,102 @@ public sealed class WindowsSettingsStore
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             _log?.Error("settings", $"Failed to persist {FileName}: {error.Message}");
+        }
+    }
+}
+
+/// <summary>
+/// One-time startup migration away from legacy <c>Documents\Cue Calls</c> defaults (often blocked by
+/// Windows Defender Controlled Folder Access) when the legacy folder does not exist or is empty.
+/// </summary>
+internal static class LegacyFolderMigration
+{
+    public static bool MigrateIfNeeded(
+        SettingsStore settings,
+        WindowsSettingsStore windows,
+        CueLogger? log = null,
+        string? legacyExportDirectory = null,
+        string? legacyMemoryDirectory = null,
+        string? defaultExportDirectory = null,
+        string? defaultMemoryDirectory = null)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(windows);
+
+        if (windows.Current.MigratedLegacyDocumentsFolders)
+        {
+            return false;
+        }
+
+        var current = settings.Settings;
+        var updated = current;
+        var legacyExport = legacyExportDirectory ?? AppSettings.LegacyDocumentsExportDirectory;
+        var legacyMemory = legacyMemoryDirectory ?? AppSettings.LegacyDocumentsMemoryDirectory;
+        var defaultExport = defaultExportDirectory ?? AppSettings.DefaultExportDirectory;
+        var defaultMemory = defaultMemoryDirectory ?? AppSettings.DefaultMemoryDirectory;
+
+        if (PathsMatch(current.ExportDirectory, legacyExport) && IsMissingOrEmpty(legacyExport))
+        {
+            updated = updated with { ExportDirectory = defaultExport };
+        }
+
+        if (PathsMatch(current.MemoryDirectory, legacyMemory) && IsMissingOrEmpty(legacyMemory))
+        {
+            updated = updated with { MemoryDirectory = defaultMemory };
+        }
+
+        var migrated = updated != current;
+        if (migrated)
+        {
+            settings.Settings = updated;
+            log?.Info(
+                "settings",
+                $"Migrated legacy Documents folders to local app data (export='{updated.ExportDirectory}', memory='{updated.MemoryDirectory}').");
+        }
+
+        windows.Update(w => w with { MigratedLegacyDocumentsFolders = true });
+        return migrated;
+    }
+
+    private static bool PathsMatch(string? configuredPath, string legacyPath)
+    {
+        if (string.IsNullOrWhiteSpace(configuredPath))
+        {
+            return false;
+        }
+
+        try
+        {
+            var normalizedConfigured = NormalizeDirectoryPath(CuePaths.ExpandTilde(configuredPath.Trim()));
+            var normalizedLegacy = NormalizeDirectoryPath(legacyPath);
+            return string.Equals(normalizedConfigured, normalizedLegacy, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+    }
+
+    private static string NormalizeDirectoryPath(string path) =>
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+
+    private static bool IsMissingOrEmpty(string path)
+    {
+        try
+        {
+            var fullPath = Path.GetFullPath(path);
+            if (!Directory.Exists(fullPath))
+            {
+                return true;
+            }
+
+            using var entries = Directory.EnumerateFileSystemEntries(fullPath).GetEnumerator();
+            return !entries.MoveNext();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // If inspecting the legacy folder fails, leave it untouched so nothing is ever lost.
+            return false;
         }
     }
 }

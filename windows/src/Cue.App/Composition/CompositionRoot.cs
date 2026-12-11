@@ -38,8 +38,13 @@ public static class CompositionRoot
         ArgumentNullException.ThrowIfNull(log);
 
         services.AddSingleton(log);
-        services.AddSingleton(_ => new SettingsStore(FileSettingsStorage.CreateDefault(), log));
         services.AddSingleton(_ => WindowsSettingsStore.CreateDefault(log));
+        services.AddSingleton(p =>
+        {
+            var settings = new SettingsStore(FileSettingsStorage.CreateDefault(), log);
+            LegacyFolderMigration.MigrateIfNeeded(settings, p.GetRequiredService<WindowsSettingsStore>(), log);
+            return settings;
+        });
         services.AddSingleton(_ => new StartupRegistration(Environment.ProcessPath!));
 
         services.AddSingleton<IProcessLauncher>(_ => new JobObjectProcessLauncher());

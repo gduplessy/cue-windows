@@ -141,7 +141,136 @@ public sealed class SettingsViewModelTests : IDisposable
         Assert.Equal("Shell commands allowed", fixture.ViewModel.Readiness.Single(r => r.Id == ReadinessService.ToolAccessRow).Summary);
     }
 
-    private Fixture CreateFixture()
+    [Fact]
+    public async Task FixUseDefaultFoldersResetsBlockedPathsAndPreservesWritableCustomPath()
+    {
+        var protectedRoot = Path.Combine(_sandbox.Root, "protected-docs");
+        var blockedExport = Path.Combine(protectedRoot, "Cue Calls");
+        var blockedMemory = Path.Combine(protectedRoot, "Cue Calls", "Memory");
+        var customWritableMemory = Path.Combine(_sandbox.Root, "custom-memory");
+
+        using var fixture = CreateFixture(folderProbe: path =>
+            path.StartsWith(protectedRoot, StringComparison.OrdinalIgnoreCase)
+                ? new FolderWriteCheck(IsWritable: false, BlockedBySecurity: true, ErrorDetail: "Blocked by Windows Controlled Folder Access.")
+                : FolderWriteCheck.Writable);
+
+        fixture.Store.Settings = fixture.Store.Settings with
+        {
+            ExportDirectory = blockedExport,
+            MemoryDirectory = blockedMemory,
+            MemoryEnabled = true,
+        };
+
+        await fixture.ViewModel.RefreshReadinessAsync();
+        var blockedRow = fixture.ViewModel.Readiness.Single(r => r.Id == ReadinessService.FoldersRow);
+        Assert.Equal((ReadinessStatus.NeedsAttention, ReadinessFix.UseDefaultFolders), (blockedRow.Status, blockedRow.Fix));
+
+        await fixture.ViewModel.FixAsync(blockedRow);
+
+        Assert.Equal(AppSettings.DefaultExportDirectory, fixture.Store.Settings.ExportDirectory);
+        Assert.Equal(AppSettings.DefaultMemoryDirectory, fixture.Store.Settings.MemoryDirectory);
+        Assert.Equal(ReadinessStatus.Ready, fixture.ViewModel.Readiness.Single(r => r.Id == ReadinessService.FoldersRow).Status);
+
+        // When only ExportDirectory is blocked, FixAsync resets ExportDirectory and leaves a writable custom MemoryDirectory alone.
+        fixture.ViewModel.ExportDirectory = blockedExport;
+        fixture.ViewModel.MemoryDirectory = customWritableMemory;
+        var exportBlockedRow = fixture.ViewModel.Readiness.Single(r => r.Id == ReadinessService.FoldersRow);
+        Assert.Equal(ReadinessStatus.NeedsAttention, exportBlockedRow.Status);
+
+        await fixture.ViewModel.FixAsync(exportBlockedRow);
+
+        Assert.Equal(AppSettings.DefaultExportDirectory, fixture.Store.Settings.ExportDirectory);
+        Assert.Equal(customWritableMemory, fixture.Store.Settings.MemoryDirectory);
+        Assert.Equal(ReadinessStatus.Ready, fixture.ViewModel.Readiness.Single(r => r.Id == ReadinessService.FoldersRow).Status);
+    }
+
+    [Fact]
+    public void LegacyFolderMigrationMigratesMissingOrEmptyFoldersOnceAndSkipsPopulatedFolders()
+    {
+        var defaultExport = Path.Combine(_sandbox.Root, "local", "Cue", "Calls");
+        var defaultMemory = Path.Combine(_sandbox.Root, "local", "Cue", "Memory");
+
+        // 1. Missing legacy folders (with trailing separator on export) migrate to defaults and set the one-time flag.
+        var missingExport = Path.Combine(_sandbox.Root, "missing-docs", "Cue Calls");
+        var missingMemory = Path.Combine(_sandbox.Root, "missing-docs", "Cue Calls", "Memory");
+        var store1 = new SettingsStore(new CountingSettingsStorage());
+        store1.Settings = store1.Settings with
+        {
+            ExportDirectory = missingExport + Path.DirectorySeparatorChar,
+            MemoryDirectory = missingMemory,
+        };
+        var windows1 = new WindowsSettingsStore(Path.Combine(_sandbox.Root, "win-mig-1"));
+
+        var didMigrate1 = LegacyFolderMigration.MigrateIfNeeded(
+            store1,
+            windows1,
+            legacyExportDirectory: missingExport,
+            legacyMemoryDirectory: missingMemory,
+            defaultExportDirectory: defaultExport,
+            defaultMemoryDirectory: defaultMemory);
+
+        Assert.True(didMigrate1);
+        Assert.Equal(defaultExport, store1.Settings.ExportDirectory);
+        Assert.Equal(defaultMemory, store1.Settings.MemoryDirectory);
+        Assert.True(windows1.Current.MigratedLegacyDocumentsFolders);
+
+        // 2. Once MigratedLegacyDocumentsFolders == true, choosing the legacy folder again is never overwritten.
+        store1.Settings = store1.Settings with { ExportDirectory = missingExport, MemoryDirectory = missingMemory };
+        var didMigrateAgain = LegacyFolderMigration.MigrateIfNeeded(
+            store1,
+            windows1,
+            legacyExportDirectory: missingExport,
+            legacyMemoryDirectory: missingMemory,
+            defaultExportDirectory: defaultExport,
+            defaultMemoryDirectory: defaultMemory);
+
+        Assert.False(didMigrateAgain);
+        Assert.Equal(missingExport, store1.Settings.ExportDirectory);
+        Assert.Equal(missingMemory, store1.Settings.MemoryDirectory);
+
+        // 3. Empty existing legacy folders migrate cleanly.
+        var emptyExport = Directory.CreateDirectory(Path.Combine(_sandbox.Root, "empty-export")).FullName;
+        var emptyMemory = Directory.CreateDirectory(Path.Combine(_sandbox.Root, "empty-memory")).FullName;
+        var store2 = new SettingsStore(new CountingSettingsStorage());
+        store2.Settings = store2.Settings with { ExportDirectory = emptyExport, MemoryDirectory = emptyMemory };
+        var windows2 = new WindowsSettingsStore(Path.Combine(_sandbox.Root, "win-mig-2"));
+
+        var didMigrate2 = LegacyFolderMigration.MigrateIfNeeded(
+            store2,
+            windows2,
+            legacyExportDirectory: emptyExport,
+            legacyMemoryDirectory: emptyMemory,
+            defaultExportDirectory: defaultExport,
+            defaultMemoryDirectory: defaultMemory);
+
+        Assert.True(didMigrate2);
+        Assert.Equal(defaultExport, store2.Settings.ExportDirectory);
+        Assert.Equal(defaultMemory, store2.Settings.MemoryDirectory);
+        Assert.True(windows2.Current.MigratedLegacyDocumentsFolders);
+
+        // 4. A populated legacy export folder is left untouched while an empty/missing memory folder still migrates.
+        var populatedExport = Directory.CreateDirectory(Path.Combine(_sandbox.Root, "populated-docs", "Cue Calls")).FullName;
+        var missingPopulatedMemory = Path.Combine(populatedExport, "Memory");
+        File.WriteAllText(Path.Combine(populatedExport, "existing-call.md"), "# Existing");
+        var store3 = new SettingsStore(new CountingSettingsStorage());
+        store3.Settings = store3.Settings with { ExportDirectory = populatedExport, MemoryDirectory = missingPopulatedMemory };
+        var windows3 = new WindowsSettingsStore(Path.Combine(_sandbox.Root, "win-mig-3"));
+
+        var didMigrate3 = LegacyFolderMigration.MigrateIfNeeded(
+            store3,
+            windows3,
+            legacyExportDirectory: populatedExport,
+            legacyMemoryDirectory: missingPopulatedMemory,
+            defaultExportDirectory: defaultExport,
+            defaultMemoryDirectory: defaultMemory);
+
+        Assert.True(didMigrate3);
+        Assert.Equal(populatedExport, store3.Settings.ExportDirectory);
+        Assert.Equal(defaultMemory, store3.Settings.MemoryDirectory);
+        Assert.True(windows3.Current.MigratedLegacyDocumentsFolders);
+    }
+
+    private Fixture CreateFixture(Func<string, FolderWriteCheck>? folderProbe = null)
     {
         var storage = new CountingSettingsStorage();
         var store = new SettingsStore(storage);
@@ -172,7 +301,8 @@ public sealed class SettingsViewModelTests : IDisposable
             models.GetStatus,
             () => false,
             () => new CalendarSetup(account.IsConfigured, account.CurrentAccount.State, account.HasCalendarAccess, feed.Address is not null),
-            () => windows.Current.ToolAccess());
+            () => windows.Current.ToolAccess(),
+            folderProbe ?? (_ => FolderWriteCheck.Writable));
 
         CallOrchestrator orchestrator = null!;
         Sta.Run(() => orchestrator = _sandbox.Orchestrator());

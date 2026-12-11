@@ -2,6 +2,7 @@
 // Post-call summary, Markdown export, and sync recap.
 using Cue.Core.Models;
 using Cue.Core.Persistence;
+using Cue.Core.Platform;
 
 namespace Cue.Core.Agents.Orchestrator;
 
@@ -116,7 +117,8 @@ public sealed partial class CallOrchestrator
         catch (Exception error)
 #pragma warning restore CA1031
         {
-            ErrorMessage = $"Export failed: {error.Message}";
+            // Windows: explain Controlled Folder Access / permission blocks clearly.
+            ErrorMessage = $"Export failed: {StorageErrorFormatter.DescribeWriteFailure(currentSettings.ExportDirectory, error)}";
         }
 
         _lastCallMemoryPayload = MakeLastCallMemoryPayload(
