@@ -36,4 +36,17 @@ public static class CuePaths
     /// overrides it with the display name.
     /// </summary>
     public static Func<string> UserFullName { get; set; } = () => Environment.UserName;
+
+    /// <summary>Expands a leading <c>~</c>, <c>~/</c>, or <c>~\</c> against <see cref="Home"/>.</summary>
+    public static string ExpandTilde(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        if (path == "~")
+        {
+            return Home();
+        }
+        return path.StartsWith("~/", StringComparison.Ordinal) || path.StartsWith(@"~\", StringComparison.Ordinal)
+            ? Path.Join(Home(), path[2..])
+            : path;
+    }
 }

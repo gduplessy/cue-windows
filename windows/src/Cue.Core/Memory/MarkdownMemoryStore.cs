@@ -10,6 +10,7 @@ using System.Text;
 using Cue.Core.Agents;
 using Cue.Core.Calendar;
 using Cue.Core.Models;
+using Cue.Core.Platform;
 
 namespace Cue.Core.Memory;
 
@@ -170,12 +171,8 @@ public sealed partial class MarkdownMemoryStore
         ArgumentNullException.ThrowIfNull(directoryPath);
         var trimmed = SwiftText.TrimWhitespaceAndNewlines(directoryPath);
         var effective = trimmed.Length == 0 ? AppSettings.DefaultMemoryDirectory : trimmed;
-        // Swift: expandingTildeInPath + standardizedFileURL. Windows: expand "~" / "~/" against the user profile.
-        if (effective == "~" || effective.StartsWith("~/", StringComparison.Ordinal) || effective.StartsWith("~\\", StringComparison.Ordinal))
-        {
-            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            effective = effective.Length == 1 ? home : Path.Combine(home, effective[2..]);
-        }
+        // Swift: expandingTildeInPath + standardizedFileURL. Windows: expand "~" / "~/" / "~\" against CuePaths.Home.
+        effective = CuePaths.ExpandTilde(effective);
         return Path.TrimEndingDirectorySeparator(Path.GetFullPath(effective));
     }
 

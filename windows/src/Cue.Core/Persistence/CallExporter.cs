@@ -267,7 +267,7 @@ public static partial class CallExporter
         var rawExisting = existingPath is null ? "" : SwiftText.TrimWhitespaceAndNewlines(existingPath);
         if (rawExisting.Length != 0)
         {
-            var expandedExisting = ExpandTilde(rawExisting);
+            var expandedExisting = CuePaths.ExpandTilde(rawExisting);
             // Windows: either separator marks a directory.
             if (!Directory.Exists(expandedExisting) && !Path.EndsInDirectorySeparator(expandedExisting))
             {
@@ -280,25 +280,13 @@ public static partial class CallExporter
             }
         }
 
-        var expandedDir = ExpandTilde(exportDirectory);
+        var expandedDir = CuePaths.ExpandTilde(exportDirectory);
         Directory.CreateDirectory(expandedDir);
 
         var stamp = TimeZoneInfo.ConvertTime(startedAt, TimeZoneInfo.Local)
             .ToString("yyyy-MM-dd HH-mm", CultureInfo.InvariantCulture);
         var baseName = $"{stamp} - {SanitizeFilename(resolvedTitle)}";
         return UniqueFilePath(expandedDir, baseName);
-    }
-
-    /// <summary>Swift <c>NSString.expandingTildeInPath</c> for <c>~</c> and <c>~/</c>.</summary>
-    private static string ExpandTilde(string path)
-    {
-        if (path == "~")
-        {
-            return CuePaths.Home();
-        }
-        return path.StartsWith("~/", StringComparison.Ordinal) || path.StartsWith(@"~\", StringComparison.Ordinal)
-            ? Path.Join(CuePaths.Home(), path[2..])
-            : path;
     }
 
     /// <summary><c>ISO8601DateFormatter()</c> defaults: internet date-time in UTC.</summary>

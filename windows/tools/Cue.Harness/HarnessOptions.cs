@@ -13,17 +13,25 @@ internal sealed partial record HarnessOptions(
     AgentBackendChoice Backend,
     string Model,
     bool AllowTools,
+    IReadOnlyList<string> AllowedFolders,
+    IReadOnlyList<string> AllowedMcpServers,
+    bool AllowShell,
     bool Trace,
     double Speed)
 {
     public const string Usage = """
         Usage: Cue.Harness --transcript <file.txt> [--out <dir>] [--speed <x>] [--trace]
-                           [--real-cli [--backend claude|codex] [--model <claude model>] [--allow-tools]]
+                           [--real-cli [--backend claude|codex] [--model <claude model>] [--allow-tools]
+                            [--allow-folder <path>] [--allow-mcp <name>] [--allow-shell]]
 
         Transcript lines: [mm:ss] you|remote: text   (blank lines and lines starting with # are ignored)
         Default backends are stubs. --real-cli uses the installed CLIs and their existing logins.
         --trace writes full prompts and responses under <out>/logs.
-        --allow-tools lets briefing and research turns use your MCP servers, skills and files (off by default).
+        --allow-tools bypasses the harness no-tools wrapper so briefing and research run under Cue's
+                      restricted-by-default tool policy (no shell, no MCP servers, no folders until opted in).
+        --allow-folder <path>  opt in a readable folder for restricted Claude runs (repeatable; implies --allow-tools).
+        --allow-mcp <name>     opt in a named MCP server for restricted Claude runs (repeatable; implies --allow-tools).
+        --allow-shell          opt in shell access for tool-using turns (implies --allow-tools).
         """;
 
     public static HarnessOptions Parse(string[] args)
@@ -32,6 +40,9 @@ internal sealed partial record HarnessOptions(
         var outDirectory = Path.Combine(Environment.CurrentDirectory, "cue-harness-out");
         var realCli = false;
         var allowTools = false;
+        var allowedFolders = new List<string>();
+        var allowedMcpServers = new List<string>();
+        var allowShell = false;
         var trace = false;
         var backend = AgentBackendChoice.ClaudeOnly;
         var model = "claude-haiku-4-5";
@@ -53,6 +64,15 @@ internal sealed partial record HarnessOptions(
                     break;
                 case "--allow-tools":
                     allowTools = true;
+                    break;
+                case "--allow-folder":
+                    allowedFolders.Add(Path.GetFullPath(Value()));
+                    break;
+                case "--allow-mcp":
+                    allowedMcpServers.Add(Value());
+                    break;
+                case "--allow-shell":
+                    allowShell = true;
                     break;
                 case "--trace":
                     trace = true;
@@ -85,6 +105,8 @@ internal sealed partial record HarnessOptions(
             throw new ArgumentException("--transcript is required.");
         }
 
+        var effectiveAllowTools = allowTools || allowShell || allowedFolders.Count > 0 || allowedMcpServers.Count > 0;
+
         // Real CLI turns take seconds, so replay at call speed unless asked otherwise.
         return new HarnessOptions(
             Path.GetFullPath(transcript),
@@ -92,7 +114,10 @@ internal sealed partial record HarnessOptions(
             realCli,
             backend,
             model,
-            allowTools,
+            effectiveAllowTools,
+            allowedFolders,
+            allowedMcpServers,
+            allowShell,
             trace,
             speed ?? (realCli ? 1 : 20));
     }

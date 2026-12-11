@@ -1,6 +1,7 @@
 # Plan 029 diagnostic: count a process's open handles by object type (File, Event, Thread, Key, ...).
 # Reads the system handle table with NtQuerySystemInformation, so it needs no extra tool. Dot-source it, then call
 # [CueHandleTypes]::Count($pid), which returns a dictionary of type name to count.
+if (-not ('CueHandleTypes' -as [type])) {
 Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
@@ -120,3 +121,4 @@ public static class CueHandleTypes
     }
 }
 '@
+}

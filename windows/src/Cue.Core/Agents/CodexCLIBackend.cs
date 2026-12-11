@@ -2,7 +2,6 @@
 // Windows: the prompt goes to stdin (WindowsPromptDelivery.ApplyCodex) and the environment is not scrubbed.
 // `turn.failed` / top-level `error` events raise AgentBackendError.TurnFailed so their text reaches the user
 // (upstream reports only exit status and stderr, where Codex does not print them).
-// OPEN (spike 004): `--search` is not listed in `codex exec --help` for codex-cli 0.156.0; ported as-is.
 
 using System.Globalization;
 using Cue.Core.Agents.Claude;

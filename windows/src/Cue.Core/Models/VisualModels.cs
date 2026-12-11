@@ -365,7 +365,7 @@ public sealed partial record CardLink
 
     private static Uri? LocalPathURL(string trimmed)
     {
-        var expanded = ExpandTilde(trimmed);
+        var expanded = CuePaths.ExpandTilde(trimmed);
         var cleanPath = StripLineSuffix(expanded);
         if (cleanPath.Length == 0)
         {
@@ -399,10 +399,6 @@ public sealed partial record CardLink
     // Windows: `C:\` or `C:/`. A bare `C:` or drive-relative `C:notes.md` does not count.
     private static bool IsDriveLetterPath(string path) =>
         path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] is '\\' or '/';
-
-    /// <summary>Swift <c>NSString.expandingTildeInPath</c> for the <c>~/</c> prefix.</summary>
-    private static string ExpandTilde(string path) =>
-        path.StartsWith("~/", StringComparison.Ordinal) ? Path.Join(CuePaths.Home(), path[2..]) : path;
 
     private static bool IsUncLike(string path) =>
         path.StartsWith("//", StringComparison.Ordinal)
@@ -440,7 +436,7 @@ public sealed partial record CardLink
     {
         if (kind == LinkKind.LocalFile)
         {
-            return LastPathComponent(ExpandTilde(urlString));
+            return LastPathComponent(CuePaths.ExpandTilde(urlString));
         }
         // Swift `URL(string:)?.host` is nil without an authority ("//"), e.g. for mailto:.
         var schemeMatch = SchemeRegex().Match(urlString);

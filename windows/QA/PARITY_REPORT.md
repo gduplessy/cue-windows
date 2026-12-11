@@ -290,7 +290,7 @@ Mark each PASS or FAIL here.
    the release.
 5. **Live agents:** one real call with brief, research, Sync Recap, memory undo and compact; then quit from the tray and
    confirm no `claude`/`node` processes.
-6. **Real-CLI soak:** `pwsh windows/QA/soak.ps1 -RealCli` (3 hours of plan quota). It prints the plan 029 verdict (whole-run rule); on
+6. **Real-CLI soak:** `pwsh windows/QA/soak.ps1 -RealCli -HandleTypes` (3 hours of plan quota). It prints the plan 029 verdict (whole-run rule); on
    FAIL, follow step 3 of that plan.
 7. **Recordings:** the speech real-call gate (`windows/spikes/SttSpike/FINDINGS.md`) and call-detection scenarios.
 8. **OneDrive:** memory vault in a synced folder, run several updates, open the files.

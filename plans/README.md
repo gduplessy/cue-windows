@@ -47,10 +47,10 @@ before starting, honor its STOP conditions, and update your row when done.
 | 036 | Fix `ClaudePersistentSession`, `CallOrchestrator`, and `CueLogger` lifecycle and concurrency bugs | 8 | P2 | M | 031, 032 | DONE (2026-12-10; `_stopped`/out-of-lock launch/`EmptyOutput`, drain-before-prune/cancellation/disposal/link-gen guards, resilient `CueLogger`) |
 | 037 | Fix speech-pipeline bounds/disposal, Win32 callback safety, power-thread offload, and multi-exe ancestry | 8 | P2 | M | 032 | DONE (2026-12-10; bounded 300-chunk speech channel, atomic engine disposal, async power queue, `[UnmanagedCallersOnly]` guards, same-family ancestry + stackalloc, route-monitor filter) |
 | 038 | Fix WPF HUD, banner, Settings, shutdown, and Windows-parity bugs and expand `Cue.App` tests | 8 | P2 | M | 034 | DONE (2026-12-10; `StealthStatus.Clear`, in-place Auto-End/transcript/card updates, debounced Settings + probe cancel + HQ download UX, `"PC slept"`, Windows `PathRegex`, +20 App tests) |
-| 039 | Ship missing third-party notices, harden CI/Release workflows, fix soak scripts, and clean up docs/dead code | 8 | P2 | S | 030, 035 | TODO (`plans/039-licenses-ci-release-soak-and-docs-hygiene.md`, planned at `116186a`) |
-| 040 | Consolidate v1.0 operator QA checklists into one runbook and helper script | 8 | P2 | S | 032, 034, 038, 039 | TODO (`plans/040-v1-operator-qa-runbook-and-script.md`, planned at `116186a`) |
-| 041 | Spike: settle default ALL-CAPS transcript UX and STT model default before v1.0 | 8 | P2 | M | 040 | TODO (`plans/041-spike-default-transcript-casing-and-stt-mode.md`, planned at `116186a`) |
-| 042 | Post-v1.0 spike: Microsoft Graph (Microsoft 365 / Outlook) calendar provider | 9 | P3 | M | 040 (post-v1.0) | TODO (`plans/042-spike-microsoft-graph-calendar-provider.md`, planned at `116186a`) |
+| 039 | Ship missing third-party notices, harden CI/Release workflows, fix soak scripts, and clean up docs/dead code | 8 | P2 | S | 030, 035 | DONE (2026-12-10; Skia/HarfBuzz/GLFW notices, SHA-pinned split-job release workflow + CI caching/arm64, soak/HandleTypes fixes, root `CLAUDE.md`, `CuePaths.ExpandTilde`, docs/ledger reconciled) |
+| 040 | Consolidate v1.0 operator QA checklists into one runbook and helper script | 8 | P2 | S | 032, 034, 038, 039 | IN PROGRESS (`plans/040-v1-operator-qa-runbook-and-script.md`) |
+| 041 | Spike: settle default ALL-CAPS transcript UX and STT model default before v1.0 | 8 | P2 | M | 040 | BLOCKED: waiting on 3 operator real-call recordings (`windows/spikes/SttSpike/FINDINGS.md`) |
+| 042 | Post-v1.0 spike: Microsoft Graph (Microsoft 365 / Outlook) calendar provider | 9 | P3 | M | 040 (post-v1.0) | DONE (2026-12-10; design spike report in `windows/QA/GRAPH_CALENDAR_SPIKE.md`, conditional GO deferred post-v1.0) |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 

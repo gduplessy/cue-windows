@@ -1,4 +1,5 @@
 // Ported from macos/Sources/CueCore/Audio/LockFreeRingBuffer.swift @ upstream 3c93cab
+// Windows: retained for upstream test parity (AudioAndDetectorTests); WASAPI capture uses Channel<AudioFrame>.
 
 namespace Cue.Core.Audio;
 

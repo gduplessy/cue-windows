@@ -62,7 +62,17 @@ static async Task<int> RunAsync(HarnessOptions options, IReadOnlyList<ScriptLine
     Func<AgentRole, AppSettings, IAgentBackend>? backendFactory = null;
     if (options.RealCli)
     {
-        runtime = new CliAgentRuntime(new CliHost(new JobObjectProcessLauncher(), new WindowsCliLocator()) { Logger = logger });
+        var toolPolicy = new ToolAccessPolicy
+        {
+            Folders = options.AllowedFolders,
+            McpServers = options.AllowedMcpServers,
+            AllowShell = options.AllowShell,
+        };
+        runtime = new CliAgentRuntime(new CliHost(new JobObjectProcessLauncher(), new WindowsCliLocator())
+        {
+            Logger = logger,
+            ToolAccess = () => toolPolicy,
+        });
         if (!options.AllowTools)
         {
             runtime = new NoToolsRuntime(runtime);

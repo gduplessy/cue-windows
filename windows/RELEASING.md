@@ -11,7 +11,7 @@ are done:
 - only unsigned builds can be packed (workflow artifacts, or a draft for a prerelease tag);
 - Cue checks for updates but will not install one; Settings sends the user to the release page.
 
-No release workflow run has happened on GitHub yet.
+Unsigned preview release `win-v0.1.0-preview.1` has been published on GitHub; no signed release workflow run has happened yet.
 
 ## Names
 

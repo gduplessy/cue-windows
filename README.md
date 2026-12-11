@@ -224,9 +224,9 @@ Tests that need real audio devices or speech models are tagged `Device` and are 
 | `windows/brand/` | Logo, icons, mockups and [brand guide](windows/brand/index.html) (open locally) for this fork |
 | `windows/UPSTREAM_SYNC.md` | Which upstream files have been ported, and at what commit |
 | `docs/WINDOWS_PORT_PLAN.md`, `plans/` | Design and the step-by-step build plan |
-| `Sources/`, `Tests/` | Upstream Swift code, unchanged |
+| `macos/Sources/`, `macos/Tests/` | Upstream Swift code, unchanged |
 
-Contributions are welcome as pull requests against `windows-port-plan`. [macos/CONTRIBUTING.md](macos/CONTRIBUTING.md) is the upstream macOS guide.
+Contributions are welcome as pull requests against `main`. [macos/CONTRIBUTING.md](macos/CONTRIBUTING.md) is the upstream macOS guide.
 
 ## Credits and license
 

@@ -65,7 +65,6 @@ redistributables in that bundle are copyright Microsoft Corporation and remain u
 | `Ical.Net` | 5.2.4 | MIT | https://github.com/ical-org/ical.net |
 | `System.Security.Cryptography.ProtectedData` | 10.0.15 | MIT | https://github.com/dotnet/runtime |
 | `System.Management` | 7.0.2 | MIT | https://github.com/dotnet/runtime |
-| `System.CodeDom` | 7.0.0 | MIT | https://github.com/dotnet/runtime |
 
 ### H.NotifyIcon, CommunityToolkit.Mvvm, Microsoft.Extensions.DependencyInjection, NAudio, Velopack
 
@@ -76,11 +75,115 @@ Copyright (c) Mark Heath and contributors (NAudio); Copyright (c) Velopack Ltd (
 
 ### LiveCharts2, SkiaSharp, HarfBuzzSharp, OpenTK
 
-Copyright (c) Alberto Rodriguez Orozco and LiveCharts contributors; Copyright (c) Microsoft Corporation (SkiaSharp,
-HarfBuzzSharp); Copyright (c) Stefanos Apostolopoulos and Team OpenTK. Each is licensed under the MIT License, whose
-permission notice and disclaimer are reproduced under "Cue (upstream)" above. Skia (Copyright (c) Google Inc.,
-BSD-3-Clause), HarfBuzz and GLFW ship their notices in the packages' own license files, which a distribution must
-carry (plan 024).
+Copyright (c) Alberto Rodriguez Orozco and LiveCharts contributors; Copyright (c) 2015-2016 Xamarin, Inc. and
+Copyright (c) 2017-2018 Microsoft Corporation (SkiaSharp, HarfBuzzSharp); Copyright (c) Stefanos Apostolopoulos and
+Team OpenTK. Each is licensed under the MIT License, whose permission notice and disclaimer are reproduced under
+"Cue (upstream)" above. The notices for the bundled native Skia, HarfBuzz, and GLFW libraries follow below.
+
+### Skia
+
+Source: https://github.com/google/skia (bundled via `SkiaSharp.NativeAssets.Win32`, BSD-3-Clause):
+
+```
+Copyright (c) 2011 Google Inc. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google Inc. nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### HarfBuzz
+
+Source: https://github.com/harfbuzz/harfbuzz (bundled via `HarfBuzzSharp.NativeAssets.Win32`, "Old MIT"):
+
+```
+HarfBuzz is licensed under the so-called "Old MIT" license.  Details follow.
+For parts of HarfBuzz that are licensed under different licenses see individual
+files names COPYING in subdirectories where applicable.
+
+Copyright © 2010,2011,2012  Google, Inc.
+Copyright © 2012  Mozilla Foundation
+Copyright © 2011  Codethink Limited
+Copyright © 2008,2010  Nokia Corporation and/or its subsidiary(-ies)
+Copyright © 2009  Keith Stribley
+Copyright © 2009  Martin Hosken and SIL International
+Copyright © 2007  Chris Wilson
+Copyright © 2006  Behdad Esfahbod
+Copyright © 2005  David Turner
+Copyright © 2004,2007,2008,2009,2010  Red Hat, Inc.
+Copyright © 1998-2004  David Turner and Werner Lemberg
+
+For full copyright notices consult the individual files in the package.
+
+
+Permission is hereby granted, without written agreement and without
+license or royalty fees, to use, copy, modify, and distribute this
+software and its documentation for any purpose, provided that the
+above copyright notice and the following two paragraphs appear in
+all copies of this software.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE TO ANY PARTY FOR
+DIRECT, INDIRECT, SPECIAL, INCIDENTAL, OR CONSEQUENTIAL DAMAGES
+ARISING OUT OF THE USE OF THIS SOFTWARE AND ITS DOCUMENTATION, EVEN
+IF THE COPYRIGHT HOLDER HAS BEEN ADVISED OF THE POSSIBILITY OF SUCH
+DAMAGE.
+
+THE COPYRIGHT HOLDER SPECIFICALLY DISCLAIMS ANY WARRANTIES, INCLUDING,
+BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS FOR A PARTICULAR PURPOSE.  THE SOFTWARE PROVIDED HEREUNDER IS
+ON AN "AS IS" BASIS, AND THE COPYRIGHT HOLDER HAS NO OBLIGATION TO
+PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
+```
+
+### GLFW
+
+Source: https://www.glfw.org/ (bundled via `OpenTK.redist.glfw`, zlib/libpng):
+
+```
+Copyright (c) 2002-2006 Marcus Geelnard
+Copyright (c) 2006-2016 Camilla Löwy <elmindreda@glfw.org>
+
+This software is provided 'as-is', without any express or implied
+warranty. In no event will the authors be held liable for any damages
+arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it
+freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not
+   claim that you wrote the original software. If you use this software
+   in a product, an acknowledgment in the product documentation would
+   be appreciated but is not required.
+
+2. Altered source versions must be plainly marked as such, and must not
+   be misrepresented as being the original software.
+
+3. This notice may not be removed or altered from any source
+   distribution.
+```
 
 ### Google API client libraries, NodaTime
 
