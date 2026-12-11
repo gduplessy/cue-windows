@@ -1,8 +1,10 @@
 using System.Diagnostics;
+using Cue.Platform.Tests.Processes;
 using Cue.Platform.Windows.Detection;
 
 namespace Cue.Platform.Tests.Detection;
 
+[Collection(ProcessSpawningCollection.Name)]
 public class ProcessAndSystemEventsTests
 {
     private static Func<int, ProcessNode?> Tree(params (int Pid, int Parent, string Exe, long Created)[] nodes)

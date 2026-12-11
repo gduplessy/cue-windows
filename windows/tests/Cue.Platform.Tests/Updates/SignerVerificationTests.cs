@@ -5,6 +5,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Cue.Core.Updates;
+using Cue.Platform.Tests.Processes;
 using Cue.Platform.Windows.Updates;
 
 namespace Cue.Platform.Tests.Updates;
@@ -76,6 +77,7 @@ public sealed class SignedBinaries : IDisposable
     }
 }
 
+[Collection(ProcessSpawningCollection.Name)]
 public sealed class SignerVerificationTests(SignedBinaries binaries) : IClassFixture<SignedBinaries>
 {
     private AuthenticodeVerifier TrustingTestRoot => new(binaries.Thumbprint);

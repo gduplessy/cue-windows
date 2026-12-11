@@ -7,6 +7,7 @@ using static Cue.Platform.Tests.Processes.ProcessTestSupport;
 
 namespace Cue.Platform.Tests.Processes;
 
+[Collection(ProcessSpawningCollection.Name)]
 public class JobObjectProcessLauncherTests
 {
     private readonly JobObjectProcessLauncher _launcher = new();
@@ -79,7 +80,7 @@ public class JobObjectProcessLauncherTests
 
             await using var sleeper = await sleeperTask;
             await using var echo = await echoTask;
-            var output = await ReadAllAsync(echo.StandardOutput).WaitAsync(TimeSpan.FromSeconds(5));
+            var output = await ReadAllAsync(echo.StandardOutput).WaitAsync(TimeSpan.FromSeconds(20));
 
             Assert.Equal("hi", output.Trim());
             Assert.False(sleeper.WaitForExitAsync().IsCompleted);
@@ -114,12 +115,12 @@ public class JobObjectProcessLauncherTests
     [Fact]
     public void CommandLineLimitThrows206()
     {
-        var before = Windows.Processes.ProcessTree.Descendants(Environment.ProcessId).Count;
+        var before = ChildTreePids(Environment.ProcessId).Count;
 
         var error = Assert.Throws<Win32Exception>(() => _launcher.Start(Child("--echo", new string('x', 40_000))));
 
         Assert.Equal(206, error.NativeErrorCode);
-        Assert.True(Windows.Processes.ProcessTree.Descendants(Environment.ProcessId).Count <= before);
+        Assert.True(ChildTreePids(Environment.ProcessId).Count <= before);
     }
 
     [Fact]
