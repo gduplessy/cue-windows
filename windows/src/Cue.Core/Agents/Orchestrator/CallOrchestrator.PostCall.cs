@@ -17,8 +17,7 @@ public sealed partial class CallOrchestrator
         Audio.CallEndReason? autoEndReason,
         string? existingPath)
     {
-        await Task.WhenAll(_trailingCommits);
-        _trailingCommits.Clear();
+        await DrainTrailingCommitsAsync();
 
         var allSegments = await _contextStore.AllSegments();
         var currentDossier = await _contextStore.CurrentDossier();
@@ -58,22 +57,29 @@ public sealed partial class CallOrchestrator
                 includeMCPServers: false,
                 includeCloudMCPServers: false,
                 includeUserSkills: false);
-            try
+            if (!_disposed && !_disposalToken.IsCancellationRequested)
             {
-                var response = await backend.RunAsync(request, null);
-                if (PromptTemplates.DecodeJSON<PostCallSummaryOutput>(response.Text) is { } parsed)
+                try
                 {
-                    summaryTitle = parsed.Title;
-                    summaryText = parsed.Summary;
-                    decisions = parsed.KeyDecisions ?? default;
-                    actions = parsed.ActionItems ?? default;
+                    var response = await backend.RunAsync(request, null, _disposalToken);
+                    if (PromptTemplates.DecodeJSON<PostCallSummaryOutput>(response.Text) is { } parsed)
+                    {
+                        summaryTitle = parsed.Title;
+                        summaryText = parsed.Summary;
+                        decisions = parsed.KeyDecisions ?? default;
+                        actions = parsed.ActionItems ?? default;
+                    }
                 }
-            }
+                catch (OperationCanceledException)
+                {
+                    // Windows (plan 036): orchestrator disposed during summary generation; skip spurious warning.
+                }
 #pragma warning disable CA1031 // Swift `try?`: the export proceeds without a summary.
-            catch (Exception error)
+                catch (Exception error)
 #pragma warning restore CA1031
-            {
-                _log.Warn("postcall", $"Summary generation failed: {error.Message}");
+                {
+                    _log.Warn("postcall", $"Summary generation failed: {error.Message}");
+                }
             }
         }
 
@@ -140,7 +146,7 @@ public sealed partial class CallOrchestrator
     /// </summary>
     public async Task RunPostCallAgentSyncAsync()
     {
-        if (LastReport is not { } report || IsSyncingPostCall)
+        if (LastReport is not { } report || IsSyncingPostCall || _disposed)
         {
             return;
         }
@@ -176,7 +182,7 @@ public sealed partial class CallOrchestrator
 
             try
             {
-                var response = await backend.RunAsync(request, null);
+                var response = await backend.RunAsync(request, null, _disposalToken);
                 if (LastReport is { } latest && latest.Id == reportID)
                 {
                     LastReport = latest with { SyncedWithAgent = true, SyncOutput = response.Text };
@@ -184,6 +190,10 @@ public sealed partial class CallOrchestrator
                     ResumableEndedAt = null;
                     _activeExportPath = null;
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                // Windows (plan 036): orchestrator disposed during post-call sync; do not surface a spurious error.
             }
 #pragma warning disable CA1031 // Surfaced in the HUD, as upstream.
             catch (Exception error)

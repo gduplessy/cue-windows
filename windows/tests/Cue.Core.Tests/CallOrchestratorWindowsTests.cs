@@ -2,6 +2,7 @@
 using Cue.Core.Agents;
 using Cue.Core.Agents.Orchestrator;
 using Cue.Core.Audio;
+using Cue.Core.Logging;
 using Cue.Core.Models;
 using Cue.Core.Transcription;
 
@@ -179,4 +180,207 @@ public class CallOrchestratorWindowsTests
         Assert.DoesNotContain("\r", titleLine, StringComparison.Ordinal);
         Assert.EndsWith(expectedTitleTag, titleLine, StringComparison.Ordinal);
     });
+
+    private sealed class CancellableMockBackend(Func<AgentRunRequest, CancellationToken, Task<string>> handler) : IAgentBackend
+    {
+        public string Name => "CancellableMockBackend";
+
+        public async Task<AgentRunResponse> RunAsync(
+            AgentRunRequest request,
+            Action<string>? onStatus = null,
+            CancellationToken cancellationToken = default) =>
+            new(await handler(request, cancellationToken), Name);
+    }
+
+    [Fact(DisplayName = "Trailing final segment flushed during auto-end stop is pruned when timestamped after clampedEnd")]
+    public Task TrailingFinalAfterClampedEndIsPrunedFromStoreAndExport() => SingleThreadContext.Run(async ui =>
+    {
+        using var sandbox = Sandbox();
+        var start = DateTimeOffset.FromUnixTimeSeconds(1_760_000_000);
+        var clock = new MutableClock(start);
+        var speech = new FakeTranscriptionEngine();
+        var audio = new FakeAudioCapture();
+        var orchestrator = sandbox.Make(ui, speech, audio: audio, now: () => clock.Now);
+
+        await orchestrator.StartSessionAsync("Clamped Trailing");
+        clock.Now = start.AddSeconds(20);
+        orchestrator.HandleTranscriptionUpdate(new TranscriptionUpdate(
+            AudioChannel.RemoteSystem,
+            "Real call sentence before hangup.",
+            IsFinal: true,
+            start.AddSeconds(20)));
+        await Task.Delay(50);
+
+        speech.FlushOnStop.Add(new TranscriptionUpdate(
+            AudioChannel.RemoteSystem,
+            "Post-hangup background video after clamp.",
+            IsFinal: true,
+            start.AddSeconds(45)));
+
+        clock.Now = start.AddSeconds(60);
+        await orchestrator.StopSessionAndExportAsync(
+            effectiveEndedAt: start.AddSeconds(20),
+            autoEndReason: new CallEndReason.OsCallEnded("Zoom"));
+
+        Assert.Single(orchestrator.Transcript);
+        Assert.Equal("Real call sentence before hangup.", orchestrator.Transcript[0].Text);
+        var stored = await orchestrator.ContextStore.AllSegments();
+        Assert.Single(stored);
+        Assert.Equal("Real call sentence before hangup.", stored[0].Text);
+        var markdown = await File.ReadAllTextAsync(orchestrator.LastReport!.Value.MarkdownPath);
+        Assert.Contains("Real call sentence before hangup.", markdown, StringComparison.Ordinal);
+        Assert.DoesNotContain("Post-hangup background video", markdown, StringComparison.Ordinal);
+    });
+
+    [Fact(DisplayName = "Stopping a session while a research worker is in flight does not mark the worker as Failed")]
+    public Task StoppingSessionCancelsResearchWorkerWithoutFailedState() => SingleThreadContext.Run(async ui =>
+    {
+        using var sandbox = Sandbox();
+        var workerStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var workerCanceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var backend = new CancellableMockBackend(async (request, ct) =>
+        {
+            if (request.Role == AgentRole.ResearchWorker)
+            {
+                workerStarted.TrySetResult();
+                try
+                {
+                    await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    workerCanceled.TrySetResult();
+                    throw;
+                }
+            }
+            return "{}";
+        });
+        var orchestrator = sandbox.Make(ui, backend: backend);
+
+        await orchestrator.StartSessionAsync("Cancel Worker", enableAudioCapture: false);
+        orchestrator.AskManualQuestion("What is our enterprise SLA?");
+        await workerStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Single(orchestrator.Workers);
+        Assert.Equal(WorkerState.Running, orchestrator.Workers[0].State);
+
+        var activeTasks = orchestrator.ActiveResearchTasks.Values.Select(t => t.Completion).ToArray();
+        await orchestrator.StopSessionAndExportAsync();
+        await workerCanceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await Task.WhenAll(activeTasks).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.DoesNotContain(orchestrator.Workers, w => w.State == WorkerState.Failed);
+        Assert.Empty(orchestrator.Workers);
+    });
+
+    [Fact(DisplayName = "Stale MergeReferencedLinks from a prior session generation does not pollute a newly started session")]
+    public Task StaleMergeReferencedLinksDoesNotPolluteNewSession() => SingleThreadContext.Run(async ui =>
+    {
+        using var sandbox = Sandbox();
+        var orchestrator = sandbox.Make(ui, backend: new RecordingMockBackend(_ => "{}"));
+
+        await orchestrator.StartSessionAsync("Session One", enableAudioCapture: false);
+        var sessionOneGeneration = orchestrator.SessionGeneration;
+        var staleLink = new CardLink("Old Spec", "https://docs.google.com/document/d/old-spec/edit", LinkKind.GoogleDoc);
+
+        orchestrator.MergeReferencedLinks([staleLink], sessionOneGeneration);
+        await orchestrator.StopSessionAndExportAsync();
+        await orchestrator.StartSessionAsync("Session Two", enableAudioCapture: false);
+
+        var lateLink = new CardLink("Late Old Spec", "https://docs.google.com/document/d/late-old-spec/edit", LinkKind.GoogleDoc);
+        orchestrator.MergeReferencedLinks([lateLink], sessionOneGeneration);
+        await Task.Delay(50);
+
+        Assert.Empty(orchestrator.ReferencedLinks);
+        Assert.Empty(await orchestrator.ContextStore.AllReferencedLinks());
+
+        await orchestrator.StopSessionAndExportAsync();
+    });
+
+    [Fact(DisplayName = "CallOrchestrator.Dispose stops speech engine during an active call and cancels post-call sync cleanly")]
+    public Task DisposeStopsSpeechEngineAndCancelsPostCallSync() => SingleThreadContext.Run(async ui =>
+    {
+        using var sandbox = Sandbox();
+        var speech1 = new FakeTranscriptionEngine();
+        var audio1 = new FakeAudioCapture();
+        var activeOrchestrator = sandbox.Make(ui, speech1, audio: audio1);
+
+        await activeOrchestrator.StartSessionAsync("Dispose Active");
+        activeOrchestrator.Dispose();
+
+        Assert.Equal(1, audio1.StopCount);
+        Assert.Equal(1, speech1.StopAllCount);
+
+        var syncStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var syncCanceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var backend = new CancellableMockBackend(async (request, ct) =>
+        {
+            if (request.Role == AgentRole.PostCallSync)
+            {
+                syncStarted.TrySetResult();
+                try
+                {
+                    await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    syncCanceled.TrySetResult();
+                    throw;
+                }
+            }
+            return "{}";
+        });
+        var syncOrchestrator = sandbox.Make(ui, backend: backend);
+        await syncOrchestrator.StartSessionAsync("Dispose Sync", enableAudioCapture: false);
+        await syncOrchestrator.StopSessionAndExportAsync();
+
+        var syncTask = syncOrchestrator.RunPostCallAgentSyncAsync();
+        await syncStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        syncOrchestrator.Dispose();
+
+        await syncCanceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await syncTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Null(syncOrchestrator.ErrorMessage);
+        Assert.False(syncOrchestrator.IsSyncingPostCall);
+    });
+
+    [Fact(DisplayName = "CueLogger survives an unexpected exception from CreateOwnerOnlyFile without deadlocking Flush or dropping later logs")]
+    public async Task CueLoggerSurvivesUnexpectedHookException()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"cue-logger-fault-{Guid.NewGuid():N}");
+        try
+        {
+            var hookInvoked = 0;
+            var logger = new CueLogger(
+                tempDir,
+                createOwnerOnlyFile: _ =>
+                {
+                    Interlocked.Increment(ref hookInvoked);
+                    throw new InvalidOperationException("Simulated DACL failure");
+                });
+            logger.SetLLMTraceEnabled(true);
+            logger.StartSessionTrace("Fault Test", "claude");
+            logger.RecordLLMExchange(
+                role: "fastCoach",
+                backend: "claude",
+                model: "haiku",
+                systemPrompt: "sys",
+                prompt: "hello",
+                response: "world",
+                durationMs: 42);
+            logger.Info("test", "still-alive-after-hook-exception");
+
+            await Task.Run(logger.Flush).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(Volatile.Read(ref hookInvoked) >= 1);
+
+            var logText = await File.ReadAllTextAsync(logger.LogPath);
+            Assert.Contains("still-alive-after-hook-exception", logText, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
 }

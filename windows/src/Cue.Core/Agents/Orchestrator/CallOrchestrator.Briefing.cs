@@ -275,7 +275,7 @@ public sealed partial class CallOrchestrator
             }
 
             Dossier = built;
-            MergeReferencedLinks(resolvedLinks);
+            MergeReferencedLinks(resolvedLinks, expectedGeneration);
             if (built.MeetingTitle.Length > 0)
             {
                 ActiveCallName = built.MeetingTitle;
@@ -301,7 +301,7 @@ public sealed partial class CallOrchestrator
             }
         }
 #pragma warning disable CA1031 // Non-fatal if calendar/notes have no match, as upstream.
-        catch (Exception error)
+        catch (Exception error) when (error is not OperationCanceledException)
 #pragma warning restore CA1031
         {
             _log.Info("brief", $"Pre-call brief failed: {error.Message}");

@@ -54,6 +54,8 @@ public sealed partial class CallOrchestrator : ObservableObject, IDisposable
     private readonly Func<DateTimeOffset> _nowProvider;
     private readonly AudioLevelThrottle _micLevelThrottle = new(minInterval: 0.05);
     private readonly AudioLevelThrottle _remoteLevelThrottle = new(minInterval: 0.05);
+    private readonly CancellationTokenSource _disposalCts = new();
+    private readonly CancellationToken _disposalToken;
 
     private ClaudePersistentSession? _persistentCoachSession;
     private ClaudePersistentSession? _warmResearchSession;
@@ -120,11 +122,14 @@ public sealed partial class CallOrchestrator : ObservableObject, IDisposable
         _calendarProvider = calendarProvider ?? new NullCalendarProvider();
         _log = logger ?? CueLogger.Shared;
         _nowProvider = nowProvider ?? (() => DateTimeOffset.UtcNow);
+        _disposalToken = _disposalCts.Token;
         _callEndMonitor = callEndMonitor ?? new CallEndMonitor(nowProvider: _nowProvider, log: _log);
         WireCallEndMonitorCallbacks();
     }
 
     internal CallContextStore ContextStore => _contextStore;
+
+    internal ulong SessionGeneration => _sessionGeneration;
 
     internal UiTask? DebounceTask { get; private set; }
 
@@ -345,6 +350,10 @@ public sealed partial class CallOrchestrator : ObservableObject, IDisposable
         var clampedEnd = end > start ? end : start;
         var targetExportPath = _activeExportPath;
         _activeExportPath = null;
+
+        // Windows (plan 036): ensure every trailing final flushed by StopCaptureAndSpeechAsync has landed
+        // in _contextStore before pruning post-hangup segments.
+        await DrainTrailingCommitsAsync();
 
         // When auto-end clamps the end back to hangup / sleep start, prune any segments committed during the
         // pre-countdown debounce window so they never appear in the exported transcript or post-call summary.
@@ -1239,16 +1248,25 @@ public sealed partial class CallOrchestrator : ObservableObject, IDisposable
         Workers = workers;
     }
 
-    private void MergeReferencedLinks(EquatableArray<CardLink> links)
+    internal void MergeReferencedLinks(EquatableArray<CardLink> links, ulong? expectedGeneration = null)
     {
         if (links.Count == 0)
         {
             return;
         }
+        var targetGeneration = expectedGeneration ?? _sessionGeneration;
+        if (targetGeneration != _sessionGeneration)
+        {
+            return;
+        }
         StartUiTask(async _ =>
         {
+            if (_sessionGeneration != targetGeneration)
+            {
+                return;
+            }
             var added = await _contextStore.RegisterLinks(links);
-            if (added.Count == 0)
+            if (added.Count == 0 || _sessionGeneration != targetGeneration)
             {
                 return;
             }
@@ -1357,10 +1375,20 @@ public sealed partial class CallOrchestrator : ObservableObject, IDisposable
             return;
         }
         _disposed = true;
+        try
+        {
+            _disposalCts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        _disposalCts.Dispose();
         _callEndMonitor.Stop();
         if (State is CallSessionState.Active or CallSessionState.Starting)
         {
             _audioCapture.Stop();
+            // Windows (plan 036): non-blocking stop avoids deadlocking a single-threaded WPF UI dispatcher during shutdown.
+            _ = StopSpeechOnDisposeAsync();
         }
         foreach (var task in new[] { _prewarmTask, DebounceTask, _coachLoopTask, _preemptLoopTask, BriefingTask, MidCallMemoryHydrationTask, _memoryConsolidationTask })
         {
@@ -1372,5 +1400,19 @@ public sealed partial class CallOrchestrator : ObservableObject, IDisposable
         }
         _ = _persistentCoachSession?.StopAsync();
         _ = _warmResearchSession?.StopAsync();
+    }
+
+    private async Task StopSpeechOnDisposeAsync()
+    {
+        try
+        {
+            await _speechEngine.StopAllAsync().ConfigureAwait(false);
+        }
+#pragma warning disable CA1031 // Best-effort non-blocking teardown on Dispose; must not raise an unobserved task exception.
+        catch (Exception error)
+#pragma warning restore CA1031
+        {
+            _log.Warn("session", $"Speech teardown on dispose failed: {error.Message}");
+        }
     }
 }

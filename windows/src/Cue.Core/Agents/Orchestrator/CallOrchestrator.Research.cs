@@ -9,6 +9,7 @@ public sealed partial class CallOrchestrator
 {
     private sealed record ResearchDispatch(
         Guid WorkerID,
+        ulong SessionGeneration,
         string Query,
         string Reason,
         string? TargetCardID,
@@ -50,6 +51,7 @@ public sealed partial class CallOrchestrator
         // Reserve the concurrency slot SYNCHRONOUSLY before any await to prevent bursts exceeding the cap
         var dispatch = new ResearchDispatch(
             Guid.NewGuid(),
+            _sessionGeneration,
             query,
             reason,
             targetCardID,
@@ -360,13 +362,27 @@ public sealed partial class CallOrchestrator
                 card,
                 preserveExistingContent: isWorkerRedirectedUpdate);
             await _contextStore.RegisterOrUpdateActiveCard(savedTip);
-            MergeReferencedLinks(savedTip.Links);
+            MergeReferencedLinks(savedTip.Links, d.SessionGeneration);
             await _contextStore.MarkQueryFinished(d.WorkerID);
+        }
+        catch (OperationCanceledException)
+        {
+            // Windows (plan 036): cancellation during call stop/teardown must not mark the worker as failed.
+            RemoveWorker(d.WorkerID);
+            if (!d.BypassDedupe && _sessionGeneration == d.SessionGeneration)
+            {
+                await _contextStore.UnregisterResearchQuery(d.Query);
+            }
         }
 #pragma warning disable CA1031 // Any failure, including AgentBackendError.TurnFailed, fails the worker; never card content.
         catch (Exception error)
 #pragma warning restore CA1031
         {
+            if (task.IsCancelled || _sessionGeneration != d.SessionGeneration)
+            {
+                RemoveWorker(d.WorkerID);
+                return;
+            }
             _log.Warn("research", $"Worker failed (allowing retry): {d.Query} | {error.Message}");
             await _contextStore.UnregisterResearchQuery(d.Query);
             await _contextStore.MarkQueryFinished(d.WorkerID);

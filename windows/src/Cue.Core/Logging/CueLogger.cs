@@ -51,6 +51,7 @@ public sealed class CueLogger : ISettingsStoreLog
 
     private readonly Channel<Action> _queue = Channel.CreateUnbounded<Action>(
         new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
+    private readonly Task _consumerTask;
 
     private readonly Lock _flagLock = new();
     private bool _llmTraceEnabledStorage;
@@ -126,7 +127,7 @@ public sealed class CueLogger : ISettingsStoreLog
         _maxLLMTraceFiles = Math.Max(1, maxLLMTraceFiles);
         CreateOwnerOnlyFile = createOwnerOnlyFile ?? DefaultCreateOwnerOnlyFile;
 
-        _ = Task.Run(ConsumeQueueAsync);
+        _consumerTask = Task.Run(ConsumeQueueAsync);
 
         Enqueue(() =>
         {
@@ -175,9 +176,19 @@ public sealed class CueLogger : ISettingsStoreLog
     /// <summary>Blocks until all previously enqueued log writes and rotation tasks complete.</summary>
     public void Flush()
     {
+        if (_consumerTask.IsCompleted)
+        {
+            return;
+        }
         using var drained = new ManualResetEventSlim(false);
         Enqueue(drained.Set);
-        drained.Wait();
+        while (!drained.Wait(TimeSpan.FromMilliseconds(50)))
+        {
+            if (_consumerTask.IsCompleted)
+            {
+                return;
+            }
+        }
     }
 
     public void StartSessionTrace(string label, string backend)
@@ -456,6 +467,12 @@ public sealed class CueLogger : ISettingsStoreLog
             }
             catch (UnauthorizedAccessException)
             {
+            }
+#pragma warning disable CA1031 // Windows (plan 036): the single logging consumer must never die or subsequent Flush() calls deadlock and queued logs leak.
+            catch (Exception ex)
+#pragma warning restore CA1031
+            {
+                Trace.WriteLine($"[CueLogger] queue item failed: {ex.GetType().Name}: {ex.Message}");
             }
         }
     }

@@ -5,6 +5,8 @@
 // raises AgentBackendError.TurnFailed and leaves the process alive and the recycle counter unchanged.
 
 using System.Globalization;
+using Cue.Core.Logging;
+using Cue.Core.Models;
 
 namespace Cue.Core.Agents.Claude;
 
@@ -35,7 +37,7 @@ public sealed class ClaudePersistentSession : IAsyncDisposable
 
     private readonly Lock _lock = new();
     private Child? _child;
-    private Task<int?> _lastShutdown = Task.FromResult<int?>(null);
+    private readonly List<Task<int?>> _shutdowns = [];
     private ulong _processGeneration;
     private int _turnsInCurrentProcess;
     private Task? _inFlightPrewarm;
@@ -49,6 +51,7 @@ public sealed class ClaudePersistentSession : IAsyncDisposable
     private ClaudeToolCallTracker _toolTracker;
     private bool _isBusy;
     private bool _isWarmed;
+    private bool _stopped;
 
     public ClaudePersistentSession(
         CliHost host,
@@ -130,6 +133,10 @@ public sealed class ClaudePersistentSession : IAsyncDisposable
     {
         lock (_lock)
         {
+            if (_stopped)
+            {
+                return Task.FromCanceled(new CancellationToken(canceled: true));
+            }
             if (_isWarmed && _child is { IsRunning: true })
             {
                 return Task.CompletedTask;
@@ -158,7 +165,7 @@ public sealed class ClaudePersistentSession : IAsyncDisposable
         {
             lock (_lock)
             {
-                if (cancellation.IsCancellationRequested || _prewarmCancellation != cancellation || _isBusy)
+                if (_stopped || cancellation.IsCancellationRequested || _prewarmCancellation != cancellation || _isBusy)
                 {
                     return;
                 }
@@ -209,21 +216,61 @@ public sealed class ClaudePersistentSession : IAsyncDisposable
 
     public void StartIfNeeded()
     {
-        lock (_lock)
+        var child = TryInstallChild(CancellationToken.None, out var abandoned, out var aborted);
+        if (abandoned is { } cleanup)
         {
-            StartIfNeededLocked();
+            CleanupAbandonedChildSync(cleanup);
+        }
+        if (aborted || child is null)
+        {
+            throw new OperationCanceledException();
         }
     }
 
-    private void StartIfNeededLocked()
+    private async Task<Child> EnsureChildStartedAsync(CancellationToken cancellationToken)
     {
-        if (_child is { IsRunning: true })
+        var child = TryInstallChild(cancellationToken, out var abandoned, out var aborted);
+        if (abandoned is { } cleanup)
         {
-            return;
+            await CleanupAbandonedChildAsync(cleanup).ConfigureAwait(false);
         }
-        // Tear down any stale subprocess state WITHOUT cancelling an in-flight prewarm task
-        // (this runs inside the prewarm turn too).
-        TearDownProcessLocked(graceful: false);
+        if (aborted || child is null)
+        {
+            throw new OperationCanceledException(cancellationToken);
+        }
+        return child;
+    }
+
+    // Windows (plan 036): prepare and launch outside _lock so TrySendTurnIfIdleAsync never blocks on disk or process I/O.
+    private Child? TryInstallChild(
+        CancellationToken cancellationToken,
+        out AbandonedChild? abandoned,
+        out bool aborted)
+    {
+        abandoned = null;
+        aborted = false;
+
+        lock (_lock)
+        {
+            if (_stopped)
+            {
+                aborted = true;
+                return null;
+            }
+            if (_child is { IsRunning: true } existing)
+            {
+                return existing;
+            }
+            // Tear down any stale subprocess state WITHOUT cancelling an in-flight prewarm task
+            // (this runs inside the prewarm turn too).
+            TearDownProcessLocked(graceful: false);
+        }
+
+        if (cancellationToken.IsCancellationRequested)
+        {
+            aborted = true;
+            return null;
+        }
 
         var cli = _host.RequireCli("claude", _cliPathOverride);
         var spec = ClaudeCLIBackend.BuildLaunchSpec(
@@ -257,23 +304,77 @@ public sealed class ClaudePersistentSession : IAsyncDisposable
         }
         _host.Registry.Register(process);
 
-        var child = new Child(process, plan.TempFiles, restrictedWorkspace);
-        _child = child;
-        _processGeneration++;
-        _turnsInCurrentProcess = 0;
-
-        var lines = new ClaudeStreamLineBuffer();
-        child.Stdout = SubprocessRunner.ReadToEndAsync(process.StandardOutput, (buffer, count) =>
+        var candidate = new Child(process, plan.TempFiles, restrictedWorkspace);
+        Child? installed;
+        lock (_lock)
         {
-            foreach (var line in lines.Append(buffer.AsSpan(0, count)))
+            if (_stopped || cancellationToken.IsCancellationRequested)
             {
-                HandleStdoutLine(line, child);
+                abandoned = new AbandonedChild(process, plan.TempFiles, restrictedWorkspace);
+                aborted = true;
+                return null;
             }
-        });
-        child.Stderr = SubprocessRunner.ReadToEndAsync(
-            process.StandardError,
-            (buffer, count) => child.StderrTail.Append(buffer.AsSpan(0, count)));
-        child.Supervisor = Task.Run(() => SuperviseAsync(child));
+            if (_child is { IsRunning: true } existing)
+            {
+                abandoned = new AbandonedChild(process, plan.TempFiles, restrictedWorkspace);
+                installed = existing;
+            }
+            else
+            {
+                _child = candidate;
+                _processGeneration++;
+                _turnsInCurrentProcess = 0;
+                installed = candidate;
+            }
+        }
+
+        if (ReferenceEquals(installed, candidate))
+        {
+            StartChildIo(candidate);
+        }
+        return installed;
+    }
+
+    private void StartChildIo(Child child)
+    {
+        try
+        {
+            var lines = new ClaudeStreamLineBuffer();
+            child.Stdout = SubprocessRunner.ReadToEndAsync(child.Process.StandardOutput, (buffer, count) =>
+            {
+                foreach (var line in lines.Append(buffer.AsSpan(0, count)))
+                {
+                    HandleStdoutLine(line, child);
+                }
+            });
+            child.Stderr = SubprocessRunner.ReadToEndAsync(
+                child.Process.StandardError,
+                (buffer, count) => child.StderrTail.Append(buffer.AsSpan(0, count)));
+            child.AttachSupervisor(Task.Run(() => SuperviseAsync(child)));
+        }
+        catch
+        {
+            child.AttachSupervisor(Task.CompletedTask);
+            throw;
+        }
+    }
+
+    private async Task CleanupAbandonedChildAsync(AbandonedChild abandoned)
+    {
+        abandoned.Process.Kill();
+        _host.Registry.Unregister(abandoned.Process);
+        await abandoned.Process.DisposeAsync().ConfigureAwait(false);
+        ClaudeCLIBackend.DeleteTempFiles(abandoned.TempFiles, _host.Logger);
+        WindowsToolPolicy.CleanupWorkspace(abandoned.RestrictedWorkspace);
+    }
+
+    private void CleanupAbandonedChildSync(AbandonedChild abandoned)
+    {
+        abandoned.Process.Kill();
+        _host.Registry.Unregister(abandoned.Process);
+        abandoned.Process.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        ClaudeCLIBackend.DeleteTempFiles(abandoned.TempFiles, _host.Logger);
+        WindowsToolPolicy.CleanupWorkspace(abandoned.RestrictedWorkspace);
     }
 
     /// <summary>Waits for the child to end, drains its pipes, then releases it.</summary>
@@ -312,47 +413,87 @@ public sealed class ClaudePersistentSession : IAsyncDisposable
 
     private void HandleStdoutLine(string line, Child child)
     {
+        ClaudeToolCallTracker tracker;
         Action<string>? statusHandler;
-        string? status;
-        TaskCompletionSource<string>? completed = null;
-        var final = "";
-        string? failure = null;
-
         lock (_lock)
         {
             if (_child != child)
             {
                 return;
             }
-            status = _toolTracker.ObserveLine(line);
+            tracker = _toolTracker;
             statusHandler = _activeStatusHandler;
+        }
 
-            if (ClaudeStreamParser.DecodeJSONLine(line) is var (obj, type))
+        var status = tracker.ObserveLine(line);
+        var decoded = ClaudeStreamParser.DecodeJSONLine(line);
+        var failure = decoded is { Type: "result" } ? ClaudeCLIBackend.FailedTurnText(line) : null;
+
+        IReadOnlyList<string>? deleteTempFiles = null;
+        TurnRecord? turnRecord = null;
+        TaskCompletionSource<string>? completed = null;
+        var final = "";
+
+        if (decoded is var (obj, type))
+        {
+            if (type == "system" && JsonLookup.String(obj, "subtype") == "init")
             {
-                if (type == "system" && JsonLookup.String(obj, "subtype") == "init")
+                lock (_lock)
                 {
-                    ClaudeCLIBackend.DeleteTempFiles(child.TempFiles, _host.Logger);
-                }
-                else if (type == "assistant")
-                {
-                    var texts = ClaudeStreamParser.ExtractAssistantTexts(obj);
-                    if (!texts.IsEmpty)
+                    if (_child == child)
                     {
-                        _assistantFallback = string.Join("\n", texts);
+                        deleteTempFiles = child.TempFiles;
                     }
                 }
-                else if (type == "result")
+            }
+            else if (type == "assistant")
+            {
+                var texts = ClaudeStreamParser.ExtractAssistantTexts(obj);
+                if (!texts.IsEmpty)
                 {
-                    final = JsonLookup.String(obj, "result") is { Length: > 0 } text ? text : _assistantFallback;
+                    var joined = string.Join("\n", texts);
+                    lock (_lock)
+                    {
+                        if (_child == child)
+                        {
+                            _assistantFallback = joined;
+                        }
+                    }
+                }
+            }
+            else if (type == "result")
+            {
+                var resultText = JsonLookup.String(obj, "result");
+                lock (_lock)
+                {
+                    if (_child != child)
+                    {
+                        return;
+                    }
+                    final = !string.IsNullOrWhiteSpace(resultText) ? resultText : _assistantFallback;
                     _assistantFallback = "";
-                    failure = ClaudeCLIBackend.FailedTurnText(line);
-                    RecordTurnLocked(line, final);
+                    turnRecord = new TurnRecord(
+                        line,
+                        final,
+                        _activeTurnLabel,
+                        _activeTurnStartedAt,
+                        _processGeneration,
+                        _activeTurnPrompt,
+                        _host.Logger.IsLLMTraceEnabled ? tracker.SnapshotTraceEntries() : default);
                     completed = _pending;
                     _pending = null;
                 }
             }
         }
 
+        if (deleteTempFiles is not null)
+        {
+            ClaudeCLIBackend.DeleteTempFiles(deleteTempFiles, _host.Logger);
+        }
+        if (turnRecord is { } record)
+        {
+            RecordTurn(record);
+        }
         if (status is not null)
         {
             statusHandler?.Invoke(status);
@@ -361,18 +502,22 @@ public sealed class ClaudePersistentSession : IAsyncDisposable
         {
             completed?.TrySetException(new AgentBackendError.TurnFailed(failure));
         }
+        else if (completed is not null && string.IsNullOrWhiteSpace(final))
+        {
+            completed.TrySetException(new AgentBackendError.EmptyOutput());
+        }
         else
         {
             completed?.TrySetResult(final);
         }
     }
 
-    private void RecordTurnLocked(string resultLine, string final)
+    private void RecordTurn(TurnRecord record)
     {
         var logger = _host.Logger;
-        var label = _activeTurnLabel;
-        var wallMs = (int)(_host.TimeProvider.GetUtcNow() - _activeTurnStartedAt).TotalMilliseconds;
-        var telemetry = ClaudeStreamParser.ParseStreamJSONLines([resultLine]).Telemetry;
+        var label = record.Label;
+        var wallMs = (int)(_host.TimeProvider.GetUtcNow() - record.StartedAt).TotalMilliseconds;
+        var telemetry = ClaudeStreamParser.ParseStreamJSONLines([record.ResultLine]).Telemetry;
         if (!telemetry.PermissionDenials.IsEmpty)
         {
             logger.Warn("claude", $"[{label}] Permission denials: {string.Join(" | ", telemetry.PermissionDenials)}");
@@ -395,7 +540,7 @@ public sealed class ClaudePersistentSession : IAsyncDisposable
         var traceMeta = new Dictionary<string, string>(metricFields, StringComparer.Ordinal)
         {
             ["persistent"] = "true",
-            ["process_generation"] = _processGeneration.ToString(CultureInfo.InvariantCulture),
+            ["process_generation"] = record.ProcessGeneration.ToString(CultureInfo.InvariantCulture),
         };
         if (!telemetry.PermissionDenials.IsEmpty)
         {
@@ -406,10 +551,10 @@ public sealed class ClaudePersistentSession : IAsyncDisposable
             backend: "claude-persistent",
             model: telemetry.ModelName ?? _model ?? "",
             systemPrompt: _systemPrompt,
-            prompt: _activeTurnPrompt,
-            response: final,
+            prompt: record.Prompt,
+            response: record.Final,
             durationMs: wallMs,
-            toolCalls: _toolTracker.SnapshotTraceEntries(),
+            toolCalls: record.ToolCalls,
             metadata: traceMeta);
     }
 
@@ -437,7 +582,7 @@ public sealed class ClaudePersistentSession : IAsyncDisposable
         {
             return;
         }
-        if (fallback.Length > 0)
+        if (!string.IsNullOrWhiteSpace(fallback))
         {
             pending.TrySetResult(fallback);
         }
@@ -477,6 +622,10 @@ public sealed class ClaudePersistentSession : IAsyncDisposable
         Task? prewarm;
         lock (_lock)
         {
+            if (_stopped)
+            {
+                throw new OperationCanceledException(cancellationToken);
+            }
             prewarm = _inFlightPrewarm;
         }
         if (prewarm is not null)
@@ -492,6 +641,10 @@ public sealed class ClaudePersistentSession : IAsyncDisposable
         cancellationToken.ThrowIfCancellationRequested();
         lock (_lock)
         {
+            if (_stopped)
+            {
+                throw new OperationCanceledException(cancellationToken);
+            }
             if (_isBusy)
             {
                 throw new AgentBackendError.ProcessLaunchFailed("Persistent session is currently busy");
@@ -516,7 +669,7 @@ public sealed class ClaudePersistentSession : IAsyncDisposable
         cancellationToken.ThrowIfCancellationRequested();
         lock (_lock)
         {
-            if (_isBusy || _inFlightPrewarm is not null)
+            if (_stopped || _isBusy || _inFlightPrewarm is not null)
             {
                 return null;
             }
@@ -538,19 +691,32 @@ public sealed class ClaudePersistentSession : IAsyncDisposable
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var child = await EnsureChildStartedAsync(cancellationToken).ConfigureAwait(false);
             var turn = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             Stream stdin;
             lock (_lock)
             {
+                if (_stopped)
+                {
+                    throw new OperationCanceledException(cancellationToken);
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+                if (_child != child)
+                {
+                    if (child.Exit.IsCompletedSuccessfully && child.Exit.Result != 0)
+                    {
+                        throw new AgentBackendError.NonZeroExit(child.Exit.Result, child.StderrTail.Snapshot());
+                    }
+                    throw new AgentBackendError.EmptyOutput();
+                }
                 _activeTurnLabel = label;
                 _activeTurnPrompt = userMessage;
                 _activeTurnStartedAt = _host.TimeProvider.GetUtcNow();
                 _toolTracker = new ClaudeToolCallTracker(label, _host.Logger);
-                StartIfNeededLocked();
                 _activeStatusHandler = onStatus;
                 _assistantFallback = "";
                 _pending = turn;
-                stdin = _child!.Process.StandardInput;
+                stdin = child.Process.StandardInput;
             }
 
             var effectiveTimeout = SubprocessRunner.ClampTimeout(timeoutSeconds);
@@ -583,6 +749,10 @@ public sealed class ClaudePersistentSession : IAsyncDisposable
 
             lock (_lock)
             {
+                if (_stopped)
+                {
+                    throw new OperationCanceledException(cancellationToken);
+                }
                 _isWarmed = true;
                 if (countsTowardRecycle)
                 {
@@ -610,14 +780,18 @@ public sealed class ClaudePersistentSession : IAsyncDisposable
     /// External teardown: cancels any in-flight prewarm, closes stdin, waits up to 10 s for the process to exit and
     /// then kills what remains. Returns the exit code when the process ended on its own, else <c>null</c>.
     /// </summary>
-    public Task<int?> StopAsync()
+    public async Task<int?> StopAsync()
     {
         CancellationTokenSource? prewarm;
+        Task<int?>[] shutdowns;
         lock (_lock)
         {
+            _stopped = true;
             prewarm = _prewarmCancellation;
             _prewarmCancellation = null;
             _inFlightPrewarm = null;
+            TearDownProcessLocked(graceful: true);
+            shutdowns = [.. _shutdowns];
         }
         try
         {
@@ -626,11 +800,19 @@ public sealed class ClaudePersistentSession : IAsyncDisposable
         catch (ObjectDisposedException)
         {
         }
+        if (shutdowns.Length == 0)
+        {
+            return null;
+        }
+        var results = await Task.WhenAll(shutdowns).ConfigureAwait(false);
         lock (_lock)
         {
-            TearDownProcessLocked(graceful: true);
-            return _lastShutdown;
+            foreach (var task in shutdowns)
+            {
+                _shutdowns.Remove(task);
+            }
         }
+        return results[^1];
     }
 
     public async ValueTask DisposeAsync() => await StopAsync().ConfigureAwait(false);
@@ -657,8 +839,9 @@ public sealed class ClaudePersistentSession : IAsyncDisposable
         {
             child.Process.Kill();
         }
+        _shutdowns.RemoveAll(static task => task.IsCompleted);
         // Off the caller's thread and context: a quit handler may block on StopAsync.
-        _lastShutdown = Task.Run(() => ShutdownAsync(child, graceful));
+        _shutdowns.Add(Task.Run(() => ShutdownAsync(child, graceful)));
     }
 
     private async Task<int?> ShutdownAsync(Child child, bool graceful)
@@ -683,12 +866,28 @@ public sealed class ClaudePersistentSession : IAsyncDisposable
                 child.Process.Kill();
             }
         }
-        await child.Supervisor.ConfigureAwait(false);
+        await child.WaitForSupervisorAsync().ConfigureAwait(false);
         return exitCode;
     }
 
+    private readonly record struct AbandonedChild(
+        IManagedProcess Process,
+        IReadOnlyList<string> TempFiles,
+        string? RestrictedWorkspace);
+
+    private readonly record struct TurnRecord(
+        string ResultLine,
+        string Final,
+        string Label,
+        DateTimeOffset StartedAt,
+        ulong ProcessGeneration,
+        string Prompt,
+        EquatableArray<LLMToolTraceEntry> ToolCalls);
+
     private sealed class Child(IManagedProcess process, IReadOnlyList<string> tempFiles, string? restrictedWorkspace)
     {
+        private readonly TaskCompletionSource<Task> _supervisorReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public IManagedProcess Process { get; } = process;
 
         public IReadOnlyList<string> TempFiles { get; } = tempFiles;
@@ -703,8 +902,14 @@ public sealed class ClaudePersistentSession : IAsyncDisposable
 
         public Task Stderr { get; set; } = Task.CompletedTask;
 
-        public Task Supervisor { get; set; } = Task.CompletedTask;
-
         public bool IsRunning => !Exit.IsCompleted;
+
+        public void AttachSupervisor(Task supervisor) => _supervisorReady.TrySetResult(supervisor);
+
+        public async Task WaitForSupervisorAsync()
+        {
+            var supervisor = await _supervisorReady.Task.ConfigureAwait(false);
+            await supervisor.ConfigureAwait(false);
+        }
     }
 }

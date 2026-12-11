@@ -127,6 +127,16 @@ public sealed partial class CallOrchestrator
         }
     }
 
+    private async Task DrainTrailingCommitsAsync()
+    {
+        while (_trailingCommits.Count > 0)
+        {
+            var pending = _trailingCommits.ToArray();
+            _trailingCommits.Clear();
+            await Task.WhenAll(pending);
+        }
+    }
+
     private void StageTranscriptionSegmentDuringSoftPause(TranscriptSegment seg)
     {
         IEnumerable<TranscriptSegment> committedHistory = PendingGraceEchoRemovals.Count == 0
@@ -345,6 +355,7 @@ public sealed partial class CallOrchestrator
 
     private async Task RunCoachTurnAsync(CancellationToken cancellationToken)
     {
+        var expectedGeneration = _sessionGeneration;
         var previousCursor = await _contextStore.CurrentCoachedSegmentCount();
         var (delta, tail) = await _contextStore.ConsumeTranscriptDeltaForCoach();
         if (State != CallSessionState.Active || cancellationToken.IsCancellationRequested || delta.Count == 0)
@@ -558,7 +569,7 @@ public sealed partial class CallOrchestrator
                     }
                     InsertTip(card);
                     await _contextStore.RegisterOrUpdateActiveCard(card);
-                    MergeReferencedLinks(resolvedLinks);
+                    MergeReferencedLinks(resolvedLinks, expectedGeneration);
                     if (e2eMs is { } shown)
                     {
                         _log.Info("e2e", $"Coach card '{card.Title}' shown in {shown}ms from utterance");
@@ -580,7 +591,7 @@ public sealed partial class CallOrchestrator
             }
         }
 #pragma warning disable CA1031 // Any turn failure, including AgentBackendError.TurnFailed, rolls back; never card content.
-        catch (Exception error)
+        catch (Exception error) when (error is not OperationCanceledException)
 #pragma warning restore CA1031
         {
             // Roll back the transcript cursor on transient error so speech isn't silently lost
@@ -732,7 +743,7 @@ public sealed partial class CallOrchestrator
                 }
             }
 #pragma warning disable CA1031 // Non-fatal, as upstream.
-            catch (Exception error)
+            catch (Exception error) when (error is not OperationCanceledException)
 #pragma warning restore CA1031
             {
                 _log.Info("preempt", $"Preemptor turn failed: {error.Message}");

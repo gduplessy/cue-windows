@@ -265,7 +265,40 @@ public sealed partial class ClaudeCLIBackend : IAgentBackend
         {
             return null;
         }
-        return JsonLookup.String(obj, "result") is { Length: > 0 } text ? text : null;
+        if (JsonLookup.String(obj, "result") is { } rawResult)
+        {
+            var trimmed = SwiftText.TrimWhitespaceAndNewlines(rawResult);
+            if (trimmed.Length > 0)
+            {
+                return trimmed;
+            }
+        }
+        if (obj.TryGetProperty("errors", out var errorsProp) && errorsProp.ValueKind == JsonValueKind.Array)
+        {
+            var entries = new List<string>();
+            foreach (var item in errorsProp.EnumerateArray())
+            {
+                var entry = item.ValueKind switch
+                {
+                    JsonValueKind.String => item.GetString(),
+                    JsonValueKind.Object => JsonLookup.String(item, "message") ?? item.GetRawText(),
+                    _ => null,
+                };
+                if (entry is not null)
+                {
+                    var trimmed = SwiftText.TrimWhitespaceAndNewlines(entry);
+                    if (trimmed.Length > 0)
+                    {
+                        entries.Add(trimmed);
+                    }
+                }
+            }
+            if (entries.Count > 0)
+            {
+                return string.Join("; ", entries);
+            }
+        }
+        return "CLI turn returned is_error with no detail";
     }
 
     internal static Dictionary<string, string> MetricFields(AgentTelemetry telemetry, string model)

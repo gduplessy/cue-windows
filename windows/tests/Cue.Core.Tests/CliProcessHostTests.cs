@@ -467,4 +467,132 @@ public sealed class CliProcessHostTests : IDisposable
         Assert.Null(exitCode);
         Assert.True(_fake.Launcher.Processes[0].Killed);
     }
+
+    [Fact]
+    public async Task StopDuringWaitingPrewarmPreventsSpawnAndRejectsSubsequentTurns()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _fake.Launcher.OnStart = process =>
+        {
+            process.Emit(Init);
+            process.Stdin.OnLine = _ => started.TrySetResult();
+            process.Stdin.OnClosed = () => process.Exit(0);
+        };
+        await using var session = NewSession();
+
+        var prewarm = session.PrewarmAsync();
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var waitingTurn = session.SendTurnAsync("after-prewarm");
+
+        await session.StopAsync();
+        await prewarm;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waitingTurn);
+        Assert.Single(_fake.Launcher.Processes);
+        Assert.Equal(0, _fake.Host.Registry.ActiveCount);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => session.SendTurnAsync("after-stop"));
+        Assert.Null(await session.TrySendTurnIfIdleAsync("after-stop"));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => session.PrewarmAsync());
+    }
+
+    [Fact]
+    public async Task StopDuringSlowProcessStartKillsAbandonedChildAndCleansUp()
+    {
+        var launchEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var allowLaunchToFinish = new ManualResetEventSlim(false);
+        _fake.Launcher.OnStart = _ =>
+        {
+            launchEntered.TrySetResult();
+            allowLaunchToFinish.Wait(TimeSpan.FromSeconds(5));
+        };
+        await using var session = NewSession();
+
+        var turn = Task.Run(() => session.SendTurnAsync("slow-start"));
+        await launchEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        try
+        {
+            await session.StopAsync();
+        }
+        finally
+        {
+            allowLaunchToFinish.Set();
+        }
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => turn);
+        var child = Assert.Single(_fake.Launcher.Processes);
+        Assert.True(child.Killed);
+        Assert.True(child.Disposed);
+        Assert.Equal(0, _fake.Host.Registry.ActiveCount);
+        Assert.Empty(_fake.PromptFiles);
+        Assert.Null(await session.TrySendTurnIfIdleAsync("after-stop"));
+    }
+
+    [Fact]
+    public async Task TrySendTurnIfIdleReturnsNullImmediatelyDuringSlowPrewarmLaunch()
+    {
+        var launchEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var allowLaunchToFinish = new ManualResetEventSlim(false);
+        _fake.Launcher.OnStart = process =>
+        {
+            launchEntered.TrySetResult();
+            allowLaunchToFinish.Wait(TimeSpan.FromSeconds(5));
+            Session()(process);
+        };
+        await using var session = NewSession();
+
+        var prewarm = session.PrewarmAsync();
+        await launchEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        try
+        {
+            var result = await session.TrySendTurnIfIdleAsync("overflow-query").WaitAsync(TimeSpan.FromSeconds(1));
+            Assert.Null(result);
+        }
+        finally
+        {
+            allowLaunchToFinish.Set();
+        }
+
+        await prewarm;
+    }
+
+    [Fact]
+    public async Task EmptyErrorResultThrowsTurnFailedWithErrorsOrFallback()
+    {
+        _fake.Launcher.OnStart = OneShot(
+            """{"type":"result","subtype":"error_during_execution","is_error":true,"result":"","errors":["API 529 overloaded","rate limited"],"session_id":"s1"}""");
+        var withErrors = await Assert.ThrowsAsync<AgentBackendError.TurnFailed>(
+            () => new ClaudeCLIBackend(_fake.Host).RunAsync(Request()));
+        Assert.Equal("API 529 overloaded; rate limited", withErrors.ResultText);
+
+        _fake.Launcher.OnStart = OneShot(
+            """{"type":"result","subtype":"error_during_execution","is_error":true,"result":"   ","session_id":"s1"}""");
+        var noDetail = await Assert.ThrowsAsync<AgentBackendError.TurnFailed>(
+            () => new ClaudeCLIBackend(_fake.Host).RunAsync(Request()));
+        Assert.Equal("CLI turn returned is_error with no detail", noDetail.ResultText);
+
+        _fake.Launcher.OnStart = Session(_ =>
+            """{"type":"result","subtype":"error_during_execution","is_error":true,"result":"","session_id":"s1"}""");
+        await using var session = NewSession();
+        var persistentError = await Assert.ThrowsAsync<AgentBackendError.TurnFailed>(() => session.SendTurnAsync("a"));
+        Assert.Equal("CLI turn returned is_error with no detail", persistentError.ResultText);
+    }
+
+    [Fact]
+    public async Task PersistentEmptyNonErrorResultThrowsEmptyOutputWithoutRecycling()
+    {
+        _fake.Launcher.OnStart = Session(n => n == 1
+            ? """{"type":"result","subtype":"success","is_error":false,"result":"   ","session_id":"s1"}"""
+            : Result("real answer"));
+        await using var session = NewSession(maxTurnsBeforeRecycle: 1);
+
+        await Assert.ThrowsAsync<AgentBackendError.EmptyOutput>(() => session.SendTurnAsync("a"));
+        Assert.False(session.NeedsFreshContext());
+        Assert.Single(_fake.Launcher.Processes);
+
+        Assert.Equal("real answer", await session.SendTurnAsync("b"));
+        Assert.True(session.NeedsFreshContext());
+        Assert.Single(_fake.Launcher.Processes);
+    }
 }
