@@ -39,28 +39,28 @@ The Windows version is a rewrite in C# (.NET 10 and WPF). The original Swift sou
 
 ## Status
 
-**Preview.** [0.1.0 preview 1](https://github.com/gduplessy/cue-windows/releases/tag/win-v0.1.0-preview.1) is out as an unsigned installer; you can also build from source. The pieces below have automated tests, but **a complete live call, from audio to exported notes, has not been verified end to end.**
+**Preview.** [0.1.0 preview 2](https://github.com/gduplessy/cue-windows/releases/tag/win-v0.1.0-preview.2) is out as an unsigned installer; you can also build from source. End-to-end live capture (mic and call audio, on-device high-accuracy transcription, live Ask-box Q&A, Markdown call reports and local memory) has been verified on Windows 11 x64 with Claude Code and headphones; meeting-app call detection, Stealth capture checks in Zoom/Teams/Meet, loudspeaker echo and code signing are still open.
 
 | Area | State |
 | --- | --- |
 | Ported core logic (call state, prompts, agents, memory, export) | Built, tested |
-| Microphone and call-audio capture, echo cancellation | Built; partly checked on real hardware |
-| On-device transcription | Built, tested on synthetic speech; accuracy on real calls not measured |
+| Microphone and call-audio capture, echo cancellation | Built; mic and loopback verified on headphones; loudspeaker echo open |
+| On-device transcription | Built; default Zipformer and high-accuracy Parakeet verified on live audio (WER benchmark open) |
 | Call detection and automatic call end | Built; not yet checked against real meeting apps |
-| Tray app, global shortcuts, settings, System Readiness | Built; partly checked by hand |
-| Floating HUD, cards, link chips, banners | Built; screen capture test passes, hands-on and meeting-app checks open |
+| Tray app, global shortcuts, settings, System Readiness | Built; verified by hand on Windows 11 x64 |
+| Floating HUD, cards, link chips, banners | Built; live Ask-box cards and screen-capture test pass; meeting-app Stealth checks open |
 | Installer and updates | Unsigned preview installer published; updates are manual |
 | Code signing and in-app update install | Blocked until a signing certificate is set up |
 | Sign in with Google and Google Calendar | Built against test doubles; live sign-in needs a Google OAuth client |
 | Calendar from a private ICS address (no sign-in) | Built; not tried with a real feed |
-| Security hardening, long-run testing, parity review | Reviewed; the security findings are addressed ([security review](windows/QA/SECURITY_REVIEW.md)); loudspeaker echo, real-CLI long run and live checks open |
+| Security hardening, long-run testing, parity review | Reviewed; hardening plans 030–039 merged ([security review](windows/QA/SECURITY_REVIEW.md)); loudspeaker echo and real meeting-app checks open |
 
 Per-plan detail, including every open check, is in [plans/README.md](plans/README.md).
 
 ## Highlights
 
 - **Two channels, no virtual audio driver.** Your microphone and the call app's audio are captured separately with WASAPI (process loopback), so the transcript separates **You** from **Remote**. An echo canceller handles loudspeaker bleed; it passes its tests but has not been checked against real speakers.
-- **Transcription on your PC.** [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) with a streaming Zipformer model, plus your own vocabulary (names, companies, acronyms). An optional high-accuracy mode adds Parakeet TDT 0.6B v2. English only. The default mode currently produces uppercase text without punctuation.
+- **Transcription on your PC.** [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) with a streaming Zipformer model, plus your own vocabulary (names, companies, acronyms). An optional high-accuracy mode adds Parakeet TDT 0.6B v2 for punctuated, mixed-case transcripts and switches live without restarting Cue. English only. The default mode produces uppercase text without punctuation.
 - **Layered agent pipeline.** A pre-call brief, a warm fast coach that stays quiet unless it has something useful, parallel research workers, and a "likely next questions" strategist.
 - **Call detection.** Notices when a meeting app starts using your microphone and audio, ignores dictation tools, and offers to start. It can end and save the session when the call goes quiet or the app closes.
 - **Memory across calls.** A local Markdown vault of people, organizations, topics, commitments and vocabulary, with extra guards against Windows path tricks.
@@ -115,7 +115,7 @@ flowchart LR
 
 ## Build and run
 
-Download the installer from the [latest preview release](https://github.com/gduplessy/cue-windows/releases/tag/win-v0.1.0-preview.1), or build from source:
+Download the installer from the [latest preview release](https://github.com/gduplessy/cue-windows/releases/tag/win-v0.1.0-preview.2), or build from source:
 
 ```powershell
 git clone https://github.com/gduplessy/cue-windows.git
