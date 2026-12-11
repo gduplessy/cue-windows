@@ -49,6 +49,7 @@ public sealed partial class CallOrchestrator : ObservableObject, IDisposable
     private readonly IQuestionExtractor? _questionExtractor;
     private readonly ICalendarProvider _calendarProvider;
     private readonly CueLogger _log;
+    private readonly Func<ToolAccessPolicy>? _toolAccessProvider;
     private readonly CallContextStore _contextStore = new();
     private readonly CallEndMonitor _callEndMonitor;
     private readonly Func<DateTimeOffset> _nowProvider;
@@ -72,6 +73,8 @@ public sealed partial class CallOrchestrator : ObservableObject, IDisposable
     private int _lastPreemptorSegmentCount;
     private DateTimeOffset? _lastCoachNudgeAt;
     private readonly Dictionary<Guid, (DateTimeOffset LastUpdatedAt, int UpdateCount)> _preemptorCardUpdateState = [];
+    // Windows: suppress repeated unsolicited/preemptor retries after a worker returns found=false.
+    private readonly List<(string RawQuery, HashSet<string> Tokens, DateTimeOffset FailedAt)> _failedUnsolicitedQueries = [];
     private string? _activeExportPath;
     private bool _lastAudioCaptureEnabled = true;
     private (DateTimeOffset EffectiveEndedAt, CallEndReason Reason)? _queuedAutoFinalize;
@@ -101,7 +104,8 @@ public sealed partial class CallOrchestrator : ObservableObject, IDisposable
         IAgentRuntime? agentRuntime = null,
         IQuestionExtractor? questionExtractor = null,
         ICalendarProvider? calendarProvider = null,
-        CueLogger? logger = null)
+        CueLogger? logger = null,
+        Func<ToolAccessPolicy>? toolAccessProvider = null)
     {
         ArgumentNullException.ThrowIfNull(settingsStore);
         ArgumentNullException.ThrowIfNull(speechEngine);
@@ -121,6 +125,7 @@ public sealed partial class CallOrchestrator : ObservableObject, IDisposable
         _questionExtractor = questionExtractor;
         _calendarProvider = calendarProvider ?? new NullCalendarProvider();
         _log = logger ?? CueLogger.Shared;
+        _toolAccessProvider = toolAccessProvider;
         _nowProvider = nowProvider ?? (() => DateTimeOffset.UtcNow);
         _disposalToken = _disposalCts.Token;
         _callEndMonitor = callEndMonitor ?? new CallEndMonitor(nowProvider: _nowProvider, log: _log);
@@ -258,6 +263,7 @@ public sealed partial class CallOrchestrator : ObservableObject, IDisposable
         _lastPreemptorSegmentCount = 0;
         _lastCoachNudgeAt = null;
         _preemptorCardUpdateState.Clear();
+        _failedUnsolicitedQueries.Clear();
         State = CallSessionState.Active;
 
         _callEndMonitor.Start(origin: origin, startedAt: sessionStart, enabled: currentSettings.AutoEndCalls);
@@ -328,6 +334,7 @@ public sealed partial class CallOrchestrator : ObservableObject, IDisposable
         _inFlightTopicTasks.Clear();
         _lastCoachNudgeAt = null;
         _preemptorCardUpdateState.Clear();
+        _failedUnsolicitedQueries.Clear();
 
         if (_questionExtractor is not null)
         {
@@ -479,6 +486,7 @@ public sealed partial class CallOrchestrator : ObservableObject, IDisposable
         _lastCoachProcessGeneration = 0;
         _lastCoachNudgeAt = null;
         _preemptorCardUpdateState.Clear();
+        _failedUnsolicitedQueries.Clear();
         State = CallSessionState.Active;
 
         _callEndMonitor.Start(
@@ -908,6 +916,7 @@ public sealed partial class CallOrchestrator : ObservableObject, IDisposable
         _lastPreemptorSegmentCount = 0;
         _lastCoachNudgeAt = null;
         _preemptorCardUpdateState.Clear();
+        _failedUnsolicitedQueries.Clear();
         StartUiTask(_ => _contextStore.Reset());
     }
 

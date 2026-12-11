@@ -161,6 +161,18 @@ public sealed partial class CallOrchestrator
             }
         }
 
+        // Windows: skip burning a CLI pre-call brief turn when there is no calendar event,
+        // non-generic meeting title, hydrated memory, or opted-in local source to inspect.
+        if (_toolAccessProvider is not null
+            && calendarMeeting is null
+            && string.IsNullOrWhiteSpace(memoryDigest)
+            && IsGenericCallName(appName)
+            && HasNoLocalToolSources(_toolAccessProvider()))
+        {
+            _log.Info("brief", "Skipping CLI pre-call brief (no calendar event, meeting title, memory, or configured local sources)");
+            return;
+        }
+
         var backend = MakeBackend(AgentRole.PreCallBrief, currentSettings);
         var request = new AgentRunRequest(
             role: AgentRole.PreCallBrief,
@@ -306,5 +318,19 @@ public sealed partial class CallOrchestrator
         {
             _log.Info("brief", $"Pre-call brief failed: {error.Message}");
         }
+    }
+
+    private static bool IsGenericCallName(string? appName)
+    {
+        var trimmed = SwiftText.TrimWhitespaceAndNewlines(appName ?? "");
+        return trimmed.Length == 0 || string.Equals(trimmed, "Live Call", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool HasNoLocalToolSources(ToolAccessPolicy? policy)
+    {
+        var effective = policy ?? ToolAccessPolicy.Locked;
+        return !effective.AllowShell
+            && WindowsToolPolicy.ValidFolders(effective.Folders).Count == 0
+            && WindowsToolPolicy.ValidMcpServers(effective.McpServers).Count == 0;
     }
 }

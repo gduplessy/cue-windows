@@ -70,7 +70,11 @@ public static class CompositionRoot
         {
             var windows = p.GetRequiredService<WindowsSettingsStore>().Current;
             var options = new SpeechOptions { Mode = windows.TranscriptionMode, ModelsRoot = windows.ResolvedModelsRoot() };
-            return new SherpaTranscriptionEngine(options, p.GetRequiredService<ModelManager>(), log);
+            return new SherpaTranscriptionEngine(
+                options,
+                p.GetRequiredService<ModelManager>(),
+                log,
+                modeProvider: () => p.GetRequiredService<WindowsSettingsStore>().Current.TranscriptionMode);
         });
         services.AddSingleton<ITranscriptionEngine>(p => p.GetRequiredService<SherpaTranscriptionEngine>());
 
@@ -101,7 +105,8 @@ public static class CompositionRoot
             agentRuntime: p.GetRequiredService<IAgentRuntime>(),
             questionExtractor: null,
             calendarProvider: p.GetRequiredService<ICalendarProvider>(),
-            logger: log));
+            logger: log,
+            toolAccessProvider: () => p.GetRequiredService<WindowsSettingsStore>().Current.ToolAccess()));
 
         services.AddSingleton(p => new ReadinessService(
             p.GetRequiredService<CliEnvironment>(),

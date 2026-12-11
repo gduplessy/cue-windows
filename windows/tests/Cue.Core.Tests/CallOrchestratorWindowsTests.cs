@@ -2,6 +2,7 @@
 using Cue.Core.Agents;
 using Cue.Core.Agents.Orchestrator;
 using Cue.Core.Audio;
+using Cue.Core.Calendar;
 using Cue.Core.Logging;
 using Cue.Core.Models;
 using Cue.Core.Transcription;
@@ -468,5 +469,195 @@ public class CallOrchestratorWindowsTests
         Assert.Empty(backend.RequestsFor(AgentRole.ResearchWorker));
 
         await orchestrator.StopSessionAndExportAsync();
+    });
+
+    private sealed class StubCalendarProvider(CalendarMeetingContext? meeting) : ICalendarProvider
+    {
+        public Task<CalendarFetchResult> FetchCurrentMeetingAsync(DateTimeOffset now, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new CalendarFetchResult(CalendarAccessStatus.Authorized, meeting, meeting is null ? 0 : 1));
+    }
+
+    private static CallOrchestrator MakeWithToolAccess(
+        OrchestratorSandbox sandbox,
+        SingleThreadContext ui,
+        IAgentBackend backend,
+        Func<ToolAccessPolicy> toolAccessProvider,
+        ICalendarProvider? calendar = null)
+    {
+        var orchestrator = new CallOrchestrator(
+            sandbox.SettingsStore,
+            new FakeTranscriptionEngine(),
+            new FakeAudioCapture(),
+            ui,
+            backendFactory: (_, _) => backend,
+            calendarProvider: calendar,
+            logger: sandbox.Logger,
+            toolAccessProvider: toolAccessProvider);
+        sandbox.Orchestrators.Add(orchestrator);
+        return orchestrator;
+    }
+
+    [Fact(DisplayName = "A Preemptor query returning found=false is not re-dispatched in the same session, while AskManualQuestion still runs")]
+    public Task PreemptorFoundFalseSuppressesRetriesWhileManualAskStillRuns() => SingleThreadContext.Run(async ui =>
+    {
+        using var sandbox = Sandbox();
+        var start = DateTimeOffset.FromUnixTimeSeconds(1_760_000_000);
+        var clock = new MutableClock(start);
+        var backend = new RecordingMockBackend(request => request.Role switch
+        {
+            AgentRole.ResearchWorker => """{"found": false}""",
+            _ => "{}",
+        });
+        var orchestrator = sandbox.Make(ui, backend: backend, now: () => clock.Now);
+
+        await orchestrator.StartSessionAsync("Preemptor Loop Guard", enableAudioCapture: false);
+
+        const string originalQuery = "What is gduplessy's company name, role, product, and business model?";
+        orchestrator.DispatchResearchWorker(originalQuery, "Preemptor prefetch", fromPreemptor: true);
+        await Task.WhenAll(orchestrator.ActiveResearchTasks.Values.Select(t => t.Completion)).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Single(backend.RequestsFor(AgentRole.ResearchWorker));
+
+        // Even well past the 5-minute cooldown, Preemptor retries of the same or overlapping query are suppressed for the session.
+        clock.Now = start.AddMinutes(10);
+        orchestrator.DispatchResearchWorker(originalQuery, "Preemptor retry exact", fromPreemptor: true);
+        await Task.WhenAll(orchestrator.ActiveResearchTasks.Values.Select(t => t.Completion)).WaitAsync(TimeSpan.FromSeconds(5));
+
+        orchestrator.DispatchResearchWorker(
+            "What is gduplessy's company, role, and product?",
+            "Preemptor retry overlapping",
+            fromPreemptor: true);
+        await Task.WhenAll(orchestrator.ActiveResearchTasks.Values.Select(t => t.Completion)).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Single(backend.RequestsFor(AgentRole.ResearchWorker));
+
+        // A manual Ask Cue question with the exact same query must still run immediately.
+        orchestrator.AskManualQuestion(originalQuery);
+        await Task.WhenAll(orchestrator.ActiveResearchTasks.Values.Select(t => t.Completion)).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(2, backend.RequestsFor(AgentRole.ResearchWorker).Count);
+
+        await orchestrator.StopSessionAndExportAsync();
+    });
+
+    [Fact(DisplayName = "RunPreCallBriefingAsync skips CLI pre-call brief when locked with no calendar, title, or memory, and runs when any source is present")]
+    public Task PreCallBriefSkipsEmptyWorkspaceWhenLockedAndRunsWhenAnySourcePresent() => SingleThreadContext.Run(async ui =>
+    {
+        // 1. Locked policy + generic "Live Call" + no calendar + no memory => CLI pre-call brief is skipped.
+        using (var sandbox = Sandbox())
+        {
+            var backend = new RecordingMockBackend(_ => "{}");
+            var orchestrator = MakeWithToolAccess(sandbox, ui, backend, () => ToolAccessPolicy.Locked);
+
+            await orchestrator.StartSessionAsync("Live Call", enableAudioCapture: false);
+            await (orchestrator.BriefingTask?.Completion ?? Task.CompletedTask).WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Empty(backend.RequestsFor(AgentRole.PreCallBrief));
+            Assert.False(orchestrator.IsBriefingLoading);
+            await orchestrator.StopSessionAndExportAsync();
+        }
+
+        // 2. Non-generic call title => CLI pre-call brief runs.
+        using (var sandbox = Sandbox())
+        {
+            var backend = new RecordingMockBackend(_ => "{}");
+            var orchestrator = MakeWithToolAccess(sandbox, ui, backend, () => ToolAccessPolicy.Locked);
+
+            await orchestrator.StartSessionAsync("Q2 Pricing Review", enableAudioCapture: false);
+            await (orchestrator.BriefingTask?.Completion ?? Task.CompletedTask).WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Single(backend.RequestsFor(AgentRole.PreCallBrief));
+            await orchestrator.StopSessionAndExportAsync();
+        }
+
+        // 3. Matched calendar meeting => CLI pre-call brief runs.
+        using (var sandbox = Sandbox())
+        {
+            sandbox.Configure(s => s with { UseAppleCalendar = true });
+            var now = DateTimeOffset.UtcNow;
+            var meeting = new CalendarMeetingContext("Acme Sync", "Work", now.AddMinutes(-5), now.AddMinutes(25));
+            var backend = new RecordingMockBackend(_ => "{}");
+            var orchestrator = MakeWithToolAccess(
+                sandbox,
+                ui,
+                backend,
+                () => ToolAccessPolicy.Locked,
+                calendar: new StubCalendarProvider(meeting));
+
+            await orchestrator.StartSessionAsync("Live Call", enableAudioCapture: false);
+            await (orchestrator.BriefingTask?.Completion ?? Task.CompletedTask).WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Single(backend.RequestsFor(AgentRole.PreCallBrief));
+            await orchestrator.StopSessionAndExportAsync();
+        }
+
+        // 4. Populated memory vault => CLI pre-call brief runs.
+        using (var sandbox = Sandbox())
+        {
+            sandbox.Configure(s => s with { MemoryEnabled = true });
+            sandbox.WriteVaultFile("MEMORY.md", """
+                # Cue Memory — Alex
+
+                ## User & Company Snapshot
+                - Northwind Health sells clinical analytics to regional health systems.
+                """);
+            var backend = new RecordingMockBackend(_ => "{}");
+            var orchestrator = MakeWithToolAccess(sandbox, ui, backend, () => ToolAccessPolicy.Locked);
+
+            await orchestrator.StartSessionAsync("Live Call", enableAudioCapture: false);
+            await (orchestrator.BriefingTask?.Completion ?? Task.CompletedTask).WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Single(backend.RequestsFor(AgentRole.PreCallBrief));
+            await orchestrator.StopSessionAndExportAsync();
+        }
+
+        // 5. Configured readable folder => CLI pre-call brief runs.
+        using (var sandbox = Sandbox())
+        {
+            var allowedFolder = Directory.CreateDirectory(Path.Combine(sandbox.Root, "notes")).FullName;
+            var backend = new RecordingMockBackend(_ => "{}");
+            var orchestrator = MakeWithToolAccess(
+                sandbox,
+                ui,
+                backend,
+                () => new ToolAccessPolicy { Folders = [allowedFolder] });
+
+            await orchestrator.StartSessionAsync("Live Call", enableAudioCapture: false);
+            await (orchestrator.BriefingTask?.Completion ?? Task.CompletedTask).WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Single(backend.RequestsFor(AgentRole.PreCallBrief));
+            await orchestrator.StopSessionAndExportAsync();
+        }
+
+        // 6. Configured MCP server => CLI pre-call brief runs.
+        using (var sandbox = Sandbox())
+        {
+            var backend = new RecordingMockBackend(_ => "{}");
+            var orchestrator = MakeWithToolAccess(
+                sandbox,
+                ui,
+                backend,
+                () => new ToolAccessPolicy { McpServers = ["linear"] });
+
+            await orchestrator.StartSessionAsync("Live Call", enableAudioCapture: false);
+            await (orchestrator.BriefingTask?.Completion ?? Task.CompletedTask).WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Single(backend.RequestsFor(AgentRole.PreCallBrief));
+            await orchestrator.StopSessionAndExportAsync();
+        }
+
+        // 7. Shell access enabled => CLI pre-call brief runs.
+        using (var sandbox = Sandbox())
+        {
+            var backend = new RecordingMockBackend(_ => "{}");
+            var orchestrator = MakeWithToolAccess(
+                sandbox,
+                ui,
+                backend,
+                () => new ToolAccessPolicy { AllowShell = true });
+
+            await orchestrator.StartSessionAsync("Live Call", enableAudioCapture: false);
+            await (orchestrator.BriefingTask?.Completion ?? Task.CompletedTask).WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Single(backend.RequestsFor(AgentRole.PreCallBrief));
+            await orchestrator.StopSessionAndExportAsync();
+        }
     });
 }

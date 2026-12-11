@@ -7,6 +7,9 @@ namespace Cue.Core.Agents.Orchestrator;
 
 public sealed partial class CallOrchestrator
 {
+    private const int MaxFailedUnsolicitedQueries = 200;
+    private static readonly TimeSpan FailedUnsolicitedQueryCooldown = TimeSpan.FromMinutes(5);
+
     private sealed record ResearchDispatch(
         Guid WorkerID,
         ulong SessionGeneration,
@@ -137,6 +140,13 @@ public sealed partial class CallOrchestrator
             return;
         }
 
+        // Windows: skip unsolicited queries that already returned found=false (full session for Preemptor, 5-min cooldown otherwise).
+        if (!d.BypassDedupe && !d.IsUserQuestion && HasRecentFailedUnsolicitedQuery(d.Query, d.FromPreemptor))
+        {
+            _log.Info("research", $"Skipped recently-failed unsolicited query: {d.Query}");
+            return;
+        }
+
         var isExplicitCardUpdate = existingCard is not null
             && (!string.IsNullOrWhiteSpace(d.TargetCardID) || !string.IsNullOrWhiteSpace(d.TopicKey));
 
@@ -180,6 +190,11 @@ public sealed partial class CallOrchestrator
                         d.Query);
                     if (Abandoned())
                     {
+                        return;
+                    }
+                    if (!d.IsUserQuestion && HasRecentFailedUnsolicitedQuery(d.Query, d.FromPreemptor))
+                    {
+                        _log.Info("research", $"Skipped recently-failed unsolicited query: {d.Query}");
                         return;
                     }
                 }
@@ -331,7 +346,16 @@ public sealed partial class CallOrchestrator
                     return;
                 }
 
-                _log.Warn("research", $"Worker returned found=false (allowing retry): {d.Query}");
+                // Windows: remember failed unsolicited queries so Preemptor/background workers don't loop on found=false.
+                if (!d.BypassDedupe)
+                {
+                    RecordFailedUnsolicitedQuery(d.Query);
+                }
+                _log.Warn(
+                    "research",
+                    d.FromPreemptor
+                        ? $"Preemptor worker returned found=false (suppressing retries for this session): {d.Query}"
+                        : $"Worker returned found=false (cooldown before retry): {d.Query}");
                 // Remove the pill silently so a green checkmark only ever represents a card shown on the HUD
                 RemoveWorker(d.WorkerID);
                 await _contextStore.UnregisterResearchQuery(d.Query);
@@ -429,6 +453,82 @@ public sealed partial class CallOrchestrator
         var hitUpdateCap = seen && churn.UpdateCount >= 2;
         var inCooldown = seen && (DateTimeOffset.UtcNow - churn.LastUpdatedAt).TotalSeconds < 120;
         return hitUpdateCap || inCooldown || card.Revision >= 3;
+    }
+
+    private bool HasRecentFailedUnsolicitedQuery(string query, bool fromPreemptor)
+    {
+        if (_failedUnsolicitedQueries.Count == 0)
+        {
+            return false;
+        }
+
+        var now = _nowProvider();
+        var candidateTokens = CallContextStore.SemanticTokens(query);
+        foreach (var (failedQuery, failedTokens, failedAt) in _failedUnsolicitedQueries)
+        {
+            if (!fromPreemptor && (now - failedAt) >= FailedUnsolicitedQueryCooldown)
+            {
+                continue;
+            }
+
+            if (IsFailedQueryOverlap(query, candidateTokens, failedQuery, failedTokens))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void RecordFailedUnsolicitedQuery(string query)
+    {
+        var tokens = new HashSet<string>(CallContextStore.SemanticTokens(query), StringComparer.Ordinal);
+        if (_failedUnsolicitedQueries.Count >= MaxFailedUnsolicitedQueries)
+        {
+            _failedUnsolicitedQueries.RemoveAt(0);
+        }
+
+        _failedUnsolicitedQueries.Add((query, tokens, _nowProvider()));
+    }
+
+    private static bool IsFailedQueryOverlap(
+        string candidateQuery,
+        IReadOnlySet<string> candidateTokens,
+        string failedQuery,
+        HashSet<string> failedTokens)
+    {
+        if (string.Equals(candidateQuery, failedQuery, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (candidateTokens.Count == 0 || failedTokens.Count == 0)
+        {
+            return false;
+        }
+
+        var intersection = 0;
+        foreach (var token in candidateTokens)
+        {
+            if (failedTokens.Contains(token))
+            {
+                intersection++;
+            }
+        }
+
+        if (intersection == 0)
+        {
+            return false;
+        }
+
+        var minCount = Math.Min(candidateTokens.Count, failedTokens.Count);
+        if (minCount >= 2 && intersection == minCount)
+        {
+            return true;
+        }
+
+        var union = candidateTokens.Count + failedTokens.Count - intersection;
+        return (double)intersection / union >= 0.5;
     }
 
     private async Task AbandonWorkerAsync(ResearchDispatch d)

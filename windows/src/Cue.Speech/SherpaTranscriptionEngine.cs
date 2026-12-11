@@ -39,6 +39,7 @@ public sealed class SherpaTranscriptionEngine : ITranscriptionEngine, IAsyncDisp
     private readonly ModelManager _models;
     private readonly bool _ownsModels;
     private readonly CueLogger? _log;
+    private readonly Func<TranscriptionMode> _modeProvider;
 
     private readonly SemaphoreSlim _loadGate = new(1, 1);
     private readonly SemaphoreSlim _channelGate = new(1, 1);
@@ -54,12 +55,17 @@ public sealed class SherpaTranscriptionEngine : ITranscriptionEngine, IAsyncDisp
     private HotwordSet _hotwords = new(0, "");
     private int _disposed;
 
-    public SherpaTranscriptionEngine(SpeechOptions? options = null, ModelManager? models = null, CueLogger? log = null)
+    public SherpaTranscriptionEngine(
+        SpeechOptions? options = null,
+        ModelManager? models = null,
+        CueLogger? log = null,
+        Func<TranscriptionMode>? modeProvider = null)
     {
         _options = options ?? new SpeechOptions();
         _ownsModels = models is null;
         _models = models ?? new ModelManager(_options.ModelsRoot, log: log);
         _log = log;
+        _modeProvider = modeProvider ?? (() => _options.Mode);
     }
 
     public string Name => "sherpa-onnx (On-Device)";
@@ -314,7 +320,9 @@ public sealed class SherpaTranscriptionEngine : ITranscriptionEngine, IAsyncDisp
             _log?.Info(Category, "Streaming speech model loaded");
         }
 
-        ActiveMode = _options.Mode == TranscriptionMode.HighAccuracy && TryLoadHighAccuracy()
+        // Windows: read the live mode on every load/call start so toggling HighAccuracy requires no restart.
+        var requestedMode = _modeProvider();
+        ActiveMode = requestedMode == TranscriptionMode.HighAccuracy && TryLoadHighAccuracy()
             ? TranscriptionMode.HighAccuracy
             : TranscriptionMode.Default;
     }

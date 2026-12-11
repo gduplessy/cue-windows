@@ -52,7 +52,7 @@ public sealed class SettingsViewModelTests : IDisposable
     public async Task HighAccuracyDownloadWithRestartNeededReportsRestartMessage()
     {
         using var fixture = CreateFixture();
-        fixture.ViewModel.HighAccuracy = true;
+        fixture.ViewModel.ModelsRoot = Path.Combine(_sandbox.Root, "other-models");
         Assert.True(fixture.ViewModel.RestartNeeded);
 
         await fixture.ViewModel.FixAsync(new ReadinessRow(
@@ -65,6 +65,65 @@ public sealed class SettingsViewModelTests : IDisposable
 
         Assert.False(fixture.ViewModel.IsDownloading);
         Assert.Equal("Downloaded. Restart Cue to use the new transcription settings.", fixture.ViewModel.DownloadMessage);
+    }
+
+    [Fact]
+    public async Task TogglingHighAccuracyDoesNotRequireRestartAndPreloadsWhenInstalled()
+    {
+        using var fixture = CreateFixture();
+        var loadCalls = 0;
+        var preloadInvoked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.ViewModel.LoadEngineAsyncOverride = _ =>
+        {
+            if (Interlocked.Increment(ref loadCalls) >= 3)
+            {
+                preloadInvoked.TrySetResult();
+            }
+            return Task.CompletedTask;
+        };
+
+        // Toggling HighAccuracy does not require a restart, and does not preload before models are installed.
+        Assert.False(fixture.ViewModel.RestartNeeded);
+        fixture.ViewModel.HighAccuracy = true;
+        Assert.False(fixture.ViewModel.RestartNeeded);
+        Assert.Equal(0, Volatile.Read(ref loadCalls));
+
+        // Changing ModelsRoot still sets RestartNeeded = true, and reverting clears it.
+        fixture.ViewModel.ModelsRoot = Path.Combine(_sandbox.Root, "relocated-models");
+        Assert.True(fixture.ViewModel.RestartNeeded);
+        fixture.ViewModel.ModelsRoot = "";
+        Assert.False(fixture.ViewModel.RestartNeeded);
+
+        // Downloading Zipformer and HighAccuracy models loads immediately with no restart required.
+        await fixture.ViewModel.FixAsync(new ReadinessRow(
+            ReadinessService.SpeechRow,
+            "Speech model",
+            ReadinessStatus.NeedsAttention,
+            "Not downloaded",
+            "",
+            ReadinessFix.DownloadDefaultModel));
+        Assert.Equal(1, Volatile.Read(ref loadCalls));
+        Assert.Equal("Speech model ready.", fixture.ViewModel.DownloadMessage);
+
+        await fixture.ViewModel.FixAsync(new ReadinessRow(
+            ReadinessService.HighAccuracyRow,
+            "High-accuracy speech model",
+            ReadinessStatus.NeedsAttention,
+            "Not downloaded",
+            "",
+            ReadinessFix.DownloadHighAccuracyModel));
+        Assert.Equal(2, Volatile.Read(ref loadCalls));
+        Assert.Equal("Speech model ready.", fixture.ViewModel.DownloadMessage);
+
+        // Toggling HighAccuracy OFF then ON when models are already installed triggers a background preload.
+        fixture.ViewModel.HighAccuracy = false;
+        Assert.False(fixture.ViewModel.RestartNeeded);
+        Assert.Equal(2, Volatile.Read(ref loadCalls));
+
+        fixture.ViewModel.HighAccuracy = true;
+        Assert.False(fixture.ViewModel.RestartNeeded);
+        await preloadInvoked.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(3, Volatile.Read(ref loadCalls));
     }
 
     [Fact]

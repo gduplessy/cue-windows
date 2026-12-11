@@ -411,8 +411,17 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         get => W.TranscriptionMode == TranscriptionMode.HighAccuracy;
         set
         {
-            _windows.Update(w => w with { TranscriptionMode = value ? TranscriptionMode.HighAccuracy : TranscriptionMode.Default });
+            var nextMode = value ? TranscriptionMode.HighAccuracy : TranscriptionMode.Default;
+            if (W.TranscriptionMode == nextMode)
+            {
+                return;
+            }
+            _windows.Update(w => w with { TranscriptionMode = nextMode });
             RefreshLocalReadiness();
+            if (value && CanPreloadHighAccuracy())
+            {
+                _ = PreloadEngineAsync();
+            }
         }
     }
 
@@ -420,9 +429,26 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     public string ModelsRootInUse => _models.ModelsRoot;
 
-    /// <summary>The speech engine is built once, so mode and folder changes apply at the next start.</summary>
-    public bool RestartNeeded =>
-        W.TranscriptionMode != _launchSettings.TranscriptionMode || W.ModelsRoot != _launchSettings.ModelsRoot;
+    /// <summary>The model manager's folder is fixed at startup, so a folder change applies at the next start.</summary>
+    public bool RestartNeeded
+    {
+        get
+        {
+            var configured = W.ResolvedModelsRoot();
+            var launched = _launchSettings.ResolvedModelsRoot();
+            if (string.Equals(configured, launched, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            return !string.Equals(
+                ModelsRootInUse,
+                configured ?? ModelManager.DefaultModelsRoot(),
+                StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    internal Func<CancellationToken, Task>? LoadEngineAsyncOverride { get; set; }
 
     public void SetHotkeyStatuses(IReadOnlyList<HotkeyStatus> statuses)
     {
@@ -775,7 +801,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             try
             {
                 DownloadMessage = "Loading the speech model…";
-                await _engine.LoadAsync(_downloads.Token);
+                await LoadEngineAsync(_downloads.Token);
                 DownloadMessage = "Speech model ready.";
             }
             catch (OperationCanceledException)
@@ -794,6 +820,38 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         {
             IsDownloading = false;
             RefreshLocalReadiness();
+        }
+    }
+
+    private bool CanPreloadHighAccuracy() =>
+        !_disposed
+        && !RestartNeeded
+        && !IsDownloading
+        && _models.GetStatus(ModelManifest.ZipformerId).State == ModelState.Ready
+        && _models.GetStatus(ModelManifest.ParakeetId).State == ModelState.Ready
+        && _models.GetStatus(ModelManifest.SileroVadId).State == ModelState.Ready;
+
+    private Task LoadEngineAsync(CancellationToken ct) =>
+        LoadEngineAsyncOverride is { } loader ? loader(ct) : _engine.LoadAsync(ct);
+
+    private async Task PreloadEngineAsync()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+        try
+        {
+            await LoadEngineAsync(_downloads.Token);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+#pragma warning disable CA1031 // Background preload must never raise an unobserved task exception.
+        catch (Exception error)
+#pragma warning restore CA1031
+        {
+            _log.Warn("speech", $"Background speech model preload failed: {error.Message}");
         }
     }
 
