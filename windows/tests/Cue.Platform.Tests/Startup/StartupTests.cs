@@ -62,5 +62,35 @@ public sealed class StartupTests : IDisposable
         Assert.NotNull(again);
     }
 
+    [Fact]
+    public void ListenTwiceAndDisposeTwiceAreIdempotent()
+    {
+        var name = @"Local\Cue.Tests." + Guid.NewGuid().ToString("N");
+        var firstCalls = 0;
+        var secondCalls = 0;
+        using var secondShown = new ManualResetEventSlim();
+
+        var first = SingleInstance.Acquire(name);
+        Assert.NotNull(first);
+        first.Listen(() => Interlocked.Increment(ref firstCalls));
+        first.Listen(() =>
+        {
+            Interlocked.Increment(ref secondCalls);
+            secondShown.Set();
+        });
+
+        Assert.Null(SingleInstance.Acquire(name));
+        Assert.True(secondShown.Wait(TimeSpan.FromSeconds(10)));
+        Assert.Equal(0, Volatile.Read(ref firstCalls));
+        Assert.Equal(1, Volatile.Read(ref secondCalls));
+
+        first.Dispose();
+        first.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => first.Listen(() => { }));
+
+        using var reacquired = SingleInstance.Acquire(name);
+        Assert.NotNull(reacquired);
+    }
+
     public void Dispose() => Registry.CurrentUser.DeleteSubKeyTree(_scratchKey, throwOnMissingSubKey: false);
 }

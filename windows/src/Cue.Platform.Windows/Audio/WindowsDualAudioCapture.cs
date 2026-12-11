@@ -25,6 +25,8 @@ public sealed class WindowsDualAudioCapture : IDualAudioCapture, IDisposable
     private readonly CueLogger? _log;
     private readonly PROCESS_LOOPBACK_MODE _loopbackMode;
     private Session? _session;
+    private bool _disposed;
+    private int _generation;
 
     public WindowsDualAudioCapture(CueLogger? log = null)
         : this(log, PROCESS_LOOPBACK_MODE.PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE)
@@ -61,8 +63,18 @@ public sealed class WindowsDualAudioCapture : IDualAudioCapture, IDisposable
         Action? onAudioRouteOrConfigChanged = null,
         CancellationToken ct = default)
     {
+        int gen;
+        Session? previous;
+        lock (_lock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            gen = ++_generation;
+            previous = _session;
+            _session = null;
+        }
+
         // Ensure any prior capture resources are stopped before starting anew.
-        Stop();
+        previous?.Dispose();
 
         var session = new Session(_log, onAudioRouteOrConfigChanged);
         var clock = new AudioClock();
@@ -111,6 +123,7 @@ public sealed class WindowsDualAudioCapture : IDualAudioCapture, IDisposable
 
                 var readiness = await session.Mic.StartAsync().ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
+                ThrowIfDisposedOrSuperseded(gen, ct);
                 if (readiness != AudioCaptureReadiness.Ready)
                 {
                     throw new AudioCaptureException(readiness, AudioHResults.ReadinessHint(readiness));
@@ -162,6 +175,12 @@ public sealed class WindowsDualAudioCapture : IDualAudioCapture, IDisposable
             session.StartNotifications();
             lock (_lock)
             {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                if (_generation != gen)
+                {
+                    throw new OperationCanceledException("Audio capture start was canceled by Stop.", ct);
+                }
+
                 _session = session;
             }
 
@@ -179,6 +198,7 @@ public sealed class WindowsDualAudioCapture : IDualAudioCapture, IDisposable
         Session? session;
         lock (_lock)
         {
+            _generation++;
             session = _session;
             _session = null;
         }
@@ -186,7 +206,31 @@ public sealed class WindowsDualAudioCapture : IDualAudioCapture, IDisposable
         session?.Dispose();
     }
 
-    public void Dispose() => Stop();
+    public void Dispose()
+    {
+        Session? session;
+        lock (_lock)
+        {
+            _disposed = true;
+            _generation++;
+            session = _session;
+            _session = null;
+        }
+
+        session?.Dispose();
+    }
+
+    private void ThrowIfDisposedOrSuperseded(int generation, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_generation != generation)
+            {
+                throw new OperationCanceledException("Audio capture start was canceled by Stop.", ct);
+            }
+        }
+    }
 
     private static void DeliverMic(AudioFrame frame, ChannelMeter meter, Action<float>? onLevel, Channel<AudioFrame> channel)
     {

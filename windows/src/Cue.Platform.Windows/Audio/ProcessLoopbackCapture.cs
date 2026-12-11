@@ -121,6 +121,8 @@ internal sealed unsafe class ProcessLoopbackCapture : IDisposable
         {
             IAudioClient? client = null;
             IAudioCaptureClient? capture = null;
+            AutoResetEvent? evt = null;
+            var started = false;
             try
             {
                 client = Activate(out lastHr);
@@ -134,7 +136,7 @@ internal sealed unsafe class ProcessLoopbackCapture : IDisposable
                     continue;
                 }
 
-                using var evt = new AutoResetEvent(false);
+                evt = new AutoResetEvent(false);
                 var fmt = new WAVEFORMATEX
                 {
                     wFormatTag = 3, // WAVE_FORMAT_IEEE_FLOAT
@@ -154,12 +156,12 @@ internal sealed unsafe class ProcessLoopbackCapture : IDisposable
                 client.SetEventHandle(evt.SafeWaitHandle);
                 client.GetService(out capture);
                 client.Start();
+                started = true;
                 _log?.Info("audio", $"remote capture started (float32 {SampleRate} Hz {Channels} ch, flags=0x{flags:X8}, bufferFrames={bufferFrames}, mode={_mode})");
                 attempt = 0;
                 _started.TrySetResult(AudioCaptureReadiness.Ready);
 
                 Loop(capture!, evt);
-                client.Stop();
             }
             catch (COMException ex)
             {
@@ -189,6 +191,17 @@ internal sealed unsafe class ProcessLoopbackCapture : IDisposable
             }
             finally
             {
+                if (started && client is not null)
+                {
+                    try
+                    {
+                        client.Stop();
+                    }
+                    catch (COMException)
+                    {
+                    }
+                }
+
                 if (capture is not null)
                 {
                     Marshal.ReleaseComObject(capture);
@@ -198,6 +211,8 @@ internal sealed unsafe class ProcessLoopbackCapture : IDisposable
                 {
                     Marshal.ReleaseComObject(client);
                 }
+
+                evt?.Dispose();
             }
         }
     }
@@ -324,7 +339,7 @@ internal sealed unsafe class ProcessLoopbackCapture : IDisposable
             var sessions = device.AudioSessionManager.Sessions;
             for (var i = 0; i < sessions.Count; i++)
             {
-                var s = sessions[i];
+                using var s = sessions[i];
                 if (s.State != NAudio.CoreAudioApi.Interfaces.AudioSessionState.AudioSessionStateActive)
                 {
                     continue;
@@ -370,29 +385,40 @@ internal sealed unsafe class ProcessLoopbackCapture : IDisposable
 
         var iid = typeof(IAudioClient).GUID;
         var hr = PInvoke.ActivateAudioInterfaceAsync(VirtualAudioDeviceProcessLoopback, iid, pv, handler, out var op);
-        if (hr.Failed)
+        try
         {
-            hresult = hr.Value;
-            _log?.Warn("audio", $"ActivateAudioInterfaceAsync failed HRESULT={AudioHResults.Describe(hr.Value)} apartment={Thread.CurrentThread.GetApartmentState()} build={Environment.OSVersion.Version.Build}");
-            return null;
-        }
+            if (hr.Failed)
+            {
+                hresult = hr.Value;
+                _log?.Warn("audio", $"ActivateAudioInterfaceAsync failed HRESULT={AudioHResults.Describe(hr.Value)} apartment={Thread.CurrentThread.GetApartmentState()} build={Environment.OSVersion.Version.Build}");
+                return null;
+            }
 
-        if (!handler.Done.Wait(TimeSpan.FromSeconds(5)))
+            if (!handler.Done.Wait(TimeSpan.FromSeconds(5)))
+            {
+                handler.Abandon();
+                hresult = unchecked((int)0x80004005);
+                _log?.Warn("audio", "ActivateAudioInterfaceAsync completion handler not called within 5 s");
+                return null;
+            }
+
+            hresult = handler.Result.Value;
+            if (handler.Result.Failed || handler.Interface is not IAudioClient client)
+            {
+                handler.Abandon();
+                _log?.Warn("audio", $"ActivateAudioInterfaceAsync completed with HRESULT={AudioHResults.Describe(handler.Result.Value)} {handler.Error}");
+                return null;
+            }
+
+            return client;
+        }
+        finally
         {
-            hresult = unchecked((int)0x80004005);
-            _log?.Warn("audio", "ActivateAudioInterfaceAsync completion handler not called within 5 s");
-            return null;
+            if (op is not null)
+            {
+                Marshal.ReleaseComObject(op);
+            }
         }
-
-        GC.KeepAlive(op);
-        hresult = handler.Result.Value;
-        if (handler.Result.Failed || handler.Interface is not IAudioClient client)
-        {
-            _log?.Warn("audio", $"ActivateAudioInterfaceAsync completed with HRESULT={AudioHResults.Describe(handler.Result.Value)} {handler.Error}");
-            return null;
-        }
-
-        return client;
     }
 
     private sealed class WatchdogException : Exception
@@ -402,6 +428,9 @@ internal sealed unsafe class ProcessLoopbackCapture : IDisposable
     [ComVisible(true)]
     private sealed class ActivationHandler : IActivateAudioInterfaceCompletionHandler, IAgileObject
     {
+        private readonly Lock _gate = new();
+        private bool _abandoned;
+
         public ManualResetEventSlim Done { get; } = new();
 
         public HRESULT Result { get; private set; }
@@ -410,22 +439,61 @@ internal sealed unsafe class ProcessLoopbackCapture : IDisposable
 
         public string Error { get; private set; } = "";
 
+        public void Abandon()
+        {
+            object? iface;
+            lock (_gate)
+            {
+                _abandoned = true;
+                iface = Interface;
+                Interface = null;
+            }
+
+            ReleaseIfComObject(iface);
+        }
+
         public void ActivateCompleted(IActivateAudioInterfaceAsyncOperation activateOperation)
         {
+            object? ifaceToRelease = null;
             try
             {
                 activateOperation.GetActivateResult(out var result, out var iface);
-                Result = result;
-                Interface = iface;
+                lock (_gate)
+                {
+                    if (_abandoned)
+                    {
+                        ifaceToRelease = iface;
+                    }
+                    else
+                    {
+                        Result = result;
+                        Interface = iface;
+                    }
+                }
             }
-            catch (COMException ex)
+            catch (Exception ex) when (ex is COMException or InvalidComObjectException)
             {
-                Result = new HRESULT(ex.HResult);
-                Error = ex.Message;
+                lock (_gate)
+                {
+                    if (!_abandoned)
+                    {
+                        Result = new HRESULT(ex.HResult);
+                        Error = ex.Message;
+                    }
+                }
             }
             finally
             {
+                ReleaseIfComObject(ifaceToRelease);
                 Done.Set();
+            }
+        }
+
+        private static void ReleaseIfComObject(object? obj)
+        {
+            if (obj is not null && Marshal.IsComObject(obj))
+            {
+                Marshal.ReleaseComObject(obj);
             }
         }
     }

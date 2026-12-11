@@ -150,6 +150,41 @@ public class JobObjectProcessLauncherTests
         }
     }
 
+    [Fact]
+    public async Task RepeatedShortLivedLaunchesCleanUpProcesses()
+    {
+        var before = ChildTreePids(Environment.ProcessId).Count;
+
+        for (var i = 0; i < 50; i++)
+        {
+            await using var process = _launcher.Start(Child("--echo", "hi"));
+            var output = await ReadAllAsync(process.StandardOutput).WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.Equal("hi", output.Trim());
+            Assert.Equal(0, await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20)));
+        }
+
+        await WaitUntilAsync(
+            () => ChildTreePids(Environment.ProcessId).Count <= before,
+            TimeSpan.FromSeconds(5),
+            "all short-lived children to clean up");
+    }
+
+    [Fact]
+    public async Task DisposingActiveProcessWhileRunningTearsDownCleanly()
+    {
+        for (var round = 0; round < 10; round++)
+        {
+            var process = _launcher.Start(Child("--depth", "0"));
+            var pid = process.Id;
+            Assert.False(process.WaitForExitAsync().IsCompleted);
+
+            await process.DisposeAsync();
+            await process.DisposeAsync(); // idempotent
+
+            await WaitUntilAsync(() => !IsAlive(pid), TimeSpan.FromSeconds(5), $"child {pid} to exit after immediate dispose");
+        }
+    }
+
     private async Task<string> PrintAsync(string name, IReadOnlyDictionary<string, string?> overrides)
     {
         await using var process = _launcher.Start(Child("--print-env", name) with { EnvironmentOverrides = overrides });

@@ -226,10 +226,15 @@ public sealed class JobObjectProcessLauncher : IProcessLauncher
         }
     }
 
+    private sealed class ProcessWaitHandle : WaitHandle
+    {
+        public ProcessWaitHandle(SafeWaitHandle process) => SafeWaitHandle = process;
+    }
+
     private sealed class JobProcess : IManagedProcess
     {
         private readonly JobObject _job;
-        private readonly ManualResetEvent _processSignal;
+        private readonly ProcessWaitHandle _processSignal;
         private readonly RegisteredWaitHandle _registration;
         private readonly TaskCompletionSource<int> _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int _disposed;
@@ -241,13 +246,29 @@ public sealed class JobObjectProcessLauncher : IProcessLauncher
             StandardInput = stdin;
             StandardOutput = stdout;
             StandardError = stderr;
-            _processSignal = new ManualResetEvent(false) { SafeWaitHandle = process };
+            _processSignal = new ProcessWaitHandle(process);
             _registration = ThreadPool.RegisterWaitForSingleObject(
                 _processSignal,
                 (_, _) =>
                 {
                     uint code = 0;
-                    PInvoke.GetExitCodeProcess((HANDLE)process.DangerousGetHandle(), &code);
+                    var added = false;
+                    try
+                    {
+                        process.DangerousAddRef(ref added);
+                        PInvoke.GetExitCodeProcess((HANDLE)process.DangerousGetHandle(), &code);
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                    }
+                    finally
+                    {
+                        if (added)
+                        {
+                            process.DangerousRelease();
+                        }
+                    }
+
                     _exited.TrySetResult(unchecked((int)code));
                 },
                 null,
@@ -275,8 +296,18 @@ public sealed class JobObjectProcessLauncher : IProcessLauncher
                 return;
             }
             Kill();
-            await Task.WhenAny(_exited.Task, Task.Delay(TimeSpan.FromSeconds(5))).ConfigureAwait(false);
-            _registration.Unregister(null);
+            using (var timeoutCts = new CancellationTokenSource())
+            {
+                await Task.WhenAny(_exited.Task, Task.Delay(TimeSpan.FromSeconds(5), timeoutCts.Token)).ConfigureAwait(false);
+                timeoutCts.Cancel();
+            }
+            using (var unregistered = new ManualResetEvent(false))
+            {
+                if (_registration.Unregister(unregistered))
+                {
+                    unregistered.WaitOne(TimeSpan.FromSeconds(2));
+                }
+            }
             _processSignal.Dispose();
             try
             {

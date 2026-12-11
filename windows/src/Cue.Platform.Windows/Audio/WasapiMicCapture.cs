@@ -31,6 +31,7 @@ internal sealed class WasapiMicCapture : IDisposable
     private readonly Action<string>? _onReopened;
     private readonly Lock _gate = new();
     private readonly SemaphoreSlim _openGate = new(1, 1);
+    private readonly ManualResetEventSlim _stopSignal = new(false);
     private WasapiCapture? _capture;
     private bool _disposed;
     private int _debounceVersion;
@@ -148,7 +149,10 @@ internal sealed class WasapiMicCapture : IDisposable
                     return readiness;
                 }
 
-                Thread.Sleep(500 * attempt);
+                if (attempt < MaxAttempts && _stopSignal.Wait(500 * attempt))
+                {
+                    return AudioCaptureReadiness.Failed;
+                }
             }
 
             _log?.Error("audio", $"mic open ({reason}) gave up after {MaxAttempts} attempts");
@@ -162,6 +166,8 @@ internal sealed class WasapiMicCapture : IDisposable
 
     private AudioCaptureReadiness TryOpenOnce(string reason, int attempt)
     {
+        WasapiCapture? capture = null;
+        var published = false;
         try
         {
             using var enumerator = new MMDeviceEnumerator();
@@ -173,25 +179,37 @@ internal sealed class WasapiMicCapture : IDisposable
             }
 
             NoMicrophone = false;
-            var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Console);
-            var capture = new WasapiCapture(device, useEventSync: true, audioBufferMillisecondsLength: 100);
+            // NAudio's WasapiCapture does not dispose the passed MMDevice and only touches it in ctor/StartRecording.
+            using var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Console);
+            var friendlyName = device.FriendlyName;
+            capture = new WasapiCapture(device, useEventSync: true, audioBufferMillisecondsLength: 100);
             var wf = capture.WaveFormat;
             capture.DataAvailable += OnData;
             capture.RecordingStopped += OnStopped;
+
             lock (_gate)
             {
                 if (_disposed)
                 {
-                    capture.Dispose();
+                    return AudioCaptureReadiness.Failed;
+                }
+            }
+
+            capture.StartRecording();
+
+            lock (_gate)
+            {
+                if (_disposed)
+                {
                     return AudioCaptureReadiness.Failed;
                 }
 
                 _capture = capture;
+                published = true;
             }
 
-            capture.StartRecording();
             CurrentSampleRate = wf.SampleRate;
-            _log?.Info("audio", $"mic open ({reason}) device=\"{device.FriendlyName}\" format={Describe(wf)}");
+            _log?.Info("audio", $"mic open ({reason}) device=\"{friendlyName}\" format={Describe(wf)}");
             return AudioCaptureReadiness.Ready;
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException or ArgumentException)
@@ -204,6 +222,13 @@ internal sealed class WasapiMicCapture : IDisposable
             }
 
             return AudioHResults.ToReadiness(ex.HResult);
+        }
+        finally
+        {
+            if (!published && capture is not null)
+            {
+                StopAndDispose(capture);
+            }
         }
     }
 
@@ -345,14 +370,20 @@ internal sealed class WasapiMicCapture : IDisposable
         }
 
         Interlocked.Increment(ref _debounceVersion);
+        _stopSignal.Set();
         Stop();
 
         // Wait for an in-flight open; it sees _disposed and stops the capture it may have created.
-        if (_openGate.Wait(TimeSpan.FromSeconds(10)))
+        var drained = _openGate.Wait(TimeSpan.FromSeconds(10));
+        if (drained)
         {
             _openGate.Release();
         }
 
         Stop();
+        if (drained)
+        {
+            _stopSignal.Dispose();
+        }
     }
 }

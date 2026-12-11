@@ -126,7 +126,7 @@ public sealed unsafe class WindowsSystemEvents : ISystemEvents, IDisposable
         _parameters = null;
         foreach (var watch in watches)
         {
-            watch.Release();
+            watch.Release(fromCallback: false);
         }
     }
 
@@ -208,21 +208,46 @@ public sealed unsafe class WindowsSystemEvents : ISystemEvents, IDisposable
         }
         finally
         {
-            watch.Release();
+            watch.Release(fromCallback: true);
         }
     }
 
     private sealed class Watch(SafeProcessHandle process)
     {
+        private int _released;
+
         public WaitHandle Handle { get; } = new ProcessWaitHandle(process);
 
         public HashSet<int> RequestedPids { get; } = [];
 
         public RegisteredWaitHandle? Registration { get; set; }
 
-        public void Release()
+        public void Release(bool fromCallback)
         {
-            Registration?.Unregister(null);
+            if (Interlocked.Exchange(ref _released, 1) != 0)
+            {
+                return;
+            }
+
+            var registration = Registration;
+            if (registration is not null)
+            {
+                if (fromCallback)
+                {
+                    // Waiting for callback completion from inside the callback itself deadlocks; with
+                    // executeOnlyOnce: true the wait thread has already stopped watching Handle.
+                    registration.Unregister(null);
+                }
+                else
+                {
+                    using var done = new ManualResetEvent(false);
+                    if (registration.Unregister(done))
+                    {
+                        done.WaitOne(TimeSpan.FromSeconds(2));
+                    }
+                }
+            }
+
             Handle.Dispose();
         }
     }

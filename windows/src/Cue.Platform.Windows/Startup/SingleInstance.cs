@@ -10,9 +10,11 @@ public sealed class SingleInstance : IDisposable
 {
     public const string DefaultName = @"Local\Cue.Windows.SingleInstance";
 
+    private readonly Lock _gate = new();
     private readonly Mutex _mutex;
     private readonly EventWaitHandle _showRequest;
     private RegisteredWaitHandle? _wait;
+    private bool _disposed;
 
     private SingleInstance(Mutex mutex, EventWaitHandle showRequest)
     {
@@ -43,20 +45,59 @@ public sealed class SingleInstance : IDisposable
     public void Listen(Action onShowRequested)
     {
         ArgumentNullException.ThrowIfNull(onShowRequested);
-        _wait?.Unregister(null);
-        _wait = ThreadPool.RegisterWaitForSingleObject(
-            _showRequest,
-            (_, _) => onShowRequested(),
-            state: null,
-            Timeout.Infinite,
-            executeOnlyOnce: false);
+        RegisteredWaitHandle? previous;
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            previous = _wait;
+            _wait = null;
+        }
+
+        UnregisterSync(previous);
+
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _wait = ThreadPool.RegisterWaitForSingleObject(
+                _showRequest,
+                (_, _) => onShowRequested(),
+                state: null,
+                Timeout.Infinite,
+                executeOnlyOnce: false);
+        }
     }
 
     public void Dispose()
     {
-        _wait?.Unregister(null);
-        _wait = null;
+        RegisteredWaitHandle? wait;
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            wait = _wait;
+            _wait = null;
+        }
+
+        UnregisterSync(wait);
         _showRequest.Dispose();
         _mutex.Dispose();
+    }
+
+    private static void UnregisterSync(RegisteredWaitHandle? wait)
+    {
+        if (wait is null)
+        {
+            return;
+        }
+
+        using var done = new ManualResetEvent(false);
+        if (wait.Unregister(done))
+        {
+            done.WaitOne(TimeSpan.FromSeconds(2));
+        }
     }
 }
