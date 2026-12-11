@@ -165,10 +165,8 @@ public sealed class ModelManager : IDisposable
             _http.Dispose();
         }
 
-        foreach (var gate in _gates.Values)
-        {
-            gate.Dispose();
-        }
+        // SemaphoreSlim without AvailableWaitHandle holds no OS kernel handle; leaving _gates for GC avoids
+        // ObjectDisposedException in gate.Release() if a cancelled DownloadAsync is still unwinding.
     }
 
     private static bool HasAllFiles(ModelDefinition model, string directory) =>

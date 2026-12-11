@@ -287,6 +287,7 @@ public sealed class CallDetector : IDisposable
         try
         {
             var rawSnapshot = await _inspector.CaptureSnapshotAsync().ConfigureAwait(false);
+            List<int>? pidsToWatch = null;
             lock (CallMonitoringGate.Instance)
             {
                 if (_lifecycleGeneration != expectedGeneration || _pollSnapshotGeneration != expectedSnapshotGeneration)
@@ -301,11 +302,19 @@ public sealed class CallDetector : IDisposable
 
                 if (Mode is CallDetectorMode.ActiveMonitoring active)
                 {
-                    ProcessActiveMonitoringPoll(active.TrackedFamilyKey, rawSnapshot);
+                    pidsToWatch = ProcessActiveMonitoringPoll(active.TrackedFamilyKey, rawSnapshot);
                 }
                 else
                 {
                     ProcessIdleDiscoveryPoll(rawSnapshot);
+                }
+            }
+
+            if (pidsToWatch is not null && _systemEvents is not null)
+            {
+                foreach (var pid in pidsToWatch)
+                {
+                    _systemEvents.WatchProcess(pid);
                 }
             }
         }
@@ -706,8 +715,9 @@ public sealed class CallDetector : IDisposable
         OnCallDetected?.Invoke(candidate);
     }
 
-    private void ProcessActiveMonitoringPoll(string? trackedFamilyKey, AudioInspectionSnapshot snapshot)
+    private List<int>? ProcessActiveMonitoringPoll(string? trackedFamilyKey, AudioInspectionSnapshot snapshot)
     {
+        List<int>? pidsToWatch = null;
         if (snapshot.Processes is null)
         {
             _consecutiveInspectionErrors++;
@@ -719,7 +729,7 @@ public sealed class CallDetector : IDisposable
         else
         {
             _consecutiveInspectionErrors = 0;
-            WatchTrackedProcesses(trackedFamilyKey, snapshot.Processes);
+            pidsToWatch = WatchTrackedProcesses(trackedFamilyKey, snapshot.Processes);
         }
 
         var monitoringSnapshot = EvaluateMonitoringSnapshot(
@@ -728,26 +738,32 @@ public sealed class CallDetector : IDisposable
             trackedFamilyKey,
             fallbackCameraHot: _lastKnownCameraHot);
         OnMonitoringSnapshot?.Invoke(monitoringSnapshot);
+        return _observersInstalled && _watchedProcesses.Count > 0 ? pidsToWatch : null;
     }
 
     // Windows: there is no global "application terminated" notification, so the tracked family's processes are
-    // registered for exit watching as they appear.
-    private void WatchTrackedProcesses(string? trackedFamilyKey, IReadOnlyList<AudioProcessSnapshot> processes)
+    // registered for exit watching as they appear. Returns newly tracked PIDs so the caller invokes WatchProcess
+    // (Toolhelp32 snapshot + OpenProcess) outside CallMonitoringGate.
+    private List<int>? WatchTrackedProcesses(string? trackedFamilyKey, IReadOnlyList<AudioProcessSnapshot> processes)
     {
         if (_systemEvents is null || !_observersInstalled || trackedFamilyKey is null)
         {
-            return;
+            return null;
         }
 
+        List<int>? newlyTracked = null;
         foreach (var process in processes)
         {
             if (process.Pid > 0
                 && FamilyInfo(process.AppId)?.FamilyKey == trackedFamilyKey
                 && _watchedProcesses.TryAdd(process.Pid, process.AppId))
             {
-                _systemEvents.WatchProcess(process.Pid);
+                newlyTracked ??= [];
+                newlyTracked.Add(process.Pid);
             }
         }
+
+        return newlyTracked;
     }
 
     private void InstallObservers()

@@ -30,6 +30,7 @@ public sealed class WindowsAudioOutputRouteMonitor : IAudioOutputRouteMonitor, I
     private readonly Lock _lock = new();
     private readonly CueLogger? _log;
     private AudioOutputRouteInfo _current;
+    private string? _currentDeviceId;
     private Action<AudioOutputRouteInfo>? _onChange;
     private MMDeviceEnumerator? _enumerator;
     private MMDeviceNotificationClient? _client;
@@ -39,6 +40,7 @@ public sealed class WindowsAudioOutputRouteMonitor : IAudioOutputRouteMonitor, I
     {
         _log = log;
         _current = QueryCurrentDefaultOutputRoute();
+        _currentDeviceId = NormalizeDeviceId(_current.DeviceId);
     }
 
     public AudioOutputRouteInfo Current
@@ -62,13 +64,25 @@ public sealed class WindowsAudioOutputRouteMonitor : IAudioOutputRouteMonitor, I
         {
             if (e.Flow == DataFlow.Render && e.Role == Role.Console)
             {
+                lock (_lock)
+                {
+                    _currentDeviceId = NormalizeDeviceId(e.DeviceId);
+                }
+
                 RequestRefresh();
             }
         };
-        client.PropertyValueChanged += (_, _) => RequestRefresh();
+        client.PropertyValueChanged += (_, e) =>
+        {
+            if (ShouldRefreshForPropertyChange(e.DeviceId, e.PropertyKey))
+            {
+                RequestRefresh();
+            }
+        };
         lock (_lock)
         {
             _current = initial;
+            _currentDeviceId = NormalizeDeviceId(initial.DeviceId);
             _onChange = onChange;
             _enumerator = enumerator;
             _client = client;
@@ -110,7 +124,13 @@ public sealed class WindowsAudioOutputRouteMonitor : IAudioOutputRouteMonitor, I
             Action<AudioOutputRouteInfo>? callback;
             lock (_lock)
             {
-                if (_client is null || updated == _current)
+                if (_client is null)
+                {
+                    return;
+                }
+
+                _currentDeviceId = NormalizeDeviceId(updated.DeviceId);
+                if (updated == _current)
                 {
                     return;
                 }
@@ -123,6 +143,32 @@ public sealed class WindowsAudioOutputRouteMonitor : IAudioOutputRouteMonitor, I
             callback?.Invoke(updated);
         });
     }
+
+    internal bool ShouldRefreshForPropertyChange(string? deviceId, PropertyKey key)
+    {
+        if (!IsRelevantProperty(key))
+        {
+            return false;
+        }
+
+        string? currentDeviceId;
+        lock (_lock)
+        {
+            currentDeviceId = _currentDeviceId;
+        }
+
+        return currentDeviceId is null || string.Equals(deviceId, currentDeviceId, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsRelevantProperty(PropertyKey key) =>
+        SamePropertyKey(key, PropertyKeys.PKEY_AudioEndpoint_FormFactor)
+        || SamePropertyKey(key, PropertyKeys.PKEY_Device_FriendlyName);
+
+    private static bool SamePropertyKey(PropertyKey left, PropertyKey right) =>
+        left.formatId == right.formatId && left.propertyId == right.propertyId;
+
+    private static string? NormalizeDeviceId(string? deviceId) =>
+        string.IsNullOrEmpty(deviceId) ? null : deviceId;
 
     public static AudioOutputRouteInfo QueryCurrentDefaultOutputRoute()
     {

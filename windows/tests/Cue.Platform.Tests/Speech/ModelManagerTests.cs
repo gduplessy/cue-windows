@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using Cue.Speech;
@@ -139,6 +140,36 @@ public sealed class ModelManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task DisposeDuringCancelledDownloadDoesNotThrowObjectDisposed()
+    {
+        using var handler = new BlockingHttpMessageHandler();
+        using var http = new HttpClient(handler);
+        var manager = new ModelManager(
+            _root,
+            httpClient: http,
+            manifest:
+            [
+                new ModelDefinition(Id,
+                [
+                    new ModelFile(
+                        "model.bin",
+                        _server.Url,
+                        _content.Length,
+                        Convert.ToHexStringLower(SHA256.HashData(_content))),
+                ]),
+            ]);
+
+        using var cts = new CancellationTokenSource();
+        var download = manager.DownloadAsync(Id, ct: cts.Token);
+        await handler.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        manager.Dispose();
+        await cts.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download);
+    }
+
+    [Fact]
     public void ManifestMatchesTheHashesPinnedByThePlan()
     {
         var expected = new (string Model, string File, long Size, string Sha256)[]
@@ -181,6 +212,18 @@ public sealed class ModelManagerTests : IDisposable
         public List<ModelDownloadProgress> Updates { get; } = [];
 
         public void Report(ModelDownloadProgress value) => Updates.Add(value);
+    }
+
+    private sealed class BlockingHttpMessageHandler : HttpMessageHandler
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Started.TrySetResult();
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }
     }
 
     private sealed class FileServer : IDisposable

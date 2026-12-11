@@ -96,6 +96,30 @@ public class ChannelPipelineTests
         public void Dispose() => Disposed.Set();
     }
 
+    private sealed class BlockingProcessor(ManualResetEventSlim firstChunkStarted, ManualResetEventSlim release) : IChannelProcessor
+    {
+        private int _accepted;
+
+        public int Accepted => Volatile.Read(ref _accepted);
+
+        public ManualResetEventSlim Disposed { get; } = new();
+
+        public void Accept(float[] chunk16k)
+        {
+            if (Interlocked.Increment(ref _accepted) == 1)
+            {
+                firstChunkStarted.Set();
+                release.Wait(TimeSpan.FromSeconds(10));
+            }
+        }
+
+        public void Finish()
+        {
+        }
+
+        public void Dispose() => Disposed.Set();
+    }
+
     private static AudioFrame Frame(int rate, int samples) => new(new float[samples], rate, DateTimeOffset.UnixEpoch);
 
     private static ChannelPipeline Pipeline(Channel<AudioFrame> audio, IChannelProcessor processor) =>
@@ -149,6 +173,66 @@ public class ChannelPipelineTests
 
         Assert.Equal(0, processor.Finished);
         Assert.True(processor.Disposed.IsSet);
+    }
+
+    [Fact]
+    public async Task DropsOldestChunksWhenDecoderFallsBehind()
+    {
+        using var firstStarted = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var audio = Channel.CreateUnbounded<AudioFrame>();
+        var processor = new BlockingProcessor(firstStarted, release);
+        var droppedCallbacks = 0;
+        var pipeline = new ChannelPipeline(
+            audio.Reader,
+            processor,
+            error => Assert.Fail(error.ToString()),
+            dropped => Interlocked.Exchange(ref droppedCallbacks, dropped));
+
+        audio.Writer.TryWrite(Frame(ChannelPipeline.SampleRate, ChannelPipeline.ChunkSamples));
+        Assert.True(firstStarted.Wait(TimeSpan.FromSeconds(5)));
+
+        const int extraChunks = 50;
+        for (var i = 0; i < ChannelPipeline.QueueCapacity + extraChunks; i++)
+        {
+            audio.Writer.TryWrite(Frame(ChannelPipeline.SampleRate, ChannelPipeline.ChunkSamples));
+        }
+
+        audio.Writer.Complete();
+        var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(5);
+        while (pipeline.DroppedChunks < extraChunks && DateTimeOffset.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.Equal(extraChunks, pipeline.DroppedChunks);
+        Assert.Equal(extraChunks, Volatile.Read(ref droppedCallbacks));
+
+        release.Set();
+        await pipeline.FinishAsync();
+
+        Assert.Equal(1 + ChannelPipeline.QueueCapacity, processor.Accepted);
+        Assert.True(processor.Disposed.IsSet);
+    }
+
+    [Fact]
+    public async Task ConcurrentEngineDisposeAsyncDoesNotThrow()
+    {
+        var engine = new SherpaTranscriptionEngine(
+            new SpeechOptions { ModelsRoot = Path.Combine(Path.GetTempPath(), "cue-dispose-" + Guid.NewGuid().ToString("N")) });
+        using var gate = new ManualResetEventSlim();
+
+        var tasks = Enumerable.Range(0, 4)
+            .Select(_ => Task.Run(async () =>
+            {
+                gate.Wait();
+                await engine.DisposeAsync();
+            }))
+            .ToArray();
+
+        gate.Set();
+        await Task.WhenAll(tasks);
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => engine.LoadAsync());
     }
 }
 

@@ -143,8 +143,21 @@ public static class ScreenPlacement
     [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvStdcall)])]
     private static unsafe int Collect(nint monitor, nint hdc, NativeMethods.Rect* rect, nint data)
     {
-        var list = (List<nint>)System.Runtime.InteropServices.GCHandle.FromIntPtr(data).Target!;
-        list.Add(monitor);
-        return 1;
+        try
+        {
+            if (System.Runtime.InteropServices.GCHandle.FromIntPtr(data).Target is not List<nint> list)
+            {
+                return 0;
+            }
+
+            list.Add(monitor);
+            return 1;
+        }
+#pragma warning disable CA1031 // Managed exceptions must never cross an [UnmanagedCallersOnly] boundary (CLR FailFast).
+        catch
+#pragma warning restore CA1031
+        {
+            return 0;
+        }
     }
 }

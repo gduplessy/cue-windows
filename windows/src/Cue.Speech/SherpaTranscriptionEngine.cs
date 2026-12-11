@@ -52,7 +52,7 @@ public sealed class SherpaTranscriptionEngine : ITranscriptionEngine, IAsyncDisp
     private HotwordEncoder? _encoder;
     private IReadOnlyList<string> _terms = [];
     private HotwordSet _hotwords = new(0, "");
-    private bool _disposed;
+    private int _disposed;
 
     public SherpaTranscriptionEngine(SpeechOptions? options = null, ModelManager? models = null, CueLogger? log = null)
     {
@@ -76,10 +76,11 @@ public sealed class SherpaTranscriptionEngine : ITranscriptionEngine, IAsyncDisp
     /// </summary>
     public async Task LoadAsync(CancellationToken ct = default)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
         await _loadGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
             await Task.Run(Load, ct).ConfigureAwait(false);
         }
         finally
@@ -96,13 +97,14 @@ public sealed class SherpaTranscriptionEngine : ITranscriptionEngine, IAsyncDisp
     {
         ArgumentNullException.ThrowIfNull(audioStream);
         ArgumentNullException.ThrowIfNull(onUpdate);
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
 
         // A newer start or a stop supersedes this one while it waits for the models.
         var generation = NextGeneration(channel);
         await _channelGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
             if (_pipelines.Remove(channel, out var previous))
             {
                 await previous.CancelAsync().ConfigureAwait(false);
@@ -118,6 +120,7 @@ public sealed class SherpaTranscriptionEngine : ITranscriptionEngine, IAsyncDisp
         await _channelGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
             if (!IsCurrent(channel, generation) || ct.IsCancellationRequested)
             {
                 return;
@@ -127,7 +130,14 @@ public sealed class SherpaTranscriptionEngine : ITranscriptionEngine, IAsyncDisp
             _pipelines[channel] = new ChannelPipeline(
                 audioStream,
                 processor,
-                error => _log?.Error(Category, $"Transcription failed on {channel}: {error.Message}"));
+                error => _log?.Error(Category, $"Transcription failed on {channel}: {error.Message}"),
+                dropped =>
+                {
+                    if (dropped == 1 || dropped % 50 == 0)
+                    {
+                        _log?.Warn(Category, $"Transcription queue full on {channel}; dropped {dropped} audio chunks");
+                    }
+                });
             _log?.Info(Category, $"Transcribing {channel} ({ActiveMode})");
         }
         finally
@@ -181,7 +191,7 @@ public sealed class SherpaTranscriptionEngine : ITranscriptionEngine, IAsyncDisp
 
     public async ValueTask DisposeAsync()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
         }
@@ -190,11 +200,24 @@ public sealed class SherpaTranscriptionEngine : ITranscriptionEngine, IAsyncDisp
         await _loadGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            _disposed = true;
-            _online?.Dispose();
-            _offline?.Dispose();
-            _online = null;
-            _offline = null;
+            await _channelGate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (_pipelines.Count > 0)
+                {
+                    await Task.WhenAll(_pipelines.Values.Select(p => p.CancelAsync()).ToArray()).ConfigureAwait(false);
+                    _pipelines.Clear();
+                }
+
+                _online?.Dispose();
+                _offline?.Dispose();
+                _online = null;
+                _offline = null;
+            }
+            finally
+            {
+                _channelGate.Release();
+            }
         }
         finally
         {
@@ -206,9 +229,11 @@ public sealed class SherpaTranscriptionEngine : ITranscriptionEngine, IAsyncDisp
             _models.Dispose();
         }
 
-        _loadGate.Dispose();
-        _channelGate.Dispose();
+        // _loadGate and _channelGate never allocate AvailableWaitHandle (no OS kernel handle);
+        // leaving them for GC avoids ObjectDisposedException if a concurrent caller is still in finally { Release(); }.
     }
+
+    private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
     private int NextGeneration(AudioChannel channel)
     {
@@ -243,9 +268,20 @@ public sealed class SherpaTranscriptionEngine : ITranscriptionEngine, IAsyncDisp
         }
 
         var highAccuracy = ActiveMode == TranscriptionMode.HighAccuracy;
-        var vad = highAccuracy ? CreateVad(_vadPath!) : null;
-        var streaming = new StreamingProcessor(_online!, () => Volatile.Read(ref _hotwords), !highAccuracy, Emit);
-        return vad is null ? streaming : new TwoPassProcessor(streaming, _offline!, vad, Emit);
+        VoiceActivityDetector? vad = null;
+        StreamingProcessor? streaming = null;
+        try
+        {
+            vad = highAccuracy ? CreateVad(_vadPath!) : null;
+            streaming = new StreamingProcessor(_online!, () => Volatile.Read(ref _hotwords), !highAccuracy, Emit);
+            return vad is null ? streaming : new TwoPassProcessor(streaming, _offline!, vad, Emit);
+        }
+        catch
+        {
+            vad?.Dispose();
+            streaming?.Dispose();
+            throw;
+        }
     }
 
     // Runs under _loadGate.
@@ -257,7 +293,17 @@ public sealed class SherpaTranscriptionEngine : ITranscriptionEngine, IAsyncDisp
                 ?? throw new SpeechModelUnavailableException(
                     $"Speech model '{ModelManifest.ZipformerId}' is not installed.");
             var online = CreateOnline(directory);
-            var encoder = new HotwordEncoder(File.ReadAllLines(Path.Combine(directory, ModelManifest.TokensFile)));
+            HotwordEncoder encoder;
+            try
+            {
+                encoder = new HotwordEncoder(File.ReadAllLines(Path.Combine(directory, ModelManifest.TokensFile)));
+            }
+            catch
+            {
+                online.Dispose();
+                throw;
+            }
+
             _online = online;
             lock (_stateLock)
             {

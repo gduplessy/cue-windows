@@ -5,6 +5,7 @@ using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading.Channels;
 using Cue.Core.Audio;
 using Cue.Core.Logging;
 using Microsoft.Win32.SafeHandles;
@@ -15,7 +16,7 @@ namespace Cue.Platform.Windows.Detection;
 /// Suspend/resume notifications plus exit watching of application root processes. Events are raised on system or
 /// thread-pool threads and never while an internal lock is held.
 /// </summary>
-public sealed unsafe class WindowsSystemEvents : ISystemEvents, IDisposable
+public sealed class WindowsSystemEvents : ISystemEvents, IDisposable
 {
     // The unmanaged callback context is a key into this map, so a late callback can never touch a freed handle.
     private static readonly ConcurrentDictionary<nint, WindowsSystemEvents> Instances = new();
@@ -24,8 +25,10 @@ public sealed unsafe class WindowsSystemEvents : ISystemEvents, IDisposable
     private readonly CueLogger? _log;
     private readonly Lock _gate = new();
     private readonly Dictionary<int, Watch> _watches = []; // keyed by root pid
+    private readonly Channel<Action> _powerEvents = Channel.CreateUnbounded<Action>(
+        new UnboundedChannelOptions { SingleReader = true });
     private readonly nint _id;
-    private DetectionNative.DeviceNotifySubscribeParameters* _parameters;
+    private unsafe DetectionNative.DeviceNotifySubscribeParameters* _parameters;
     private nint _registration;
     private DateTimeOffset? _suspendedAt;
     private bool _disposed;
@@ -35,11 +38,16 @@ public sealed unsafe class WindowsSystemEvents : ISystemEvents, IDisposable
         _log = log;
         _id = Interlocked.Increment(ref s_nextId);
         Instances[_id] = this;
-        _parameters = (DetectionNative.DeviceNotifySubscribeParameters*)NativeMemory.Alloc(
-            (nuint)sizeof(DetectionNative.DeviceNotifySubscribeParameters));
-        _parameters->Callback = &OnPowerNotification;
-        _parameters->Context = _id;
-        _registration = DetectionNative.RegisterSuspendResumeNotification(_parameters, DetectionNative.DeviceNotifyCallback);
+        _ = Task.Run(DispatchPowerEventsAsync);
+        unsafe
+        {
+            _parameters = (DetectionNative.DeviceNotifySubscribeParameters*)NativeMemory.Alloc(
+                (nuint)sizeof(DetectionNative.DeviceNotifySubscribeParameters));
+            _parameters->Callback = &OnPowerNotification;
+            _parameters->Context = _id;
+            _registration = DetectionNative.RegisterSuspendResumeNotification(_parameters, DetectionNative.DeviceNotifyCallback);
+        }
+
         if (_registration == 0)
         {
             _log?.Warn("call-detector", $"suspend/resume registration failed: win32={Marshal.GetLastPInvokeError()}");
@@ -110,9 +118,10 @@ public sealed unsafe class WindowsSystemEvents : ISystemEvents, IDisposable
                 return;
             }
 
-            _disposed = true;
+            Volatile.Write(ref _disposed, true);
             watches = [.. _watches.Values];
             _watches.Clear();
+            _powerEvents.Writer.TryComplete();
         }
 
         Instances.TryRemove(_id, out _);
@@ -122,8 +131,12 @@ public sealed unsafe class WindowsSystemEvents : ISystemEvents, IDisposable
             _registration = 0;
         }
 
-        NativeMemory.Free(_parameters);
-        _parameters = null;
+        unsafe
+        {
+            NativeMemory.Free(_parameters);
+            _parameters = null;
+        }
+
         foreach (var watch in watches)
         {
             watch.Release(fromCallback: false);
@@ -138,28 +151,73 @@ public sealed unsafe class WindowsSystemEvents : ISystemEvents, IDisposable
             case DetectionNative.PbtApmSuspend:
                 lock (_gate)
                 {
+                    if (_disposed)
+                    {
+                        return;
+                    }
+
                     _suspendedAt = now;
+                    _powerEvents.Writer.TryWrite(() =>
+                    {
+                        if (!Volatile.Read(ref _disposed))
+                        {
+                            WillSleep?.Invoke(now);
+                        }
+                    });
                 }
 
-                WillSleep?.Invoke(now);
                 break;
 
             // Resume sends "automatic" and may also send "suspend"; report only the first.
             case DetectionNative.PbtApmResumeAutomatic:
             case DetectionNative.PbtApmResumeSuspend:
-                DateTimeOffset? suspendedAt;
                 lock (_gate)
                 {
-                    suspendedAt = _suspendedAt;
-                    _suspendedAt = null;
-                }
+                    if (_disposed || _suspendedAt is not { } started)
+                    {
+                        return;
+                    }
 
-                if (suspendedAt is { } started)
-                {
-                    DidWake?.Invoke(now, Math.Max(0, (now - started).TotalSeconds));
+                    _suspendedAt = null;
+                    var elapsed = Math.Max(0, (now - started).TotalSeconds);
+                    _powerEvents.Writer.TryWrite(() =>
+                    {
+                        if (!Volatile.Read(ref _disposed))
+                        {
+                            DidWake?.Invoke(now, elapsed);
+                        }
+                    });
                 }
 
                 break;
+        }
+    }
+
+    internal Task FlushPowerEventsForTestingAsync(CancellationToken ct = default)
+    {
+        var flushed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!_powerEvents.Writer.TryWrite(() => flushed.TrySetResult()))
+        {
+            flushed.TrySetResult();
+        }
+
+        return flushed.Task.WaitAsync(ct);
+    }
+
+    private async Task DispatchPowerEventsAsync()
+    {
+        await foreach (var action in _powerEvents.Reader.ReadAllAsync().ConfigureAwait(false))
+        {
+            try
+            {
+                action();
+            }
+#pragma warning disable CA1031 // A faulty subscriber must not stop power event dispatch.
+            catch (Exception ex)
+#pragma warning restore CA1031
+            {
+                _log?.Error("call-detector", $"power notification subscriber failed: {ex.GetType().Name}: {ex.Message}");
+            }
         }
     }
 

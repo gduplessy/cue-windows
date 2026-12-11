@@ -24,6 +24,7 @@ internal sealed class ChannelPipeline
 {
     public const int SampleRate = 16_000;
     public const int ChunkSamples = SampleRate / 10;
+    public const int QueueCapacity = 300; // 30 seconds of 100 ms chunks
 
     // Windows: modified_beam_search hallucinates words ("AND" every ~2 s) on exact digital zeros, which is what the
     // remote channel carries whenever nothing renders. Noise at -80 dBFS is inaudible and stops it.
@@ -36,21 +37,39 @@ internal sealed class ChannelPipeline
     private readonly Action<Exception> _onError;
     private readonly CancellationTokenSource _finish = new();
     private readonly CancellationTokenSource _cancel = new();
-    private readonly Channel<float[]> _chunks = Channel.CreateUnbounded<float[]>(
-        new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+    private readonly Channel<float[]> _chunks;
 
     private readonly Task _completion;
+    private int _droppedChunks;
 
-    public ChannelPipeline(ChannelReader<AudioFrame> audio, IChannelProcessor processor, Action<Exception> onError)
+    public ChannelPipeline(
+        ChannelReader<AudioFrame> audio,
+        IChannelProcessor processor,
+        Action<Exception> onError,
+        Action<int>? onDropped = null)
     {
         _audio = audio;
         _processor = processor;
         _onError = onError;
+        _chunks = Channel.CreateBounded<float[]>(
+            new BoundedChannelOptions(QueueCapacity)
+            {
+                SingleReader = true,
+                SingleWriter = true,
+                FullMode = BoundedChannelFullMode.DropOldest,
+            },
+            _ =>
+            {
+                var dropped = Interlocked.Increment(ref _droppedChunks);
+                onDropped?.Invoke(dropped);
+            });
         var pump = Task.Run(PumpAsync);
         var decode = Task.Factory.StartNew(
             Decode, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         _completion = Task.WhenAll(pump, decode);
     }
+
+    public int DroppedChunks => Volatile.Read(ref _droppedChunks);
 
     /// <summary>Consumes the audio already queued, finalizes pending text, then completes.</summary>
     public Task FinishAsync()

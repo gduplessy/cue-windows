@@ -1,6 +1,11 @@
 // Windows: process identity and ancestry for call detection, hardened from the plan-006 spike's ProcInfo
 // (QueryFullProcessImageName + Toolhelp32 parent pids instead of WMI).
 
+using System.Buffers;
+using System.Runtime.InteropServices;
+using Cue.Core.Audio;
+using Microsoft.Win32.SafeHandles;
+
 namespace Cue.Platform.Windows.Detection;
 
 /// <summary>One process as seen by the ancestry walk.</summary>
@@ -46,8 +51,8 @@ internal static class ProcessAncestry
     }
 
     /// <summary>
-    /// The application root of <paramref name="pid"/>: the topmost ancestor with the same exe name (for WebView2,
-    /// starting from the host process). Returns <paramref name="pid"/> when nothing better is known.
+    /// The application root of <paramref name="pid"/>: the topmost ancestor with the same exe name or app family
+    /// (for WebView2, starting from the host process). Returns <paramref name="pid"/> when nothing better is known.
     /// </summary>
     public static int FindRoot(int pid, Func<int, ProcessNode?> lookup)
     {
@@ -59,7 +64,7 @@ internal static class ProcessAncestry
 
         for (var depth = 0; depth < MaxDepth; depth++)
         {
-            if (Parent(node, lookup) is not { } parent || parent.Node.ExeName != node.ExeName)
+            if (Parent(node, lookup) is not { } parent || !IsSameApplication(node.ExeName, parent.Node.ExeName))
             {
                 break;
             }
@@ -70,6 +75,11 @@ internal static class ProcessAncestry
 
         return current;
     }
+
+    private static bool IsSameApplication(string childExe, string parentExe) =>
+        string.Equals(parentExe, childExe, StringComparison.Ordinal)
+        || (AppFamilies.Match(childExe) is { } family
+            && string.Equals(AppFamilies.Match(parentExe)?.Id, family.Id, StringComparison.Ordinal));
 
     private static (int Pid, ProcessNode Node)? Parent(ProcessNode child, Func<int, ProcessNode?> lookup)
     {
@@ -86,7 +96,9 @@ internal static class ProcessAncestry
 /// <summary>Live process queries.</summary>
 internal static unsafe class ProcessTree
 {
+    private const int InitialPathCapacity = 512;
     private const int MaxPath = 32768;
+    private const int ErrorInsufficientBuffer = 122;
 
     /// <summary>Lower-cased exe file name (never the path), or <c>null</c> when the process cannot be opened.</summary>
     public static string? ImageName(int pid) => Query(pid)?.ExeName;
@@ -113,19 +125,48 @@ internal static unsafe class ProcessTree
             return null;
         }
 
-        var buffer = new char[MaxPath];
-        var length = (uint)buffer.Length;
-        fixed (char* path = buffer)
+        var name = ReadImageName(process);
+        if (string.IsNullOrEmpty(name))
         {
-            if (!DetectionNative.QueryFullProcessImageName(process, 0, path, ref length))
-            {
-                return null;
-            }
+            return null;
         }
 
-        var name = Path.GetFileName(new string(buffer, 0, (int)length)).ToLowerInvariant();
         var created = DetectionNative.GetProcessTimes(process, out var creation, out _, out _, out _) ? creation : 0;
-        return name.Length == 0 ? null : (name, created);
+        return (name, created);
+    }
+
+    private static string? ReadImageName(SafeProcessHandle process)
+    {
+        char* initial = stackalloc char[InitialPathCapacity];
+        var length = (uint)InitialPathCapacity;
+        if (DetectionNative.QueryFullProcessImageName(process, 0, initial, ref length))
+        {
+            return Path.GetFileName(new ReadOnlySpan<char>(initial, (int)length)).ToString().ToLowerInvariant();
+        }
+
+        if (Marshal.GetLastPInvokeError() != ErrorInsufficientBuffer)
+        {
+            return null;
+        }
+
+        var rented = ArrayPool<char>.Shared.Rent(MaxPath);
+        try
+        {
+            length = (uint)rented.Length;
+            fixed (char* path = rented)
+            {
+                if (!DetectionNative.QueryFullProcessImageName(process, 0, path, ref length))
+                {
+                    return null;
+                }
+            }
+
+            return Path.GetFileName(rented.AsSpan(0, (int)length)).ToString().ToLowerInvariant();
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(rented);
+        }
     }
 
     private static Dictionary<int, int> ParentPids()

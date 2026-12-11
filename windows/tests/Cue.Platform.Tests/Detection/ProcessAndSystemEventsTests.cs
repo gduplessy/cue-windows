@@ -51,6 +51,20 @@ public class ProcessAndSystemEventsTests
     }
 
     [Fact]
+    public void RootClimbsSameFamilyHelpersAndStopsAtUnrelatedParent()
+    {
+        var zoomTree = Tree(
+            (1, 0, "explorer.exe", 1),
+            (2, 1, "zoom.exe", 2),
+            (3, 2, "aomhost64.exe", 3),
+            (4, 2, "cpthost.exe", 4));
+
+        Assert.Equal(2, ProcessAncestry.FindRoot(3, zoomTree));
+        Assert.Equal(2, ProcessAncestry.FindRoot(4, zoomTree));
+        Assert.Equal(2, ProcessAncestry.FindRoot(2, zoomTree));
+    }
+
+    [Fact]
     public void ImageNameIsTheLowercasedFileName()
     {
         using var self = Process.GetCurrentProcess();
@@ -83,7 +97,7 @@ public class ProcessAndSystemEventsTests
     }
 
     [Fact]
-    public void PowerBroadcastsReportOneWakePerSuspend()
+    public async Task PowerBroadcastsReportOneWakePerSuspend()
     {
         using var events = new WindowsSystemEvents();
         var sleeps = 0;
@@ -97,7 +111,52 @@ public class ProcessAndSystemEventsTests
         events.HandlePowerBroadcast(0x12); // resume automatic
         events.HandlePowerBroadcast(0x7); // resume suspend
 
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await events.FlushPowerEventsForTestingAsync(cts.Token);
+
         Assert.Equal(1, sleeps);
         Assert.True(Assert.Single(wakes) >= 0);
+    }
+
+    [Fact]
+    public async Task PowerBroadcastsDispatchAsynchronouslyInOrderOffCallerThread()
+    {
+        using var events = new WindowsSystemEvents();
+        using var sleepEntered = new ManualResetEventSlim();
+        using var allowSleepToFinish = new ManualResetEventSlim();
+        using var callerReturned = new ManualResetEventSlim();
+        List<(string Kind, int ThreadId)> received = [];
+
+        events.WillSleep += _ =>
+        {
+            received.Add(("sleep", Environment.CurrentManagedThreadId));
+            sleepEntered.Set();
+            allowSleepToFinish.Wait(TimeSpan.FromSeconds(5));
+        };
+        events.DidWake += (_, _) => received.Add(("wake", Environment.CurrentManagedThreadId));
+
+        var callerThreadId = 0;
+        var caller = new Thread(() =>
+        {
+            callerThreadId = Environment.CurrentManagedThreadId;
+            events.HandlePowerBroadcast(0x4); // suspend
+            events.HandlePowerBroadcast(0x12); // resume automatic
+            callerReturned.Set();
+        })
+        {
+            IsBackground = true,
+        };
+        caller.Start();
+
+        Assert.True(callerReturned.Wait(TimeSpan.FromSeconds(5)));
+        caller.Join(TimeSpan.FromSeconds(5));
+        Assert.True(sleepEntered.Wait(TimeSpan.FromSeconds(5)));
+
+        allowSleepToFinish.Set();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await events.FlushPowerEventsForTestingAsync(cts.Token);
+
+        Assert.Equal<string>(["sleep", "wake"], received.Select(e => e.Kind));
+        Assert.All(received, e => Assert.NotEqual(callerThreadId, e.ThreadId));
     }
 }
