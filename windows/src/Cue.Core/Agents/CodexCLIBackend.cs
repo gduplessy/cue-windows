@@ -42,32 +42,42 @@ public sealed class CodexCLIBackend : IAgentBackend
         var restrict = WindowsToolPolicy.RestrictsCodex(request.AllowTools, request.ReadOnly, _host.ToolAccess());
         var plan = WindowsPromptDelivery.ApplyCodex(
             WindowsToolPolicy.AdjustCodex(arguments, restrict), combinedPrompt);
-        var workingDirectory = restrict
-            ? WindowsToolPolicy.EmptyWorkspace(_host.PromptTempDirectory)
-            : request.WorkingDirectory;
-
         var startedAt = _host.TimeProvider.GetUtcNow();
-        var output = await SubprocessRunner.RunAsync(
-            _host.Launcher,
-            new ProcessLaunchSpec
-            {
-                Executable = cli.Executable,
-                PrefixArgs = cli.PrefixArgs,
-                Arguments = plan.Arguments,
-                WorkingDirectory = workingDirectory,
-            },
-            request.TimeoutSeconds,
-            onLine: line =>
-            {
-                if (ExtractStatus(line) is { } status)
+        var restrictedWorkspace = restrict
+            ? WindowsToolPolicy.EmptyWorkspace(_host.PromptTempDirectory)
+            : null;
+        var workingDirectory = restrictedWorkspace ?? request.WorkingDirectory;
+
+        SubprocessResult output;
+        try
+        {
+            output = await SubprocessRunner.RunAsync(
+                _host.Launcher,
+                new ProcessLaunchSpec
                 {
-                    onStatus?.Invoke(status);
-                }
-            },
-            stdinPayload: plan.StdinPayload,
-            registry: _host.Registry,
-            timeProvider: _host.TimeProvider,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+                    Executable = cli.Executable,
+                    PrefixArgs = cli.PrefixArgs,
+                    Arguments = plan.Arguments,
+                    WorkingDirectory = workingDirectory,
+                    RequireWorkingDirectory = restrictedWorkspace is not null,
+                },
+                request.TimeoutSeconds,
+                onLine: line =>
+                {
+                    if (ExtractStatus(line) is { } status)
+                    {
+                        onStatus?.Invoke(status);
+                    }
+                },
+                stdinPayload: plan.StdinPayload,
+                registry: _host.Registry,
+                timeProvider: _host.TimeProvider,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            WindowsToolPolicy.CleanupWorkspace(restrictedWorkspace);
+        }
 
         if (output.StdoutTruncated || output.StderrTruncated)
         {

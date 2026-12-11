@@ -243,6 +243,7 @@ public sealed class ClaudePersistentSession : IAsyncDisposable
 
         var (launch, plan) = ClaudeCLIBackend.PrepareLaunch(
             _host, cli, spec, _workingDirectory, _allowTools, _readOnly, _allowWebSearch);
+        var restrictedWorkspace = launch.RequireWorkingDirectory ? launch.WorkingDirectory : null;
         IManagedProcess process;
         try
         {
@@ -251,11 +252,12 @@ public sealed class ClaudePersistentSession : IAsyncDisposable
         catch
         {
             ClaudeCLIBackend.DeleteTempFiles(plan.TempFiles, _host.Logger);
+            WindowsToolPolicy.CleanupWorkspace(restrictedWorkspace);
             throw;
         }
         _host.Registry.Register(process);
 
-        var child = new Child(process, plan.TempFiles);
+        var child = new Child(process, plan.TempFiles, restrictedWorkspace);
         _child = child;
         _processGeneration++;
         _turnsInCurrentProcess = 0;
@@ -305,6 +307,7 @@ public sealed class ClaudePersistentSession : IAsyncDisposable
         ClaudeCLIBackend.DeleteTempFiles(child.TempFiles, _host.Logger);
         _host.Registry.Unregister(child.Process);
         await child.Process.DisposeAsync().ConfigureAwait(false);
+        WindowsToolPolicy.CleanupWorkspace(child.RestrictedWorkspace);
     }
 
     private void HandleStdoutLine(string line, Child child)
@@ -684,11 +687,13 @@ public sealed class ClaudePersistentSession : IAsyncDisposable
         return exitCode;
     }
 
-    private sealed class Child(IManagedProcess process, IReadOnlyList<string> tempFiles)
+    private sealed class Child(IManagedProcess process, IReadOnlyList<string> tempFiles, string? restrictedWorkspace)
     {
         public IManagedProcess Process { get; } = process;
 
         public IReadOnlyList<string> TempFiles { get; } = tempFiles;
+
+        public string? RestrictedWorkspace { get; } = restrictedWorkspace;
 
         public Task<int> Exit { get; } = process.WaitForExitAsync(CancellationToken.None);
 

@@ -24,6 +24,12 @@ public sealed record ProcessLaunchSpec
 
     /// <summary><c>null</c> inherits the parent's working directory.</summary>
     public string? WorkingDirectory { get; init; }
+
+    /// <summary>
+    /// Windows (plan 031): when <c>true</c>, <see cref="SubprocessRunner.Launch"/> throws instead of falling back
+    /// to an inherited working directory if <see cref="WorkingDirectory"/> is missing.
+    /// </summary>
+    public bool RequireWorkingDirectory { get; init; }
 }
 
 /// <summary>A running child and its stdio pipes. Disposing releases the handles and kills the whole process tree.</summary>
@@ -143,9 +149,17 @@ public static class SubprocessRunner
 
     internal static IManagedProcess Launch(IProcessLauncher launcher, ProcessLaunchSpec spec)
     {
-        // Swift sets the working directory only when it exists.
-        if (spec.WorkingDirectory is { } directory && !Directory.Exists(directory))
+        if (spec.RequireWorkingDirectory)
         {
+            // Windows (plan 031): restricted runs must fail closed rather than inherit Cue's working directory.
+            if (string.IsNullOrWhiteSpace(spec.WorkingDirectory) || !Directory.Exists(spec.WorkingDirectory))
+            {
+                throw new AgentBackendError.ProcessLaunchFailed("Required agent working directory does not exist.");
+            }
+        }
+        else if (spec.WorkingDirectory is { } directory && !Directory.Exists(directory))
+        {
+            // Swift sets the working directory only when it exists.
             spec = spec with { WorkingDirectory = null };
         }
         try

@@ -99,15 +99,177 @@ public sealed class WindowsToolPolicyTests : IDisposable
     }
 
     [Fact]
-    public void EmptyWorkspaceIsEmptiedBeforeUse()
+    public async Task EmptyWorkspaceReturnsDistinctEmptyDirectoriesForConcurrentCalls()
     {
-        var first = WindowsToolPolicy.EmptyWorkspace(_folder);
-        File.WriteAllText(Path.Combine(first, "left-behind.txt"), "x");
+        var paths = await Task.WhenAll(
+            Enumerable.Range(0, 8).Select(_ => Task.Run(() => WindowsToolPolicy.EmptyWorkspace(_folder))));
 
-        var second = WindowsToolPolicy.EmptyWorkspace(_folder);
+        Assert.Equal(8, paths.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        foreach (var path in paths)
+        {
+            Assert.True(Directory.Exists(path));
+            Assert.Empty(Directory.EnumerateFileSystemEntries(path));
+            Assert.StartsWith("ws-", Path.GetFileName(path), StringComparison.Ordinal);
+            Assert.Equal(Path.GetFullPath(_folder), Path.GetDirectoryName(Path.GetFullPath(path)));
+        }
 
-        Assert.Equal(first, second);
-        Assert.Empty(Directory.EnumerateFileSystemEntries(second));
+        // Deleting one launch's workspace must not affect a sibling launch's workspace.
+        File.WriteAllText(Path.Combine(paths[0], "left-behind.txt"), "x");
+        WindowsToolPolicy.CleanupWorkspace(paths[0]);
+
+        Assert.False(Directory.Exists(paths[0]));
+        Assert.True(Directory.Exists(paths[1]));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(paths[1]));
+    }
+
+    [Fact]
+    public void EmptyWorkspaceSweepsStaleAndLegacyDirectoriesOncePerParent()
+    {
+        var parent = Path.Combine(_folder, "sweep-" + Guid.NewGuid().ToString("N"));
+        var staleWorkspace = Path.Combine(parent, "ws-stale");
+        var freshWorkspace = Path.Combine(parent, "ws-fresh");
+        var legacyWorkspace = Path.Combine(parent, "empty-workspace");
+        Directory.CreateDirectory(staleWorkspace);
+        Directory.CreateDirectory(freshWorkspace);
+        Directory.CreateDirectory(legacyWorkspace);
+        Directory.SetLastWriteTimeUtc(staleWorkspace, DateTime.UtcNow.AddMinutes(-5));
+        Directory.SetLastWriteTimeUtc(legacyWorkspace, DateTime.UtcNow.AddMinutes(-5));
+
+        var created = WindowsToolPolicy.EmptyWorkspace(parent);
+
+        Assert.True(Directory.Exists(created));
+        Assert.False(Directory.Exists(staleWorkspace));
+        Assert.False(Directory.Exists(legacyWorkspace));
+        Assert.True(Directory.Exists(freshWorkspace));
+    }
+
+    [Fact]
+    public void CleanupWorkspaceIgnoresNonWorkspaceDirectories()
+    {
+        var userDir = Path.Combine(_folder, "user-project");
+        Directory.CreateDirectory(userDir);
+
+        WindowsToolPolicy.CleanupWorkspace(userDir);
+        WindowsToolPolicy.CleanupWorkspace(null);
+        WindowsToolPolicy.CleanupWorkspace("   ");
+
+        Assert.True(Directory.Exists(userDir));
+    }
+
+    [Fact]
+    public async Task SubprocessRunnerThrowsWhenRequiredWorkingDirectoryIsMissing()
+    {
+        var launcher = new FakeProcessLauncher();
+        var missing = Path.Combine(_folder, "does-not-exist");
+
+        var missingError = Assert.Throws<AgentBackendError.ProcessLaunchFailed>(() =>
+            SubprocessRunner.Launch(launcher, new ProcessLaunchSpec
+            {
+                Executable = "fake.exe",
+                WorkingDirectory = missing,
+                RequireWorkingDirectory = true,
+            }));
+
+        Assert.Contains("working directory", missingError.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(launcher.Processes);
+
+        Assert.Throws<AgentBackendError.ProcessLaunchFailed>(() =>
+            SubprocessRunner.Launch(launcher, new ProcessLaunchSpec
+            {
+                Executable = "fake.exe",
+                WorkingDirectory = null,
+                RequireWorkingDirectory = true,
+            }));
+        Assert.Empty(launcher.Processes);
+
+        // Non-required launches still fall back to inheriting the parent directory (null).
+        await using var process = SubprocessRunner.Launch(launcher, new ProcessLaunchSpec
+        {
+            Executable = "fake.exe",
+            WorkingDirectory = missing,
+            RequireWorkingDirectory = false,
+        });
+        Assert.Same(process, Assert.Single(launcher.Processes));
+        Assert.Null(((FakeProcess)process).Spec.WorkingDirectory);
+    }
+
+    [Fact]
+    public async Task RestrictedClaudeAndCodexCleanUpPerLaunchWorkspaceAfterCompletion()
+    {
+        using var fake = new FakeCliHost();
+
+        string? claudeWorkspace = null;
+        var claudeWorkspaceExistedAtStart = false;
+        var claudeRequiredWorkingDir = false;
+        fake.Launcher.OnStart = process =>
+        {
+            claudeWorkspace = process.Spec.WorkingDirectory;
+            claudeWorkspaceExistedAtStart = claudeWorkspace is not null && Directory.Exists(claudeWorkspace);
+            claudeRequiredWorkingDir = process.Spec.RequireWorkingDirectory;
+            process.Stdin.OnClosed = () =>
+            {
+                process.Emit(FakeCliHost.Init);
+                process.Emit(FakeCliHost.Result("ok"));
+                process.Exit(0);
+            };
+        };
+
+        await new ClaudeCLIBackend(fake.Host).RunAsync(
+            new AgentRunRequest(AgentRole.ResearchWorker, "q", "sys", allowTools: true, workingDirectory: _folder, readOnly: true));
+
+        Assert.True(claudeRequiredWorkingDir);
+        Assert.True(claudeWorkspaceExistedAtStart);
+        Assert.NotNull(claudeWorkspace);
+        Assert.StartsWith("ws-", Path.GetFileName(claudeWorkspace), StringComparison.Ordinal);
+        Assert.False(Directory.Exists(claudeWorkspace));
+
+        string? codexWorkspace = null;
+        var codexWorkspaceExistedAtStart = false;
+        var codexRequiredWorkingDir = false;
+        fake.Launcher.OnStart = process =>
+        {
+            codexWorkspace = process.Spec.WorkingDirectory;
+            codexWorkspaceExistedAtStart = codexWorkspace is not null && Directory.Exists(codexWorkspace);
+            codexRequiredWorkingDir = process.Spec.RequireWorkingDirectory;
+            process.Stdin.OnClosed = () =>
+            {
+                process.Emit("""{"type":"item.completed","item":{"type":"agent_message","text":"done"}}""");
+                process.Emit("""{"type":"turn.completed"}""");
+                process.Exit(0);
+            };
+        };
+
+        await new CodexCLIBackend(fake.Host).RunAsync(
+            new AgentRunRequest(AgentRole.FastCoach, "q", "sys", allowTools: false, workingDirectory: _folder, readOnly: true));
+
+        Assert.True(codexRequiredWorkingDir);
+        Assert.True(codexWorkspaceExistedAtStart);
+        Assert.NotNull(codexWorkspace);
+        Assert.StartsWith("ws-", Path.GetFileName(codexWorkspace), StringComparison.Ordinal);
+        Assert.False(Directory.Exists(codexWorkspace));
+
+        string? persistentWorkspace = null;
+        var persistentWorkspaceExistedAtStart = false;
+        var persistentRequiredWorkingDir = false;
+        fake.Launcher.OnStart = process =>
+        {
+            persistentWorkspace = process.Spec.WorkingDirectory;
+            persistentWorkspaceExistedAtStart = persistentWorkspace is not null && Directory.Exists(persistentWorkspace);
+            persistentRequiredWorkingDir = process.Spec.RequireWorkingDirectory;
+            process.Emit(FakeCliHost.Init);
+            process.Stdin.OnLine = _ => process.Emit(FakeCliHost.Result("warm"));
+            process.Stdin.OnClosed = () => process.Exit(0);
+        };
+
+        await using var session = new ClaudePersistentSession(fake.Host, "sys", _folder, allowTools: true, readOnly: true);
+        Assert.Equal("warm", await session.SendTurnAsync("ping"));
+        Assert.True(persistentRequiredWorkingDir);
+        Assert.True(persistentWorkspaceExistedAtStart);
+        Assert.NotNull(persistentWorkspace);
+        Assert.True(Directory.Exists(persistentWorkspace));
+
+        await session.StopAsync();
+        Assert.False(Directory.Exists(persistentWorkspace));
     }
 
     private static IReadOnlyList<string> Restricted(ToolAccessPolicy policy, bool webSearch)

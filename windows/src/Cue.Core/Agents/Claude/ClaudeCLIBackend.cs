@@ -82,6 +82,10 @@ public sealed partial class ClaudeCLIBackend : IAgentBackend
         finally
         {
             DeleteTempFiles(plan.TempFiles, logger);
+            if (launch.RequireWorkingDirectory)
+            {
+                WindowsToolPolicy.CleanupWorkspace(launch.WorkingDirectory);
+            }
         }
 
         if (output.StdoutTruncated || output.StderrTruncated)
@@ -175,13 +179,15 @@ public sealed partial class ClaudeCLIBackend : IAgentBackend
         bool readOnly,
         bool allowWebSearch)
     {
+        string? restrictedWorkspace = null;
         if (WindowsToolPolicy.RestrictsClaude(allowTools, readOnly))
         {
             var policy = host.ToolAccess();
             spec = WindowsToolPolicy.RestrictClaude(spec, policy, allowWebSearch);
             if (!policy.AllowShell)
             {
-                workingDirectory = WindowsToolPolicy.EmptyWorkspace(host.PromptTempDirectory);
+                restrictedWorkspace = WindowsToolPolicy.EmptyWorkspace(host.PromptTempDirectory);
+                workingDirectory = restrictedWorkspace;
             }
         }
 
@@ -192,7 +198,13 @@ public sealed partial class ClaudeCLIBackend : IAgentBackend
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            WindowsToolPolicy.CleanupWorkspace(restrictedWorkspace);
             throw new AgentBackendError.ProcessLaunchFailed($"could not write the system prompt file: {ex.Message}");
+        }
+        catch
+        {
+            WindowsToolPolicy.CleanupWorkspace(restrictedWorkspace);
+            throw;
         }
 
         var env = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
@@ -216,6 +228,7 @@ public sealed partial class ClaudeCLIBackend : IAgentBackend
             Arguments = plan.Arguments,
             EnvironmentOverrides = env,
             WorkingDirectory = workingDirectory,
+            RequireWorkingDirectory = restrictedWorkspace is not null,
         };
         return (launch, plan);
     }

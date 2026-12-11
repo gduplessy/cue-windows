@@ -5,6 +5,7 @@
 
 using System.Globalization;
 using System.Text.Json.Serialization;
+using Cue.Core.Agents;
 using Cue.Core.Models;
 
 namespace Cue.Core.Calendar;
@@ -289,17 +290,19 @@ public sealed record CalendarMeetingContext
 
     public string FormattedPromptBlock(DateTimeOffset? now = null, TimeZoneInfo? timeZone = null)
     {
+        // Windows (plan 031): external invite fields pass through EscapePromptDelimiters so literal closing tags
+        // cannot break out of <CALENDAR_EVENT>. Benign inputs stay identical to upstream.
         var nowValue = now ?? DateTimeOffset.Now;
         var zone = timeZone ?? TimeZoneInfo.Local;
         var lines = new List<string> { "<CALENDAR_EVENT>" };
 
-        var displayTitle = SwiftText.TrimWhitespaceAndNewlines(Title);
+        var displayTitle = PromptTemplates.EscapePromptDelimiters(SwiftText.TrimWhitespaceAndNewlines(Title));
         lines.Add($"Title: {(displayTitle.Length == 0 ? "Untitled Event" : displayTitle)}");
 
         var whenString = FormatTimeRange(StartDate, EndDate, nowValue, zone, IsAllDay);
         lines.Add($"When: {whenString}");
 
-        var displayCalendar = SwiftText.TrimWhitespaceAndNewlines(CalendarName);
+        var displayCalendar = PromptTemplates.EscapePromptDelimiters(SwiftText.TrimWhitespaceAndNewlines(CalendarName));
         lines.Add($"Calendar: {(displayCalendar.Length == 0 ? "Calendar" : displayCalendar)}");
 
         var external = ExternalAttendees;
@@ -312,27 +315,27 @@ public sealed record CalendarMeetingContext
             lines.Add("Attendees:");
             foreach (var attendee in external)
             {
-                lines.Add($"- {FormatAttendee(attendee)}");
+                lines.Add($"- {PromptTemplates.EscapePromptDelimiters(FormatAttendee(attendee))}");
             }
         }
 
         if (Location is not null && SwiftText.TrimWhitespaceAndNewlines(Location) is { Length: > 0 } location)
         {
-            lines.Add($"Location: {location}");
+            lines.Add($"Location: {PromptTemplates.EscapePromptDelimiters(location)}");
         }
 
         if (Url is not null && SwiftText.TrimWhitespaceAndNewlines(Url.OriginalString) is { Length: > 0 } urlString)
         {
-            lines.Add($"URL: {urlString}");
+            lines.Add($"URL: {PromptTemplates.EscapePromptDelimiters(urlString)}");
         }
 
         if (Notes is not null && SanitizeNotes(Notes, maxLength: 600) is { } cleanedNotes)
         {
-            lines.Add($"Notes: {cleanedNotes}");
+            lines.Add($"Notes: {PromptTemplates.EscapePromptDelimiters(cleanedNotes)}");
         }
 
         var nearby = OtherNearbyTitles
-            .Select(SwiftText.TrimWhitespaceAndNewlines)
+            .Select(title => PromptTemplates.EscapePromptDelimiters(SwiftText.TrimWhitespaceAndNewlines(title)))
             .Where(nearbyTitle => nearbyTitle.Length != 0)
             .Take(3)
             .ToList();

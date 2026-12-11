@@ -3,6 +3,7 @@
 // launch spec is built. Enforcement is by CLI flags only, never by prompt wording. Behaviour checked against
 // claude 2.1.339 and codex-cli 0.174.0; the "Restricted" Device tests in RealCliSmokeTests repeat the check.
 
+using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using Cue.Core.Agents.Claude;
 
@@ -28,6 +29,11 @@ public static partial class WindowsToolPolicy
     private const string NoShellNote =
         "Tool limits on this PC: there is no shell. Use only the tools you have been given, and skip any lookup "
         + "that would need something else.";
+
+    // Stale per-launch workspaces belong to a Cue that crashed or was killed mid-run.
+    private static readonly TimeSpan StaleWorkspaceAfter = TimeSpan.FromMinutes(1);
+
+    private static readonly ConcurrentDictionary<string, bool> SweptWorkspaceParents = new(StringComparer.OrdinalIgnoreCase);
 
     // Flags this adapter replaces; each takes one value.
     private static readonly HashSet<string> Replaced = new(StringComparer.Ordinal)
@@ -205,31 +211,96 @@ public static partial class WindowsToolPolicy
     }
 
     /// <summary>
-    /// An empty folder used as the working directory of a restricted run, because the CLI lets an agent read
-    /// everything under its working directory. Throws rather than fall back to an inherited directory.
+    /// Creates a unique empty folder used as the working directory of a restricted run, because the CLI lets an
+    /// agent read everything under its working directory. Throws rather than fall back to an inherited directory.
     /// </summary>
     public static string EmptyWorkspace(string promptTempDirectory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(promptTempDirectory);
-        var path = Path.Combine(promptTempDirectory, "empty-workspace");
         try
         {
-            if (Directory.Exists(path))
+            Directory.CreateDirectory(promptTempDirectory);
+            if (SweptWorkspaceParents.TryAdd(Path.GetFullPath(promptTempDirectory), true))
             {
-                // Anything left here would be readable, and a project file here could configure the CLI.
-                Directory.Delete(path, recursive: true);
+                SweepStaleWorkspaces(promptTempDirectory);
             }
+            var path = Path.Combine(promptTempDirectory, $"ws-{Guid.NewGuid():N}");
             Directory.CreateDirectory(path);
+            return path;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // In use by a concurrent run: reuse it only while it is still empty.
-            if (!Directory.Exists(path) || Directory.EnumerateFileSystemEntries(path).Any())
+            throw new AgentBackendError.ProcessLaunchFailed($"could not prepare the agent workspace: {ex.Message}");
+        }
+    }
+
+    /// <summary>Best-effort removal of a per-launch <c>ws-*</c> workspace created by <see cref="EmptyWorkspace"/>.</summary>
+    public static void CleanupWorkspace(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+        var trimmed = Path.TrimEndingDirectorySeparator(path);
+        var name = Path.GetFileName(trimmed);
+        if (!name.StartsWith("ws-", StringComparison.Ordinal))
+        {
+            return;
+        }
+        try
+        {
+            if (Directory.Exists(trimmed))
             {
-                throw new AgentBackendError.ProcessLaunchFailed($"could not prepare the agent workspace: {ex.Message}");
+                Directory.Delete(trimmed, recursive: true);
             }
         }
-        return path;
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Best-effort cleanup; SweepStaleWorkspaces reclaims leftovers on a later launch.
+        }
+    }
+
+    private static void SweepStaleWorkspaces(string promptTempDirectory)
+    {
+        List<string> candidates;
+        try
+        {
+            candidates = [.. Directory.EnumerateDirectories(promptTempDirectory, "ws-*")];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        foreach (var directory in candidates)
+        {
+            try
+            {
+                if (now - Directory.GetLastWriteTimeUtc(directory) > StaleWorkspaceAfter)
+                {
+                    Directory.Delete(directory, recursive: true);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Still in use by another process; leave it for a later sweep.
+            }
+        }
+
+        // One-time cleanup of the legacy shared folder from builds before plan 031.
+        var legacy = Path.Combine(promptTempDirectory, "empty-workspace");
+        try
+        {
+            if (Directory.Exists(legacy) && now - Directory.GetLastWriteTimeUtc(legacy) > StaleWorkspaceAfter)
+            {
+                Directory.Delete(legacy, recursive: true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Legacy folder still in use by an older process; leave it for a later sweep.
+        }
     }
 
     [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9_-]*\z")]
