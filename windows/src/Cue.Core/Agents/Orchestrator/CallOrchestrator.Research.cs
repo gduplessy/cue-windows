@@ -457,45 +457,85 @@ public sealed partial class CallOrchestrator
 
     private bool HasRecentFailedUnsolicitedQuery(string query, bool fromPreemptor)
     {
-        if (_failedUnsolicitedQueries.Count == 0)
-        {
-            return false;
-        }
-
         var now = _nowProvider();
-        var candidateTokens = CallContextStore.SemanticTokens(query);
-        foreach (var (failedQuery, failedTokens, failedAt) in _failedUnsolicitedQueries)
+        lock (_failedUnsolicitedQueries)
         {
-            if (!fromPreemptor && (now - failedAt) >= FailedUnsolicitedQueryCooldown)
+            if (_failedUnsolicitedQueries.Count == 0)
             {
-                continue;
+                return false;
             }
 
-            if (IsFailedQueryOverlap(query, candidateTokens, failedQuery, failedTokens))
+            var candidateTokens = CallContextStore.SemanticTokens(query);
+            var matched = false;
+            var exactMatch = false;
+            var matchedFailedAt = now;
+            foreach (var (failedQuery, failedTokens, failedAt) in _failedUnsolicitedQueries)
             {
-                return true;
+                if (!fromPreemptor && (now - failedAt) >= FailedUnsolicitedQueryCooldown)
+                {
+                    continue;
+                }
+
+                if (string.Equals(query, failedQuery, StringComparison.OrdinalIgnoreCase))
+                {
+                    matched = true;
+                    exactMatch = true;
+                    break;
+                }
+
+                if (!matched && IsFailedQueryOverlap(query, candidateTokens, failedQuery, failedTokens, fromPreemptor))
+                {
+                    matched = true;
+                    matchedFailedAt = failedAt;
+                }
             }
+
+            if (matched && !exactMatch)
+            {
+                AddFailedUnsolicitedQueryLocked(
+                    query,
+                    new HashSet<string>(candidateTokens, StringComparer.Ordinal),
+                    matchedFailedAt);
+            }
+
+            return matched;
         }
-
-        return false;
     }
 
     private void RecordFailedUnsolicitedQuery(string query)
     {
         var tokens = new HashSet<string>(CallContextStore.SemanticTokens(query), StringComparer.Ordinal);
+        var now = _nowProvider();
+        lock (_failedUnsolicitedQueries)
+        {
+            AddFailedUnsolicitedQueryLocked(query, tokens, now);
+        }
+    }
+
+    private void ClearFailedUnsolicitedQueries()
+    {
+        lock (_failedUnsolicitedQueries)
+        {
+            _failedUnsolicitedQueries.Clear();
+        }
+    }
+
+    private void AddFailedUnsolicitedQueryLocked(string query, HashSet<string> tokens, DateTimeOffset failedAt)
+    {
         if (_failedUnsolicitedQueries.Count >= MaxFailedUnsolicitedQueries)
         {
             _failedUnsolicitedQueries.RemoveAt(0);
         }
 
-        _failedUnsolicitedQueries.Add((query, tokens, _nowProvider()));
+        _failedUnsolicitedQueries.Add((query, tokens, failedAt));
     }
 
     private static bool IsFailedQueryOverlap(
         string candidateQuery,
         IReadOnlySet<string> candidateTokens,
         string failedQuery,
-        HashSet<string> failedTokens)
+        HashSet<string> failedTokens,
+        bool fromPreemptor)
     {
         if (string.Equals(candidateQuery, failedQuery, StringComparison.OrdinalIgnoreCase))
         {
@@ -527,8 +567,15 @@ public sealed partial class CallOrchestrator
             return true;
         }
 
+        var overlapThreshold = fromPreemptor ? 0.6 : 0.65;
+        if (intersection >= 3 && (double)intersection / minCount >= overlapThreshold)
+        {
+            return true;
+        }
+
         var union = candidateTokens.Count + failedTokens.Count - intersection;
-        return (double)intersection / union >= 0.5;
+        var jaccardThreshold = fromPreemptor ? 0.45 : 0.5;
+        return (double)intersection / union >= jaccardThreshold;
     }
 
     private async Task AbandonWorkerAsync(ResearchDispatch d)

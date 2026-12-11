@@ -97,6 +97,7 @@ public sealed partial class CallOrchestrator
         }
 
         var memoryDigest = "";
+        var matchedEntityCount = 0;
         var memoryVocabulary = _sessionLearnedVocabulary;
         if (currentSettings.MemoryEnabled)
         {
@@ -139,6 +140,7 @@ public sealed partial class CallOrchestrator
                 VocabularyHelper.DefaultLimit);
             _sessionLearnedVocabulary = memoryVocabulary;
             memoryDigest = hydration.RenderedDigest;
+            matchedEntityCount = hydration.MatchedEntities.Count;
 
             if (hydration.MatchedEntities.Count > 0)
             {
@@ -162,14 +164,14 @@ public sealed partial class CallOrchestrator
         }
 
         // Windows: skip burning a CLI pre-call brief turn when there is no calendar event,
-        // non-generic meeting title, hydrated memory, or opted-in local source to inspect.
+        // non-generic meeting title, matched memory entities, or opted-in local source to inspect.
         if (_toolAccessProvider is not null
             && calendarMeeting is null
-            && string.IsNullOrWhiteSpace(memoryDigest)
+            && matchedEntityCount == 0
             && IsGenericCallName(appName)
             && HasNoLocalToolSources(_toolAccessProvider()))
         {
-            _log.Info("brief", "Skipping CLI pre-call brief (no calendar event, meeting title, memory, or configured local sources)");
+            _log.Info("brief", "Skipping CLI pre-call brief (no calendar event, meeting title, matched memory entities, or configured local sources)");
             return;
         }
 

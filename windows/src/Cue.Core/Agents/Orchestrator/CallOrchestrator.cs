@@ -263,7 +263,7 @@ public sealed partial class CallOrchestrator : ObservableObject, IDisposable
         _lastPreemptorSegmentCount = 0;
         _lastCoachNudgeAt = null;
         _preemptorCardUpdateState.Clear();
-        _failedUnsolicitedQueries.Clear();
+        ClearFailedUnsolicitedQueries();
         State = CallSessionState.Active;
 
         _callEndMonitor.Start(origin: origin, startedAt: sessionStart, enabled: currentSettings.AutoEndCalls);
@@ -334,7 +334,7 @@ public sealed partial class CallOrchestrator : ObservableObject, IDisposable
         _inFlightTopicTasks.Clear();
         _lastCoachNudgeAt = null;
         _preemptorCardUpdateState.Clear();
-        _failedUnsolicitedQueries.Clear();
+        ClearFailedUnsolicitedQueries();
 
         if (_questionExtractor is not null)
         {
@@ -486,7 +486,7 @@ public sealed partial class CallOrchestrator : ObservableObject, IDisposable
         _lastCoachProcessGeneration = 0;
         _lastCoachNudgeAt = null;
         _preemptorCardUpdateState.Clear();
-        _failedUnsolicitedQueries.Clear();
+        ClearFailedUnsolicitedQueries();
         State = CallSessionState.Active;
 
         _callEndMonitor.Start(
@@ -916,7 +916,7 @@ public sealed partial class CallOrchestrator : ObservableObject, IDisposable
         _lastPreemptorSegmentCount = 0;
         _lastCoachNudgeAt = null;
         _preemptorCardUpdateState.Clear();
-        _failedUnsolicitedQueries.Clear();
+        ClearFailedUnsolicitedQueries();
         StartUiTask(_ => _contextStore.Reset());
     }
 

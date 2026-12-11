@@ -512,32 +512,46 @@ public class CallOrchestratorWindowsTests
 
         await orchestrator.StartSessionAsync("Preemptor Loop Guard", enableAudioCapture: false);
 
-        const string originalQuery = "What is gduplessy's company name, role, product, and business model?";
+        const string originalQuery = "What is gduplessy's company name, role, and primary product or service?";
         orchestrator.DispatchResearchWorker(originalQuery, "Preemptor prefetch", fromPreemptor: true);
         await Task.WhenAll(orchestrator.ActiveResearchTasks.Values.Select(t => t.Completion)).WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Single(backend.RequestsFor(AgentRole.ResearchWorker));
 
-        // Even well past the 5-minute cooldown, Preemptor retries of the same or overlapping query are suppressed for the session.
+        // Even well past the 5-minute cooldown, Preemptor retries of the same or drifted rephrasings are suppressed for the session.
         clock.Now = start.AddMinutes(10);
         orchestrator.DispatchResearchWorker(originalQuery, "Preemptor retry exact", fromPreemptor: true);
         await Task.WhenAll(orchestrator.ActiveResearchTasks.Values.Select(t => t.Completion)).WaitAsync(TimeSpan.FromSeconds(5));
 
         orchestrator.DispatchResearchWorker(
-            "What is gduplessy's company, role, and product?",
-            "Preemptor retry overlapping",
+            "What is gduplessy's company, role, product, or business context?",
+            "Preemptor retry rephrased (low Jaccard, high overlap coefficient)",
+            fromPreemptor: true);
+        await Task.WhenAll(orchestrator.ActiveResearchTasks.Values.Select(t => t.Completion)).WaitAsync(TimeSpan.FromSeconds(5));
+
+        orchestrator.DispatchResearchWorker(
+            "What is gduplessy's company, role, and business context for this call?",
+            "Preemptor retry drifted variant",
             fromPreemptor: true);
         await Task.WhenAll(orchestrator.ActiveResearchTasks.Values.Select(t => t.Completion)).WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Single(backend.RequestsFor(AgentRole.ResearchWorker));
 
+        // A genuinely distinct Preemptor query still runs.
+        orchestrator.DispatchResearchWorker(
+            "What is Acme Corp Q3 renewal timeline?",
+            "Preemptor distinct topic",
+            fromPreemptor: true);
+        await Task.WhenAll(orchestrator.ActiveResearchTasks.Values.Select(t => t.Completion)).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(2, backend.RequestsFor(AgentRole.ResearchWorker).Count);
+
         // A manual Ask Cue question with the exact same query must still run immediately.
         orchestrator.AskManualQuestion(originalQuery);
         await Task.WhenAll(orchestrator.ActiveResearchTasks.Values.Select(t => t.Completion)).WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.Equal(2, backend.RequestsFor(AgentRole.ResearchWorker).Count);
+        Assert.Equal(3, backend.RequestsFor(AgentRole.ResearchWorker).Count);
 
         await orchestrator.StopSessionAndExportAsync();
     });
 
-    [Fact(DisplayName = "RunPreCallBriefingAsync skips CLI pre-call brief when locked with no calendar, title, or memory, and runs when any source is present")]
+    [Fact(DisplayName = "RunPreCallBriefingAsync skips CLI pre-call brief when locked with no calendar, title, or matched memory entities, and runs when any source is present")]
     public Task PreCallBriefSkipsEmptyWorkspaceWhenLockedAndRunsWhenAnySourcePresent() => SingleThreadContext.Run(async ui =>
     {
         // 1. Locked policy + generic "Live Call" + no calendar + no memory => CLI pre-call brief is skipped.
@@ -588,7 +602,28 @@ public class CallOrchestratorWindowsTests
             await orchestrator.StopSessionAndExportAsync();
         }
 
-        // 4. Populated memory vault => CLI pre-call brief runs.
+        // 4a. Empty MEMORY.md template alone on generic "Live Call" with locked tools => CLI pre-call brief is still skipped.
+        using (var sandbox = Sandbox())
+        {
+            sandbox.Configure(s => s with { MemoryEnabled = true });
+            sandbox.WriteVaultFile("MEMORY.md", """
+                # Cue Memory — gduplessy
+
+                ## User & Company Snapshot
+
+                ## Coaching Preferences
+                """);
+            var backend = new RecordingMockBackend(_ => "{}");
+            var orchestrator = MakeWithToolAccess(sandbox, ui, backend, () => ToolAccessPolicy.Locked);
+
+            await orchestrator.StartSessionAsync("Live Call", enableAudioCapture: false);
+            await (orchestrator.BriefingTask?.Completion ?? Task.CompletedTask).WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Empty(backend.RequestsFor(AgentRole.PreCallBrief));
+            await orchestrator.StopSessionAndExportAsync();
+        }
+
+        // 4b. Populated MEMORY.md with 0 matched entity files on generic "Live Call" with locked tools => CLI pre-call brief is still skipped.
         using (var sandbox = Sandbox())
         {
             sandbox.Configure(s => s with { MemoryEnabled = true });
@@ -604,7 +639,7 @@ public class CallOrchestratorWindowsTests
             await orchestrator.StartSessionAsync("Live Call", enableAudioCapture: false);
             await (orchestrator.BriefingTask?.Completion ?? Task.CompletedTask).WaitAsync(TimeSpan.FromSeconds(5));
 
-            Assert.Single(backend.RequestsFor(AgentRole.PreCallBrief));
+            Assert.Empty(backend.RequestsFor(AgentRole.PreCallBrief));
             await orchestrator.StopSessionAndExportAsync();
         }
 
