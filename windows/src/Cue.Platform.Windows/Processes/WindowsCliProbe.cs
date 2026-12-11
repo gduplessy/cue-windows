@@ -9,8 +9,8 @@ namespace Cue.Platform.Windows.Processes;
 public sealed class WindowsCliProbe : ICliProbe
 {
     private const double TimeoutSeconds = 15;
-    private const string ClaudeRequirement = "Claude Code ≥ 2.1.299 required";
-    private const string CodexRequirement = "codex-cli ≥ 0.156.0 required";
+    private const string ClaudeRequirement = "Claude Code ≥ 2.1.299 with --restricted required";
+    private const string CodexRequirement = "codex-cli with stdin and --ignore-user-config required";
 
     private readonly CliHost _host;
 
@@ -27,12 +27,15 @@ public sealed class WindowsCliProbe : ICliProbe
         var missing = Path.Combine(Path.GetTempPath(), $"cue-probe-{Guid.NewGuid():N}.txt");
 
         var version = FirstLine(await RunAsync(claude, ["--version"], scrub, cancellationToken).ConfigureAwait(false));
-        var system = await RunAsync(claude, ["--system-prompt-file", missing], scrub, cancellationToken).ConfigureAwait(false);
+        var system = await RunAsync(claude, ["--restricted", "--system-prompt-file", missing], scrub, cancellationToken).ConfigureAwait(false);
         var append = await RunAsync(claude, ["--append-system-prompt-file", missing], scrub, cancellationToken).ConfigureAwait(false);
 
         var supported = system.Contains("System prompt file not found", StringComparison.Ordinal)
             && append.Contains("Append system prompt file not found", StringComparison.Ordinal);
-        return new CliProbeResult(supported, version, supported ? "system prompt file flags available" : ClaudeRequirement);
+        return new CliProbeResult(
+            supported,
+            version,
+            supported ? "system prompt file and restricted mode flags available" : ClaudeRequirement);
     }
 
     public async Task<CliProbeResult> ProbeCodexAsync(ResolvedCli codex, CancellationToken cancellationToken = default)
@@ -42,8 +45,12 @@ public sealed class WindowsCliProbe : ICliProbe
         var version = FirstLine(await RunAsync(codex, ["--version"], none, cancellationToken).ConfigureAwait(false));
         var help = await RunAsync(codex, ["exec", "--help"], none, cancellationToken).ConfigureAwait(false);
 
-        var supported = help.Contains("read from stdin", StringComparison.Ordinal);
-        return new CliProbeResult(supported, version, supported ? "prompt on stdin available" : CodexRequirement);
+        var supported = help.Contains("read from stdin", StringComparison.Ordinal)
+            && help.Contains("--ignore-user-config", StringComparison.Ordinal);
+        return new CliProbeResult(
+            supported,
+            version,
+            supported ? "prompt on stdin and --ignore-user-config available" : CodexRequirement);
     }
 
     public string? FindGitBash(string? configuredPath = null)

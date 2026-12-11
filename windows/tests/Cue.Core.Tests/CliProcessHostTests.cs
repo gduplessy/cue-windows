@@ -134,6 +134,27 @@ public sealed class CliProcessHostTests : IDisposable
         Assert.All(overrides.Values, Assert.Null);
     }
 
+    [Theory]
+    [InlineData("CLAUDE_CODE_GIT_BASH_PATH")]
+    [InlineData("claude_code_git_bash_path")]
+    public void ClaudeScrubOverridesPreservesGitBashPath(string gitBashVar)
+    {
+        var parent = new Dictionary<string, string>
+        {
+            ["CLAUDECODE"] = "1",
+            ["CLAUDE_CODE_SSE_PORT"] = "12345",
+            [gitBashVar] = @"D:\Tools\Git\bin\bash.exe",
+        };
+
+        var overrides = CliEnvironment.ClaudeScrubOverrides(parent);
+
+        Assert.True(overrides.ContainsKey("CLAUDECODE"));
+        Assert.Null(overrides["CLAUDECODE"]);
+        Assert.True(overrides.ContainsKey("CLAUDE_CODE_SSE_PORT"));
+        Assert.Null(overrides["CLAUDE_CODE_SSE_PORT"]);
+        Assert.False(overrides.ContainsKey(gitBashVar));
+    }
+
     [Fact]
     public void AuthFailureIsRecognised()
     {

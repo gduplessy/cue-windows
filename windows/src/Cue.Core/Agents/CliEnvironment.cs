@@ -72,6 +72,8 @@ public sealed record CliHost(IProcessLauncher Launcher, ICliLocator Locator)
 
 public sealed class CliEnvironment
 {
+    private const string GitBashPathVariable = "CLAUDE_CODE_GIT_BASH_PATH";
+
     private static readonly string[] ScrubbedNames = ["CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT", "ANTHROPIC_BASE_URL"];
 
     private static readonly string[] ScrubbedPrefixes = ["CLAUDE_CODE_", "CLAUDE_AGENT_SDK", "CLAUDE_PREVIEW"];
@@ -132,6 +134,10 @@ public sealed class CliEnvironment
         var overrides = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         foreach (var name in parentEnv.Keys)
         {
+            if (string.Equals(name, GitBashPathVariable, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
             if (ScrubbedNames.Contains(name, StringComparer.OrdinalIgnoreCase)
                 || ScrubbedPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
             {

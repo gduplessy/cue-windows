@@ -79,6 +79,41 @@ public sealed class WindowsCliLocatorTests : IDisposable
     }
 
     [Fact]
+    public void InvalidOverridePathDoesNotThrowAndFallsBack()
+    {
+        var local = Write(@"home\.local\bin\tool.exe");
+        var locator = Locator();
+
+        var withQuote = locator.Resolve("tool", @"C:\bad""path\tool.exe");
+        var withNull = locator.Resolve("tool", "C:\\bad\0path\\tool.exe");
+
+        Assert.NotNull(withQuote);
+        Assert.Equal(local, withQuote.Executable);
+        Assert.Empty(withQuote.PrefixArgs);
+        Assert.NotNull(withNull);
+        Assert.Equal(local, withNull.Executable);
+        Assert.Empty(withNull.PrefixArgs);
+    }
+
+    [Theory]
+    [InlineData(@"%~dp0\node_modules\x\cli.js", @"npm\node_modules\x\cli.js")]
+    [InlineData("%~dp0/node_modules/x/cli.js", @"npm\node_modules\x\cli.js")]
+    [InlineData("%dp0%/node_modules/x/cli.mjs", @"npm\node_modules\x\cli.mjs")]
+    public void NpmShimWithTildeDp0OrForwardSlashesUnwrapsToNodeAndScript(string shimTarget, string relativeScript)
+    {
+        var script = Write(relativeScript);
+        var shim = Write(@"npm\tool.cmd", $"@ECHO off\r\n\"%_prog%\"  \"{shimTarget}\" %*\r\n");
+        var node = Write(@"npm\node.exe");
+
+        var resolved = Locator(shim).Resolve("tool");
+
+        Assert.NotNull(resolved);
+        Assert.Equal(node, resolved.Executable);
+        Assert.Equal([script], resolved.PrefixArgs);
+        Assert.Equal(shim, resolved.InstalledPath);
+    }
+
+    [Fact]
     public void UnresolvableReturnsNull()
     {
         var shimWithoutEntry = Write(@"npm\tool.cmd", "@ECHO off");

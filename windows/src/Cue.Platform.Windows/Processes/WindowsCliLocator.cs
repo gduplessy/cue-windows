@@ -15,6 +15,9 @@ namespace Cue.Platform.Windows.Processes;
 /// </summary>
 public sealed partial class WindowsCliLocator : ICliLocator
 {
+    private const int WhereTimeoutMs = 5_000;
+    private static readonly TimeSpan WhereDrainTimeout = TimeSpan.FromSeconds(1);
+
     private static readonly Dictionary<string, string> KnownNpmEntries = new(StringComparer.OrdinalIgnoreCase)
     {
         ["claude"] = @"node_modules\@anthropic-ai\claude-code\cli.js",
@@ -71,12 +74,27 @@ public sealed partial class WindowsCliLocator : ICliLocator
             {
                 expanded = Path.Join(_home(), expanded[1..]);
             }
-            yield return Path.GetFullPath(expanded);
+            if (TryGetFullPath(expanded) is { } fullPath)
+            {
+                yield return fullPath;
+            }
         }
         yield return Path.Combine(_home(), ".local", "bin", name + ".exe");
         foreach (var hit in _where(name))
         {
             yield return hit;
+        }
+    }
+
+    private static string? TryGetFullPath(string path)
+    {
+        try
+        {
+            return Path.GetFullPath(path);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
         }
     }
 
@@ -91,7 +109,7 @@ public sealed partial class WindowsCliLocator : ICliLocator
             var match = ShimTarget().Match(File.ReadAllText(batch));
             if (match.Success)
             {
-                script = Path.Combine(directory, match.Groups[1].Value);
+                script = TryGetFullPath(Path.Combine(directory, match.Groups[1].Value));
             }
         }
         if (script is null && KnownNpmEntries.TryGetValue(name, out var relative))
@@ -130,19 +148,36 @@ public sealed partial class WindowsCliLocator : ICliLocator
         startInfo.ArgumentList.Add(name);
         try
         {
-            using var process = Process.Start(startInfo)!;
-            var errors = process.StandardError.ReadToEndAsync();
-            var output = process.StandardOutput.ReadToEnd();
-            process.WaitForExit();
-            errors.GetAwaiter().GetResult();
-            return output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            using var process = Process.Start(startInfo);
+            if (process is null)
+            {
+                return [];
+            }
+            var stdoutTask = process.StandardOutput.ReadToEndAsync();
+            var stderrTask = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(WhereTimeoutMs))
+            {
+                try
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+                catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or NotSupportedException or AggregateException)
+                {
+                }
+                return [];
+            }
+            if (!Task.WhenAll(stdoutTask, stderrTask).Wait(WhereDrainTimeout))
+            {
+                return [];
+            }
+            return stdoutTask.GetAwaiter().GetResult().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         }
-        catch (Exception ex) when (ex is Win32Exception or IOException or InvalidOperationException)
+        catch (Exception ex) when (ex is Win32Exception or IOException or InvalidOperationException or AggregateException)
         {
             return [];
         }
     }
 
-    [GeneratedRegex(@"%dp0%\\(node_modules\\[^""]+?\.(?:js|mjs|cjs))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"%~?dp0%?[\\/](node_modules[\\/][^""]+?\.(?:js|mjs|cjs))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ShimTarget();
 }
