@@ -163,9 +163,10 @@ public static class WindowsPromptDelivery
     private static string WritePromptFile(string tempDir, string content, List<string> tempFiles)
     {
         Directory.CreateDirectory(tempDir);
-        if (SweptDirectories.TryAdd(Path.GetFullPath(tempDir), true))
+        var fullDir = Path.GetFullPath(tempDir);
+        if (!SweptDirectories.ContainsKey(fullDir) && DeleteLeftOverPromptFiles(tempDir))
         {
-            DeleteLeftOverPromptFiles(tempDir);
+            SweptDirectories.TryAdd(fullDir, true);
         }
         var path = Path.Combine(tempDir, $"sys-{Guid.NewGuid():N}.txt");
         File.WriteAllText(path, content, Utf8NoBom);
@@ -177,21 +178,30 @@ public static class WindowsPromptDelivery
     /// Once per process and folder: removes prompt files that outlived their process. They can quote the user's profile
     /// and memory, and nothing else deletes them after a crash or <c>taskkill /F</c>.
     /// </summary>
-    private static void DeleteLeftOverPromptFiles(string tempDir)
+    private static bool DeleteLeftOverPromptFiles(string tempDir)
     {
         try
         {
             foreach (var file in Directory.EnumerateFiles(tempDir, "sys-*.txt"))
             {
-                if (DateTime.UtcNow - File.GetLastWriteTimeUtc(file) > StaleAfter)
+                try
                 {
-                    File.Delete(file);
+                    if (DateTime.UtcNow - File.GetLastWriteTimeUtc(file) > StaleAfter)
+                    {
+                        File.Delete(file);
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // A file another process still holds is left for the next start; keep sweeping the rest.
                 }
             }
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // A file another process still holds is left for the next start.
+            // Enumeration itself failed; leave the folder unswept so a later call can retry.
+            return false;
         }
     }
 

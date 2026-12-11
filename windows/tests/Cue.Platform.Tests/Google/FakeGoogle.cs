@@ -57,6 +57,7 @@ internal enum BrowserReply
 
 internal sealed class FakeGoogle : IDisposable
 {
+    public const string DefaultClientId = "fake-client.apps.example";
     public const string Email = "robin@fabrikam.example";
     // Assembled so that a scan of the repository for real Google tokens stays empty.
     public const string AccessToken = "ya" + "29.fake-access-token";
@@ -81,6 +82,14 @@ internal sealed class FakeGoogle : IDisposable
 
     public int ExpiresIn { get; set; } = 3600;
 
+    public string IdTokenIssuer { get; set; } = "https://accounts.google.com";
+
+    public string IdTokenAudience { get; set; } = DefaultClientId;
+
+    public long? IdTokenExpiration { get; set; }
+
+    public string? RawIdToken { get; set; }
+
     public Func<Request, HttpResponseMessage>? Calendar { get; set; }
 
     private string _grantedScope = "";
@@ -88,7 +97,7 @@ internal sealed class FakeGoogle : IDisposable
     public DpapiDataStore Store() => new(Folder.Path);
 
     public GoogleAccountProvider Account(TimeSpan? timeout = null, int port = 0, GoogleOAuthConfig? config = null) => new(
-        config ?? new GoogleOAuthConfig("fake-client.apps.example", "fake-client-value"),
+        config ?? new GoogleOAuthConfig(DefaultClientId, "fake-client-value"),
         Store(),
         new GoogleAccountOptions
         {
@@ -154,10 +163,28 @@ internal sealed class FakeGoogle : IDisposable
     }
 
     // Unsigned and fictional: the provider reads the claims of the token it fetched itself.
-    private static string IdToken()
+    private string IdToken()
+    {
+        if (RawIdToken is not null)
+        {
+            return RawIdToken;
+        }
+        var exp = IdTokenExpiration ?? DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds();
+        return BuildIdToken(IdTokenIssuer, IdTokenAudience, exp, Email, "Robin Vale");
+    }
+
+    public static string BuildIdToken(string iss, string aud, long exp, string email = Email, string name = "Robin Vale")
     {
         static string Part(string json) =>
             Convert.ToBase64String(Encoding.UTF8.GetBytes(json)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-        return $"{Part("""{"alg":"none"}""")}.{Part($$"""{"email":"{{Email}}","name":"Robin Vale"}""")}.unsigned";
+        var payload = NewtonsoftJsonSerializer.Instance.Serialize(new Dictionary<string, object?>
+        {
+            ["iss"] = iss,
+            ["aud"] = aud,
+            ["exp"] = exp,
+            ["email"] = email,
+            ["name"] = name,
+        });
+        return $"{Part("""{"alg":"none"}""")}.{Part(payload)}.unsigned";
     }
 }

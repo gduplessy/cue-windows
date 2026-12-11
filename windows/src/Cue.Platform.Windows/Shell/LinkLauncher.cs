@@ -25,6 +25,8 @@ public sealed class LinkLauncher
     private static readonly HashSet<string> BlockedExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".exe", ".bat", ".cmd", ".ps1", ".lnk", ".url", ".hta", ".js", ".vbs", ".msi", ".scr",
+        ".msix", ".msixbundle", ".appinstaller", ".iso", ".vhd", ".vhdx", ".com", ".pif",
+        ".jse", ".vbe", ".wsf", ".wsh", ".reg", ".cpl", ".chm", ".dll", ".jar",
     };
 
     private readonly Func<string, bool> _exists;
@@ -74,11 +76,13 @@ public sealed class LinkLauncher
 
         if (uri.IsFile)
         {
-            var path = uri.LocalPath;
+            // Trim trailing backslashes so /select,"<path>" cannot escape the closing quote; reject bare drive roots.
+            var path = uri.LocalPath.TrimEnd('\\');
             // Drive-letter paths only: no UNC (it would authenticate to a remote host), device or relative paths.
             // A quote would end the /select argument; a second colon names an alternate data stream.
-            if (path.Length < 3 || !char.IsAsciiLetter(path[0]) || path[1] != ':' || path[2] != '\\'
+            if (path.Length < 4 || !char.IsAsciiLetter(path[0]) || path[1] != ':' || path[2] != '\\'
                 || path.AsSpan(2).ContainsAny('"', ':')
+                || path.AsSpan().IndexOfAnyInRange('\0', '\x1f') >= 0
                 || !_exists(path))
             {
                 return refused;

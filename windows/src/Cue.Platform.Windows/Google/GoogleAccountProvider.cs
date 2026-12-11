@@ -7,7 +7,6 @@
 using System.ComponentModel;
 using System.Net.Sockets;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using Cue.Core.Accounts;
 using Cue.Core.Logging;
@@ -46,6 +45,7 @@ public sealed class GoogleAccountProvider : ICalendarAccount, IDisposable
 
     private static readonly string[] IdentityScopes = ["openid", "email", "profile"];
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan ClockSkew = TimeSpan.FromMinutes(5);
 
     private readonly GoogleOAuthConfig _config;
     private readonly DpapiDataStore _store;
@@ -395,7 +395,7 @@ public sealed class GoogleAccountProvider : ICalendarAccount, IDisposable
                 var token = await flow
                     .ExchangeCodeForTokenAsync(UserKey, reply.Code, verifier, receiver.RedirectUri, cancellationToken)
                     .ConfigureAwait(false);
-                if (ReadIdentity(token.IdToken) is not { } identity)
+                if (ReadIdentity(token.IdToken, _config.ClientId, DateTimeOffset.UtcNow, _log) is not { } identity)
                 {
                     return new SignInResult(SignInStatus.Failed, "Google did not return an account.");
                 }
@@ -449,24 +449,76 @@ public sealed class GoogleAccountProvider : ICalendarAccount, IDisposable
         });
 
     // The ID token comes straight from Google's token endpoint over TLS, so its signature needs no second check
-    // (OpenID Connect Core 3.1.3.7). It is read once and not stored.
-    private static (string Name, string Email)? ReadIdentity(string? idToken)
+    // (OpenID Connect Core 3.1.3.7). Validate iss, aud and exp per 3.1.3.7. It is read once and not stored.
+    internal static (string Name, string Email)? ReadIdentity(
+        string? idToken, string expectedClientId, DateTimeOffset now, CueLogger? log = null)
     {
-        if (idToken?.Split('.') is not [_, var payload, _])
+        if (idToken?.Split('.') is not [_, var payload, _] || string.IsNullOrEmpty(expectedClientId))
         {
             return null;
         }
-        var base64 = payload.Replace('-', '+').Replace('_', '/');
-        base64 = base64.PadRight(base64.Length + ((4 - (base64.Length % 4)) % 4), '=');
-        using var document = JsonDocument.Parse(Encoding.UTF8.GetString(Convert.FromBase64String(base64)));
-        var claims = document.RootElement;
-        var email = claims.TryGetProperty("email", out var e) ? e.GetString() : null;
-        if (string.IsNullOrWhiteSpace(email))
+        try
         {
+            var base64 = payload.Replace('-', '+').Replace('_', '/');
+            base64 = base64.PadRight(base64.Length + ((4 - (base64.Length % 4)) % 4), '=');
+            using var document = JsonDocument.Parse(Convert.FromBase64String(base64));
+            var claims = document.RootElement;
+            if (claims.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            var iss = claims.TryGetProperty("iss", out var i) && i.ValueKind == JsonValueKind.String ? i.GetString() : null;
+            if (iss is not ("https://accounts.google.com" or "accounts.google.com"))
+            {
+                log?.Warn("account", "Google ID token had an unexpected issuer");
+                return null;
+            }
+
+            var aud = claims.TryGetProperty("aud", out var a) && a.ValueKind == JsonValueKind.String ? a.GetString() : null;
+            if (!string.Equals(aud, expectedClientId, StringComparison.Ordinal))
+            {
+                log?.Warn("account", "Google ID token audience did not match the configured client");
+                return null;
+            }
+
+            if (!claims.TryGetProperty("exp", out var expElement)
+                || expElement.ValueKind != JsonValueKind.Number
+                || !expElement.TryGetInt64(out var expSeconds))
+            {
+                log?.Warn("account", "Google ID token was missing a valid expiration");
+                return null;
+            }
+
+            DateTimeOffset expiresAt;
+            try
+            {
+                expiresAt = DateTimeOffset.FromUnixTimeSeconds(expSeconds);
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                log?.Warn("account", "Google ID token expiration was out of range");
+                return null;
+            }
+            if (expiresAt <= now - ClockSkew)
+            {
+                log?.Warn("account", "Google ID token was expired");
+                return null;
+            }
+
+            var email = claims.TryGetProperty("email", out var e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null;
+            if (string.IsNullOrWhiteSpace(email))
+            {
+                return null;
+            }
+            var name = claims.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null;
+            return (name?.Trim() ?? "", email.Trim());
+        }
+        catch (Exception error) when (error is FormatException or JsonException)
+        {
+            log?.Warn("account", $"Google ID token could not be parsed ({error.GetType().Name})");
             return null;
         }
-        var name = claims.TryGetProperty("name", out var n) ? n.GetString() : null;
-        return (name?.Trim() ?? "", email.Trim());
     }
 
     private async Task<bool> RevokeAsync(string secret, CancellationToken cancellationToken)

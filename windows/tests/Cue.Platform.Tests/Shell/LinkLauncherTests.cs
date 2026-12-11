@@ -9,7 +9,7 @@ public sealed class LinkLauncherTests
     private const string Existing = @"C:\x.pdf";
 
     private static LinkLauncher Launcher(List<ProcessStartInfo>? started = null) => new(
-        path => path is Existing or @"C:\tool.lnk" or @"C:\setup.exe",
+        path => path is Existing or @"C:\tool.lnk" or @"C:\setup.exe" or @"C:\Users\foo" or @"C:\" or "C:",
         info => started?.Add(info));
 
     [Theory]
@@ -21,7 +21,15 @@ public sealed class LinkLauncherTests
     [InlineData("https://example.com/setup.exe", LinkAction.CopyOnly)]
     [InlineData("https://example.com/setup%2Eexe", LinkAction.CopyOnly)]
     [InlineData("https://example.com/run.PS1?x=1", LinkAction.CopyOnly)]
+    [InlineData("https://example.com/app.msix", LinkAction.CopyOnly)]
+    [InlineData("https://example.com/app.msixbundle", LinkAction.CopyOnly)]
+    [InlineData("https://example.com/disk.iso", LinkAction.CopyOnly)]
+    [InlineData("https://example.com/script.wsf", LinkAction.CopyOnly)]
+    [InlineData("https://example.com/keys.reg", LinkAction.CopyOnly)]
+    [InlineData("https://example.com/lib.dll", LinkAction.CopyOnly)]
+    [InlineData("https://example.com/tool.jar", LinkAction.CopyOnly)]
     [InlineData("file:///C:/x.pdf", LinkAction.Reveal)]
+    [InlineData("file:///C:/", LinkAction.CopyOnly)]
     [InlineData("file:///C:/missing.pdf", LinkAction.CopyOnly)]
     [InlineData("file://server/share/x", LinkAction.CopyOnly)]
     [InlineData("file:////server/share/x", LinkAction.CopyOnly)]
@@ -78,6 +86,17 @@ public sealed class LinkLauncherTests
         Assert.Equal(LinkAction.CopyOnly, Launcher(started).Launch("ms-msdt:x"));
 
         Assert.Empty(started);
+    }
+
+    [Fact]
+    public void DirectoryUriTrimsTrailingBackslashWhenRevealing()
+    {
+        var started = new List<ProcessStartInfo>();
+
+        Assert.Equal(LinkAction.Reveal, Launcher(started).Launch("file:///C:/Users/foo/"));
+
+        var info = Assert.Single(started);
+        Assert.Equal("/select,\"C:\\Users\\foo\"", info.Arguments);
     }
 
     [Fact]

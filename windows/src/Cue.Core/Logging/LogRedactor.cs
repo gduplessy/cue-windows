@@ -19,10 +19,11 @@ public static partial class LogRedactor
         return result.Contains('@', StringComparison.Ordinal) ? Email().Replace(result, "[email]") : result;
     }
 
-    // Google access tokens, refresh tokens, authorization codes, client secrets, ID tokens and bearer headers.
+    // Google access tokens, refresh tokens, authorization codes (raw and URL-encoded), client secrets, ID tokens,
+    // bearer headers (case-insensitive), and Anthropic/OpenAI API keys.
     // The bracketed X keeps this file out of a scan of the repository for real client secrets.
     [GeneratedRegex(
-        @"ya29\.[A-Za-z0-9._\-]+|(?<![A-Za-z0-9:/])1//[A-Za-z0-9_\-]{20,}|(?<![A-Za-z0-9])4/0[A-Za-z0-9_\-]{20,}|GOCSP[X]-[A-Za-z0-9_\-]+|eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]*|(?<=Bearer )[A-Za-z0-9._~+/\-]{16,}=*",
+        @"ya29\.[A-Za-z0-9._\-]+|(?<![A-Za-z0-9:/])1//[A-Za-z0-9_\-]{20,}|(?<![A-Za-z0-9])4(?:/|%2[fF])0[A-Za-z0-9_\-]{20,}|GOCSP[X]-[A-Za-z0-9_\-]+|eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]*|(?<=\b[Bb][Ee][Aa][Rr][Ee][Rr]\s+)[A-Za-z0-9._~+/\-]{16,}=*|(?<![A-Za-z0-9\-])sk-ant-[A-Za-z0-9_\-]{16,}|(?<![A-Za-z0-9\-])sk-(?:proj-)?[A-Za-z0-9_\-]{20,}",
         RegexOptions.CultureInvariant)]
     private static partial Regex Token();
 

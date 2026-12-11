@@ -3,6 +3,8 @@
 // never logged.
 
 using System.Net;
+using System.Net.Sockets;
+using System.Text;
 using Cue.Core.Calendar;
 using Cue.Core.Logging;
 using Cue.Platform.Windows.Google;
@@ -40,7 +42,23 @@ public sealed class IcsFeed
                 candidate = "https://" + candidate[prefix.Length..];
             }
         }
-        return Uri.TryCreate(candidate, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps ? uri : null;
+        if (!Uri.TryCreate(candidate, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+        {
+            return null;
+        }
+        var host = uri.IdnHost.TrimEnd('.');
+        if (host.Length == 0
+            || host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        if (uri.HostNameType is UriHostNameType.IPv4 or UriHostNameType.IPv6
+            && (!IPAddress.TryParse(uri.DnsSafeHost, out var ip) || IcsCalendarProvider.IsBlockedAddress(ip)))
+        {
+            return null;
+        }
+        return uri;
     }
 
     /// <summary>False when the text is not a usable address; nothing changes then.</summary>
@@ -74,6 +92,8 @@ public sealed class IcsCalendarProvider : ICalendarProvider, IDisposable
     private static readonly TimeSpan LongestEvent = TimeSpan.FromDays(2);
     private const int MaxBytes = 8 * 1024 * 1024;
     private const int MaxOccurrences = 2_000;
+    private const int MaxRedirects = 5;
+    private static readonly TimeSpan ParseTimeout = TimeSpan.FromSeconds(5);
 
     private readonly IcsFeed _feed;
     private readonly Func<string> _userEmail;
@@ -91,7 +111,7 @@ public sealed class IcsCalendarProvider : ICalendarProvider, IDisposable
         _userEmail = userEmail ?? (() => "");
         _log = log;
         _client = handler is null
-            ? new HttpClient(new HttpClientHandler { AutomaticDecompression = DecompressionMethods.All })
+            ? new HttpClient(CreateSafeHandler())
             : new HttpClient(handler, disposeHandler: false);
         _client.Timeout = TimeSpan.FromSeconds(8);
         _client.MaxResponseContentBufferSize = MaxBytes;
@@ -112,9 +132,12 @@ public sealed class IcsCalendarProvider : ICalendarProvider, IDisposable
             {
                 try
                 {
-                    var text = await _client.GetStringAsync(address, cancellationToken).ConfigureAwait(false);
-                    var calendar = Ical.Net.Calendar.Load(text)
-                        ?? throw new FormatException("Not a calendar.");
+                    var text = await FetchFeedTextAsync(address, cancellationToken).ConfigureAwait(false);
+                    var calendar = await Task.Run(
+                            () => Ical.Net.Calendar.Load(text) ?? throw new FormatException("Not a calendar."),
+                            cancellationToken)
+                        .WaitAsync(ParseTimeout, cancellationToken)
+                        .ConfigureAwait(false);
                     cache = _cache = new Cached(address, now, calendar);
                 }
 #pragma warning disable CA1031 // Network and parser failures alike; the message can quote the private address.
@@ -131,12 +154,17 @@ public sealed class IcsCalendarProvider : ICalendarProvider, IDisposable
 
             try
             {
-                var meetings = Meetings(cache.Calendar, now, _userEmail());
+                var userEmail = _userEmail();
+                var meetings = await Task.Run(
+                        () => Meetings(cache.Calendar, now, userEmail),
+                        cancellationToken)
+                    .WaitAsync(ParseTimeout, cancellationToken)
+                    .ConfigureAwait(false);
                 return new CalendarFetchResult(
                     CalendarAccessStatus.Authorized, CalendarMeetingSelector.SelectBestMeeting(meetings, now), meetings.Count);
             }
-#pragma warning disable CA1031 // Recurrence rules in a feed can make the library throw.
-            catch (Exception error)
+#pragma warning disable CA1031 // Recurrence rules in a feed can make the library throw or time out.
+            catch (Exception error) when (!cancellationToken.IsCancellationRequested)
 #pragma warning restore CA1031
             {
                 _log?.Warn("calendar", $"ICS events could not be expanded ({error.GetType().Name})");
@@ -150,6 +178,160 @@ public sealed class IcsCalendarProvider : ICalendarProvider, IDisposable
     }
 
     public void Dispose() => _client.Dispose();
+
+    /// <summary>Rejects loopback, unspecified, link-local, RFC1918, CGNAT, ULA, multicast, and reserved addresses.</summary>
+    internal static bool IsBlockedAddress(IPAddress address)
+    {
+        ArgumentNullException.ThrowIfNull(address);
+        if (address.IsIPv4MappedToIPv6)
+        {
+            address = address.MapToIPv4();
+        }
+        if (IPAddress.IsLoopback(address) || address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any))
+        {
+            return true;
+        }
+        Span<byte> bytes = stackalloc byte[16];
+        if (!address.TryWriteBytes(bytes, out var length))
+        {
+            return true;
+        }
+        if (address.AddressFamily == AddressFamily.InterNetwork && length == 4)
+        {
+            var b0 = bytes[0];
+            var b1 = bytes[1];
+            return b0 == 0 // 0.0.0.0/8 unspecified
+                || b0 == 10 // 10.0.0.0/8 RFC 1918
+                || (b0 == 100 && (b1 & 0xC0) == 64) // 100.64.0.0/10 CGNAT
+                || b0 == 127 // 127.0.0.0/8 loopback
+                || (b0 == 169 && b1 == 254) // 169.254.0.0/16 link-local
+                || (b0 == 172 && b1 >= 16 && b1 <= 31) // 172.16.0.0/12 RFC 1918
+                || (b0 == 192 && b1 == 168) // 192.168.0.0/16 RFC 1918
+                || b0 >= 224; // multicast and reserved
+        }
+        if (address.AddressFamily == AddressFamily.InterNetworkV6 && length == 16)
+        {
+            return address.IsIPv6LinkLocal
+                || address.IsIPv6Multicast
+                || address.IsIPv6SiteLocal
+                || (bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80) // fe80::/10 link-local
+                || (bytes[0] & 0xFE) == 0xFC; // fc00::/7 ULA
+        }
+        return true;
+    }
+
+    private static SocketsHttpHandler CreateSafeHandler() => new()
+    {
+        AutomaticDecompression = DecompressionMethods.All,
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        ConnectCallback = ConnectPublicAsync,
+    };
+
+    private static async ValueTask<Stream> ConnectPublicAsync(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
+    {
+        var addresses = await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, cancellationToken).ConfigureAwait(false);
+        if (addresses.Length == 0)
+        {
+            throw new HttpRequestException("No addresses resolved for calendar host.");
+        }
+        foreach (var address in addresses)
+        {
+            if (IsBlockedAddress(address))
+            {
+                throw new HttpRequestException("Calendar host resolved to a blocked address.");
+            }
+        }
+
+        Exception? lastError = null;
+        foreach (var address in addresses)
+        {
+            var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                await socket.ConnectAsync(new IPEndPoint(address, context.DnsEndPoint.Port), cancellationToken).ConfigureAwait(false);
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+            catch (Exception error) when (error is SocketException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
+            {
+                socket.Dispose();
+                lastError = error;
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
+        }
+        throw lastError ?? new HttpRequestException("Could not connect to calendar host.");
+    }
+
+    private async Task<string> FetchFeedTextAsync(Uri address, CancellationToken cancellationToken)
+    {
+        var current = address;
+        for (var hop = 0; ; hop++)
+        {
+            if (IcsFeed.Parse(current.AbsoluteUri) is null)
+            {
+                throw new InvalidOperationException("Calendar feed address is not permitted.");
+            }
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, current);
+            using var response = await _client.SendAsync(
+                request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+
+            if ((int)response.StatusCode is 301 or 302 or 303 or 307 or 308)
+            {
+                if (hop >= MaxRedirects || response.Headers.Location is not { } location)
+                {
+                    throw new HttpRequestException("Calendar feed redirected too many times.");
+                }
+                var next = location.IsAbsoluteUri ? location : new Uri(current, location);
+                if (next.Scheme != Uri.UriSchemeHttps || IcsFeed.Parse(next.AbsoluteUri) is null)
+                {
+                    throw new HttpRequestException("Calendar feed redirect target is not permitted.");
+                }
+                current = next;
+                continue;
+            }
+
+            response.EnsureSuccessStatusCode();
+            return await ReadBoundedStringAsync(response, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<string> ReadBoundedStringAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        if (response.Content.Headers.ContentLength > MaxBytes)
+        {
+            throw new InvalidDataException("Calendar feed exceeds size limit.");
+        }
+        using var source = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[16 * 1024];
+        int read;
+        while ((read = await source.ReadAsync(chunk, cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            if (buffer.Length + read > MaxBytes)
+            {
+                throw new InvalidDataException("Calendar feed exceeds size limit.");
+            }
+            buffer.Write(chunk, 0, read);
+        }
+        var charset = response.Content.Headers.ContentType?.CharSet;
+        Encoding encoding;
+        try
+        {
+            encoding = string.IsNullOrWhiteSpace(charset) ? Encoding.UTF8 : Encoding.GetEncoding(charset.Trim('"'));
+        }
+        catch (ArgumentException)
+        {
+            encoding = Encoding.UTF8;
+        }
+        buffer.Position = 0;
+        using var reader = new StreamReader(buffer, encoding, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
+        return reader.ReadToEnd();
+    }
 
     private static List<CalendarMeetingContext> Meetings(Ical.Net.Calendar calendar, DateTimeOffset now, string userEmail)
     {

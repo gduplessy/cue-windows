@@ -88,7 +88,16 @@ public sealed class SignerVerificationTests(SignedBinaries binaries) : IClassFix
         SemanticVersion.From(FileVersionInfo.GetVersionInfo(typeof(ReleaseUpdater).Assembly.Location).ProductVersion!)!;
 
     [Theory]
-    [InlineData("Microsoft Corporation", "Any.dll", true)]
+    [InlineData("Microsoft Corporation", "System.Runtime.dll", true)]
+    [InlineData("Microsoft Corporation", "Microsoft.Extensions.DependencyInjection.dll", true)]
+    [InlineData("Microsoft Corporation", "SkiaSharp.dll", true)]
+    [InlineData("Microsoft Corporation", "WinRT.Runtime.dll", true)]
+    [InlineData("Microsoft Corporation", "createdump.exe", true)]
+    [InlineData("Microsoft Corporation", "Any.dll", false)]
+    [InlineData("Microsoft Corporation", "powershell.exe", false)]
+    [InlineData("Microsoft Corporation", "cmd.exe", false)]
+    [InlineData("Community Toolkit (.NET Foundation)", "CommunityToolkit.Mvvm.dll", true)]
+    [InlineData("Community Toolkit (.NET Foundation)", "Other.dll", false)]
     [InlineData("Json.NET (.NET Foundation)", "Newtonsoft.Json.dll", true)]
     [InlineData("Jonathan Skeet", "NodaTime.dll", true)]
     [InlineData("Jonathan Skeet", "Newtonsoft.Json.dll", false)]
@@ -176,6 +185,53 @@ public sealed class SignerVerificationTests(SignedBinaries binaries) : IClassFix
     public void PackageWithoutTheAppIsRejected() =>
         Assert.Throws<ReleaseUpdaterError.AppBundleNotFoundInArchive>(() => Verifier(Pin).Verify(
             Package("empty", ("lib/app/Other.dll", binaries.SignedFile)), BuiltVersion));
+
+    [Theory]
+    [InlineData("../evil.dll")]
+    [InlineData("lib/app/../../evil.dll")]
+    [InlineData("/evil.dll")]
+    [InlineData("lib/app/C:/evil.dll")]
+    public void PackageWithUnsafeEntryPathIsRejected(string entryName) =>
+        Assert.Throws<ReleaseUpdaterError.ExtractionFailed>(() => Verifier(Pin).Verify(
+            Package(
+                $"zipslip-{Guid.NewGuid():N}",
+                ("lib/app/Cue.App.exe", binaries.SignedFile),
+                ("lib/app/Cue.App.dll", binaries.SignedFile),
+                (entryName, binaries.SignedFile)),
+            BuiltVersion));
+
+    [Theory]
+    [InlineData("lib/app/run.ps1")]
+    [InlineData("lib/app/hook.cmd")]
+    [InlineData("lib/app/setup.msi")]
+    [InlineData("lib/app/shortcut.lnk")]
+    public void PackageWithBlockedScriptOrInstallerPayloadIsRejected(string entryName)
+    {
+        var textPayload = Path.Combine(binaries.Directory, $"payload-{Guid.NewGuid():N}.txt");
+        File.WriteAllText(textPayload, "Write-Host 'hello'");
+        Assert.Throws<ReleaseUpdaterError.InstallFailed>(() => Verifier(Pin).Verify(
+            Package(
+                $"script-{Guid.NewGuid():N}",
+                ("lib/app/Cue.App.exe", binaries.SignedFile),
+                ("lib/app/Cue.App.dll", binaries.SignedFile),
+                (entryName, textPayload)),
+            BuiltVersion));
+    }
+
+    [Theory]
+    [InlineData("lib/app/Update.exe")]
+    [InlineData("lib/app/powershell.exe")]
+    public void PackageWithNonPinnedUpdaterOrUnexpectedMicrosoftBinaryIsRejected(string entryName)
+    {
+        var microsoftSignedHost = Environment.ProcessPath!;
+        Assert.Throws<ReleaseUpdaterError.TeamIdentifierMismatch>(() => Verifier(Pin).Verify(
+            Package(
+                $"msbin-{Guid.NewGuid():N}",
+                ("lib/app/Cue.App.exe", binaries.SignedFile),
+                ("lib/app/Cue.App.dll", binaries.SignedFile),
+                (entryName, microsoftSignedHost)),
+            BuiltVersion));
+    }
 
     private UpdatePackageVerifier Verifier(SignerPin pin) => new(TrustingTestRoot, pin);
 

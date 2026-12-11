@@ -317,4 +317,46 @@ public sealed class GoogleAccountProviderTests : IDisposable
         Assert.True(File.Exists(shipped));
         Assert.False(GoogleOAuthConfig.Load([shipped]).IsConfigured);
     }
+
+    [Theory]
+    [InlineData("https://evil.example", FakeGoogle.DefaultClientId, 3600)]
+    [InlineData("https://accounts.google.com", "wrong-client.apps.example", 3600)]
+    [InlineData("https://accounts.google.com", FakeGoogle.DefaultClientId, -600)]
+    public async Task RejectsIdTokenWithInvalidIssuerAudienceOrExpiration(string iss, string aud, int expOffsetSeconds)
+    {
+        _google.IdTokenIssuer = iss;
+        _google.IdTokenAudience = aud;
+        _google.IdTokenExpiration = DateTimeOffset.UtcNow.AddSeconds(expOffsetSeconds).ToUnixTimeSeconds();
+        using var account = _google.Account();
+
+        var result = await account.SignInAsync();
+
+        Assert.Equal(SignInStatus.Failed, result.Status);
+        Assert.Equal(AccountState.SignedOut, account.CurrentAccount.State);
+    }
+
+    [Theory]
+    [InlineData("https://accounts.google.com", 3600)]
+    [InlineData("accounts.google.com", 3600)]
+    [InlineData("https://accounts.google.com", -120)]
+    public void ReadIdentityAcceptsValidIssuerAudienceAndClockSkew(string iss, int expOffsetSeconds)
+    {
+        var now = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        var token = FakeGoogle.BuildIdToken(iss, FakeGoogle.DefaultClientId, now.AddSeconds(expOffsetSeconds).ToUnixTimeSeconds());
+
+        var identity = GoogleAccountProvider.ReadIdentity(token, FakeGoogle.DefaultClientId, now);
+
+        Assert.Equal(("Robin Vale", FakeGoogle.Email), identity);
+    }
+
+    [Theory]
+    [InlineData("not-a-jwt")]
+    [InlineData("a.!!!invalid-base64!!!.c")]
+    [InlineData("a.bm90LWpzb24.c")]
+    public void ReadIdentityReturnsNullForMalformedTokens(string rawToken)
+    {
+        var now = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+
+        Assert.Null(GoogleAccountProvider.ReadIdentity(rawToken, FakeGoogle.DefaultClientId, now));
+    }
 }

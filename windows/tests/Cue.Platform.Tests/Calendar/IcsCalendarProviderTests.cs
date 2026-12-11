@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http;
 using Cue.Core.Accounts;
@@ -124,11 +125,113 @@ public sealed class IcsCalendarProviderTests : IDisposable
     [InlineData("file:///C:/a.ics")]
     [InlineData("not an address")]
     [InlineData("")]
+    [InlineData("https://localhost/a.ics")]
+    [InlineData("https://cal.localhost/a.ics")]
+    [InlineData("https://127.0.0.1/a.ics")]
+    [InlineData("https://10.0.0.1/a.ics")]
+    [InlineData("https://172.16.0.1/a.ics")]
+    [InlineData("https://192.168.1.1/a.ics")]
+    [InlineData("https://169.254.169.254/latest/meta-data/")]
+    [InlineData("https://100.64.0.1/a.ics")]
+    [InlineData("https://0.0.0.0/a.ics")]
+    [InlineData("https://[::1]/a.ics")]
+    [InlineData("https://[fe80::1]/a.ics")]
+    [InlineData("https://[fc00::1]/a.ics")]
+    [InlineData("https://[::ffff:127.0.0.1]/a.ics")]
     public void OnlyHttpsAddressesAreAccepted(string text)
     {
         var feed = NewFeed();
         Assert.False(feed.TrySet(text));
         Assert.Null(feed.Address);
+    }
+
+    [Theory]
+    [InlineData("127.0.0.1", true)]
+    [InlineData("0.0.0.0", true)]
+    [InlineData("10.0.0.1", true)]
+    [InlineData("172.16.0.1", true)]
+    [InlineData("172.31.255.255", true)]
+    [InlineData("192.168.0.1", true)]
+    [InlineData("169.254.169.254", true)]
+    [InlineData("100.64.0.1", true)]
+    [InlineData("100.127.255.255", true)]
+    [InlineData("::1", true)]
+    [InlineData("::", true)]
+    [InlineData("fe80::1", true)]
+    [InlineData("fc00::1", true)]
+    [InlineData("fd12:3456::1", true)]
+    [InlineData("::ffff:127.0.0.1", true)]
+    [InlineData("::ffff:10.0.0.1", true)]
+    [InlineData("8.8.8.8", false)]
+    [InlineData("172.32.0.1", false)]
+    [InlineData("100.128.0.1", false)]
+    [InlineData("2607:f8b0:4004:c07::65", false)]
+    public void BlockedAddressesCoverPrivateLoopbackLinkLocalAndMappedRanges(string ip, bool expected) =>
+        Assert.Equal(expected, IcsCalendarProvider.IsBlockedAddress(IPAddress.Parse(ip)));
+
+    [Theory]
+    [InlineData("http://calendar.example/downgraded.ics")]
+    [InlineData("https://localhost/secret.ics")]
+    [InlineData("https://127.0.0.1/secret.ics")]
+    [InlineData("https://10.0.0.1/secret.ics")]
+    public async Task UnsafeRedirectsAreRejected(string target)
+    {
+        var feed = NewFeed();
+        Assert.True(feed.TrySet(Address));
+        using var handler = new FakeHandler(_ =>
+        {
+            var redirect = new HttpResponseMessage(HttpStatusCode.Redirect);
+            redirect.Headers.Location = new Uri(target);
+            return redirect;
+        });
+        using var provider = new IcsCalendarProvider(feed, () => FakeGoogle.Email, handler: handler);
+
+        var result = await provider.FetchCurrentMeetingAsync(Now);
+
+        Assert.Equal(CalendarAccessStatus.Denied, result.Status);
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task FollowsUpToFiveHttpsRedirectsAndRejectsSix()
+    {
+        var feed = NewFeed();
+        Assert.True(feed.TrySet(Address));
+
+        using var fiveHopHandler = new FakeHandler(request =>
+        {
+            var hop = request.Uri.AbsolutePath.StartsWith("/hop/", StringComparison.Ordinal)
+                ? int.Parse(request.Uri.AbsolutePath["/hop/".Length..], CultureInfo.InvariantCulture)
+                : 0;
+            if (hop < 5)
+            {
+                var redirect = new HttpResponseMessage(HttpStatusCode.Redirect);
+                redirect.Headers.Location = new Uri($"https://calendar.example/hop/{hop + 1}");
+                return redirect;
+            }
+            return new HttpResponseMessage { Content = new StringContent(Feed) };
+        });
+        using var okProvider = new IcsCalendarProvider(feed, () => FakeGoogle.Email, handler: fiveHopHandler);
+
+        var okResult = await okProvider.FetchCurrentMeetingAsync(Now);
+        Assert.Equal(CalendarAccessStatus.Authorized, okResult.Status);
+        Assert.Equal("Contoso weekly", okResult.Meeting!.Title);
+        Assert.Equal(6, fiveHopHandler.Requests.Count);
+
+        using var sixHopHandler = new FakeHandler(request =>
+        {
+            var hop = request.Uri.AbsolutePath.StartsWith("/hop/", StringComparison.Ordinal)
+                ? int.Parse(request.Uri.AbsolutePath["/hop/".Length..], CultureInfo.InvariantCulture)
+                : 0;
+            var redirect = new HttpResponseMessage(HttpStatusCode.Redirect);
+            redirect.Headers.Location = new Uri($"https://calendar.example/hop/{hop + 1}");
+            return redirect;
+        });
+        using var failProvider = new IcsCalendarProvider(feed, () => FakeGoogle.Email, handler: sixHopHandler);
+
+        var failResult = await failProvider.FetchCurrentMeetingAsync(Now);
+        Assert.Equal(CalendarAccessStatus.Denied, failResult.Status);
+        Assert.Equal(6, sixHopHandler.Requests.Count);
     }
 
     [Fact]

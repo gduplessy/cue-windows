@@ -80,6 +80,30 @@ public sealed class WindowsPromptDeliveryTests : IDisposable
         Assert.All(plan.TempFiles, file => Assert.True(File.Exists(file)));
     }
 
+    [Fact]
+    public void LockedStalePromptFileDoesNotAbortCleanupOfOtherStaleFiles()
+    {
+        Directory.CreateDirectory(_tempDir);
+        var locked = Path.Combine(_tempDir, "sys-00-locked.txt");
+        var unlockedA = Path.Combine(_tempDir, "sys-01-unlocked.txt");
+        var unlockedB = Path.Combine(_tempDir, "sys-99-unlocked.txt");
+        foreach (var file in new[] { locked, unlockedA, unlockedB })
+        {
+            File.WriteAllText(file, "x");
+            File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddHours(-1));
+        }
+
+        using (new FileStream(locked, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var plan = WindowsPromptDelivery.Apply(NoToolsSpec(persistent: true), _tempDir);
+
+            Assert.True(File.Exists(locked));
+            Assert.False(File.Exists(unlockedA));
+            Assert.False(File.Exists(unlockedB));
+            Assert.All(plan.TempFiles, file => Assert.True(File.Exists(file)));
+        }
+    }
+
     [Fact(DisplayName = "No-tools 50k system prompt moves to a BOM-less file via --system-prompt-file")]
     public void LargeSystemPromptMovesToFile()
     {
