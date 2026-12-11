@@ -31,6 +31,11 @@ internal sealed class BannerController : INotifier, IDisposable
     private BannerWindow? _prompt;
     private BannerWindow? _notice;
     private PromptKind _promptKind;
+    private Border? _autoEndBox;
+    private TextBlock? _autoEndTitle;
+    private TextBlock? _autoEndSubtitle;
+    private Action? _autoEndKeepListening;
+    private Action? _autoEndEndNow;
     private bool _lastStealth;
     private bool _disposed;
 
@@ -116,26 +121,50 @@ internal sealed class BannerController : INotifier, IDisposable
 
     public void ShowAutoEnd(PendingAutoEnd pending, Action keepListening, Action endNow)
     {
+        ArgumentNullException.ThrowIfNull(pending);
         if (_disposed)
         {
             return;
         }
-        ShowPrompt(PromptKind.AutoEnd, Layout(
+        _autoEndKeepListening = keepListening;
+        _autoEndEndNow = endNow;
+        var title = pending.Reason.CountdownTitle;
+        var subtitle = HudFormat.CountdownSubtitle(pending);
+        if (_promptKind == PromptKind.AutoEnd && _prompt is not null && _autoEndTitle is not null && _autoEndSubtitle is not null)
+        {
+            _autoEndTitle.Text = title;
+            _autoEndSubtitle.Text = subtitle;
+            if (_autoEndBox is not null)
+            {
+                System.Windows.Automation.AutomationProperties.SetName(_autoEndBox, $"{title}. {subtitle}");
+            }
+            Present(_prompt, 0);
+            return;
+        }
+        var box = Layout(
             HudIcons.Warning,
             HudTheme.Amber,
-            pending.Reason.CountdownTitle,
-            HudFormat.CountdownSubtitle(pending),
+            title,
+            subtitle,
             close: null,
+            out var heading,
+            out var detail,
             HudUi.PillButton("Keep listening", () =>
             {
+                var action = _autoEndKeepListening;
                 ClosePrompt();
-                keepListening();
+                action?.Invoke();
             }, HudTheme.White, 0.10),
             HudUi.PillButton("End now", () =>
             {
+                var action = _autoEndEndNow;
                 ClosePrompt();
-                endNow();
-            }, HudTheme.Amber, 0.18, foreground: HudTheme.Tint(HudTheme.Amber)).Margins(left: 6)));
+                action?.Invoke();
+            }, HudTheme.Amber, 0.18, foreground: HudTheme.Tint(HudTheme.Amber)).Margins(left: 6));
+        _autoEndBox = box;
+        _autoEndTitle = heading;
+        _autoEndSubtitle = detail;
+        ShowPrompt(PromptKind.AutoEnd, box);
     }
 
     public void DismissAutoEnd()
@@ -160,6 +189,10 @@ internal sealed class BannerController : INotifier, IDisposable
 
     private void ShowPrompt(PromptKind kind, Border content)
     {
+        if (kind != PromptKind.AutoEnd)
+        {
+            ClearAutoEndState();
+        }
         var window = _prompt ??= Create("banner");
         _promptKind = kind;
         window.Content = content;
@@ -189,9 +222,23 @@ internal sealed class BannerController : INotifier, IDisposable
     private void ClosePrompt()
     {
         _promptKind = PromptKind.None;
+        ClearAutoEndState();
         var window = _prompt;
         _prompt = null;
         window?.Close();
+        if (_notice is not null)
+        {
+            _notice.Offset = 0;
+        }
+    }
+
+    private void ClearAutoEndState()
+    {
+        _autoEndBox = null;
+        _autoEndTitle = null;
+        _autoEndSubtitle = null;
+        _autoEndKeepListening = null;
+        _autoEndEndNow = null;
     }
 
     private void CloseNotice()
@@ -220,11 +267,22 @@ internal sealed class BannerController : INotifier, IDisposable
         string title,
         string message,
         Action? close,
+        params UIElement[] buttons) =>
+        Layout(glyph, accent, title, message, close, out _, out _, buttons);
+
+    private static Border Layout(
+        string glyph,
+        Color accent,
+        string title,
+        string message,
+        Action? close,
+        out TextBlock heading,
+        out TextBlock detail,
         params UIElement[] buttons)
     {
         var icon = HudUi.Icon(glyph, 15, HudTheme.Tint(accent)).Margins(right: 10);
-        var heading = HudUi.Text(title, 12, weight: FontWeights.SemiBold, wrap: buttons.Length == 0 ? false : true);
-        var detail = HudUi.Text(message, 10.5, HudTheme.Secondary);
+        heading = HudUi.Text(title, 12, weight: FontWeights.SemiBold, wrap: buttons.Length == 0 ? false : true);
+        detail = HudUi.Text(message, 10.5, HudTheme.Secondary);
         detail.TextTrimming = TextTrimming.CharacterEllipsis;
         detail.MaxHeight = 30;
         var text = HudUi.Column(2, heading, detail);

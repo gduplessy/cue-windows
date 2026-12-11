@@ -3,6 +3,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Cue.App.Readiness;
 using Cue.Core.Accounts;
 using Cue.Core.Logging;
 using Cue.Core.Models;
@@ -41,6 +42,7 @@ public sealed partial class AccountViewModel : ObservableObject, IDisposable
     private readonly CueLogger _log;
     private readonly SynchronizationContext _ui;
     private readonly CancellationTokenSource _lifetime = new();
+    private int _calendarLoadGeneration;
 
     public AccountViewModel(
         ICalendarAccount account, IcsFeed feed, SettingsStore settings, CueLogger log, SynchronizationContext ui)
@@ -61,6 +63,12 @@ public sealed partial class AccountViewModel : ObservableObject, IDisposable
     public event Action? Changed;
 
     public bool IsConfigured => _account.IsConfigured;
+
+    internal CalendarSetup Setup => new(
+        _account.IsConfigured,
+        _account.CurrentAccount.State,
+        _account.HasCalendarAccess,
+        _feed.Address is not null);
 
     private AccountState State => _account.CurrentAccount.State;
 
@@ -143,6 +151,7 @@ public sealed partial class AccountViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task SignOutAsync()
     {
+        _calendarLoadGeneration++;
         _account.CancelSignIn();
         try
         {
@@ -196,6 +205,7 @@ public sealed partial class AccountViewModel : ObservableObject, IDisposable
         {
             return;
         }
+        var generation = ++_calendarLoadGeneration;
         IReadOnlyList<CalendarChoice>? choices;
         try
         {
@@ -208,7 +218,11 @@ public sealed partial class AccountViewModel : ObservableObject, IDisposable
             _log.Warn("account", $"Could not list calendars ({error.GetType().Name})");
             choices = null;
         }
-        if (choices is null || !_account.CanListCalendars)
+        if (generation != _calendarLoadGeneration || _lifetime.IsCancellationRequested || !_account.CanListCalendars)
+        {
+            return;
+        }
+        if (choices is null)
         {
             Message = "Could not load your calendars; Cue keeps using the current selection.";
             return;
@@ -280,6 +294,7 @@ public sealed partial class AccountViewModel : ObservableObject, IDisposable
         }
         if (!_account.CanListCalendars)
         {
+            _calendarLoadGeneration++;
             Calendars.Clear();
         }
         ApplyIdentity();

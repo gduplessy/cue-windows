@@ -68,7 +68,7 @@ internal sealed class HudView : Border
     private readonly HudSlot _preempted = new();
     private readonly HudSlot _idle = new();
     private readonly StackPanel _cards = new();
-    private readonly Dictionary<Guid, (HudCardState State, FrameworkElement View)> _cardCache = [];
+    private readonly Dictionary<Guid, (HudCardState State, FrameworkElement View, TextBlock TimeBlock)> _cardCache = [];
     private readonly HudTranscriptDrawerView _transcript = new() { Visibility = Visibility.Collapsed };
     private readonly TextBlock _hintText = HudUi.Text("", 10.5);
     private readonly Border _hint;
@@ -89,6 +89,7 @@ internal sealed class HudView : Border
     private bool _preemptedExpanded = true;
     private bool _renderQueued;
     private bool _attached;
+    private bool _visible = true;
 
     public HudView(
         CallOrchestrator orchestrator,
@@ -160,6 +161,8 @@ internal sealed class HudView : Border
     /// <summary>Drag handle.</summary>
     public FrameworkElement Header => _header;
 
+    internal StackPanel CardsPanel => _cards;
+
     /// <summary>Enter or Escape in the Ask box: the window gives the keyboard back.</summary>
     public event Action? AskFinished;
 
@@ -207,6 +210,34 @@ internal sealed class HudView : Border
         _toastTimer.Start();
     }
 
+    public void SetVisible(bool visible)
+    {
+        if (_visible == visible)
+        {
+            return;
+        }
+        _visible = visible;
+        if (!visible)
+        {
+            _clock.Stop();
+            _pillTimer.Stop();
+            return;
+        }
+        if (_attached)
+        {
+            _clock.Start();
+            Render();
+        }
+    }
+
+    public void ResetViewState()
+    {
+        _expanded.Clear();
+        _allRows.Clear();
+        _showTranscript = false;
+        QueueRender();
+    }
+
     public void Attach()
     {
         if (_attached)
@@ -216,8 +247,11 @@ internal sealed class HudView : Border
         _attached = true;
         _orchestrator.PropertyChanged += OnOrchestratorChanged;
         _settings.PropertyChanged += OnSettingsChanged;
-        _clock.Start();
-        Render();
+        if (_visible)
+        {
+            _clock.Start();
+            Render();
+        }
     }
 
     public void Detach()
@@ -234,6 +268,10 @@ internal sealed class HudView : Border
     public void Render()
     {
         _renderQueued = false;
+        if (!_visible)
+        {
+            return;
+        }
         var o = _orchestrator;
         var settings = _settings.Settings;
         var idle = o.State == CallSessionState.Idle;
@@ -303,9 +341,7 @@ internal sealed class HudView : Border
             },
             Clear: () =>
             {
-                _expanded.Clear();
-                _allRows.Clear();
-                _showTranscript = false;
+                ResetViewState();
                 _orchestrator.ClearUI();
                 Render();
             },
@@ -376,19 +412,23 @@ internal sealed class HudView : Border
             {
                 nextExpiry = UpdatedPillDuration - sinceUpdate;
             }
+            var timeLabel = HudFormat.RelativeTime(card.UpdatedAt, now);
             var state = new HudCardState(
                 card,
                 card.Kind == TipKind.Dossier ? _orchestrator.Dossier : null,
                 _expanded.Contains(card.Id),
                 _allRows.Contains(card.Id),
-                HudFormat.RelativeTime(card.UpdatedAt, now),
                 justUpdated);
             if (!_cardCache.TryGetValue(card.Id, out var cached) || !cached.State.Equals(state))
             {
-                var view = HudTipCardView.Create(state, CardCommands(card.Id));
+                var view = HudTipCardView.Create(state, timeLabel, CardCommands(card.Id), out var timeBlock);
                 view.Margin = new Thickness(0, 0, 0, HudTheme.SectionSpacing);
-                cached = (state, view);
+                cached = (state, view, timeBlock);
                 _cardCache[card.Id] = cached;
+            }
+            else if (!string.Equals(cached.TimeBlock.Text, timeLabel, StringComparison.Ordinal))
+            {
+                cached.TimeBlock.Text = timeLabel;
             }
             views.Add(cached.View);
         }
@@ -398,6 +438,8 @@ internal sealed class HudView : Border
         {
             _cardCache.Remove(gone);
         }
+        _expanded.IntersectWith(live);
+        _allRows.IntersectWith(live);
         if (!_cards.Children.Cast<FrameworkElement>().SequenceEqual(views))
         {
             _cards.Children.Clear();
@@ -408,7 +450,7 @@ internal sealed class HudView : Border
         }
 
         _pillTimer.Stop();
-        if (nextExpiry is { } due && _attached)
+        if (nextExpiry is { } due && _attached && _visible)
         {
             _pillTimer.Interval = due + TimeSpan.FromMilliseconds(100);
             _pillTimer.Start();
@@ -587,7 +629,10 @@ internal sealed class HudView : Border
         // Audio meters change many times a second and only move the bars.
         if (e.PropertyName is nameof(CallOrchestrator.MicLevel) or nameof(CallOrchestrator.RemoteLevel))
         {
-            _meter.Set(_orchestrator.MicLevel, _orchestrator.RemoteLevel);
+            if (_visible)
+            {
+                _meter.Set(_orchestrator.MicLevel, _orchestrator.RemoteLevel);
+            }
             return;
         }
         QueueRender();
@@ -597,7 +642,7 @@ internal sealed class HudView : Border
 
     private void QueueRender()
     {
-        if (_renderQueued)
+        if (!_visible || _renderQueued)
         {
             return;
         }

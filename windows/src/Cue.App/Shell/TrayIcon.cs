@@ -63,6 +63,10 @@ public sealed class TrayIcon : IDisposable
     /// <summary>UI thread only.</summary>
     public void SetStatus(string status, TrayState state)
     {
+        if (_disposed)
+        {
+            return;
+        }
         _icon.ToolTipText = status;
         if (_state != state)
         {
@@ -86,7 +90,7 @@ public sealed class TrayIcon : IDisposable
 
     private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
     {
-        if (e.Category == UserPreferenceCategory.General)
+        if (!_disposed && e.Category == UserPreferenceCategory.General)
         {
             // Raised on a system thread; the taskbar theme may have flipped.
             _icon.Dispatcher.BeginInvoke(ApplyImage);
@@ -107,7 +111,7 @@ public sealed class TrayIcon : IDisposable
 
     private void Rebuild()
     {
-        if (_controller is not { } controller || _windows is not { } windows || _commands is not { } commands)
+        if (_disposed || _controller is not { } controller || _windows is not { } windows || _commands is not { } commands)
         {
             return;
         }

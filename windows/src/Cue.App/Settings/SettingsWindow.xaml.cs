@@ -24,18 +24,22 @@ public partial class SettingsWindow : Window
         Activated += OnActivated;
     }
 
+    public void ShowGeneral() => Tabs.SelectedItem = GeneralTab;
+
     public void ShowReadiness() => Tabs.SelectedItem = ReadinessTab;
 
     protected override void OnClosing(CancelEventArgs e)
     {
         // Path and shortcut boxes commit on focus loss, which closing the window does not trigger.
         (Keyboard.FocusedElement as TextBox)?.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+        _model.FlushPendingEdits();
         base.OnClosing(e);
     }
 
     private void OnActivated(object? sender, EventArgs e)
     {
         // Upstream re-checks when the app becomes active, e.g. after the user fixed something elsewhere.
+        _model.RefreshStartWithWindows();
         _ = _model.RefreshReadinessAsync();
         _ = _model.RefreshMemoryStatsAsync();
         if (_model.Account.Calendars.Count == 0)

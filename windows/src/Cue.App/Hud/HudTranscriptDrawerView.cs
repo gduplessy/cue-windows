@@ -14,19 +14,33 @@ internal sealed class HudTranscriptDrawerView : Border
     private const int VisibleSegments = 40;
 
     private readonly TextBlock _count = HudUi.Text("", 9.5, HudTheme.Secondary, FontWeights.Medium, wrap: false);
+    private readonly StackPanel _finalLines = new();
+    private readonly TextBlock _volatileRemote = HudUi.Text("", 11, HudTheme.Tint(HudTheme.Green, 0.75), italic: true)
+        .Margins(left: 59, top: 4.5)
+        .With(t => t.Visibility = Visibility.Collapsed);
+    private readonly TextBlock _volatileLocal = HudUi.Text("", 11, HudTheme.Tint(HudTheme.Cyan, 0.75), italic: true)
+        .Margins(left: 59, top: 4.5)
+        .With(t => t.Visibility = Visibility.Collapsed);
     private readonly StackPanel _lines = new() { Margin = new Thickness(HudTheme.HorizontalPadding, 0, HudTheme.HorizontalPadding, 8) };
     private readonly ScrollViewer _scroll;
     private int _segmentCount = -1;
+    private Guid? _firstVisibleId;
     private Guid? _lastId;
+    private string? _userDisplayName;
 
     public HudTranscriptDrawerView()
     {
+        _lines.Children.Add(_finalLines);
+        _lines.Children.Add(_volatileRemote);
+        _lines.Children.Add(_volatileLocal);
         _scroll = new ScrollViewer { Height = 132, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = _lines };
         var header = HudUi.Spread(HudUi.Label("Live transcript"), null, _count)
             .Margins(HudTheme.HorizontalPadding, 7, HudTheme.HorizontalPadding, 4);
         Background = HudTheme.Tint(HudTheme.Black, 0.22);
         Child = HudUi.Column(0, header, _scroll);
     }
+
+    internal StackPanel FinalLines => _finalLines;
 
     public void Update(
         IReadOnlyList<TranscriptSegment> segments,
@@ -35,37 +49,53 @@ internal sealed class HudTranscriptDrawerView : Border
         string userDisplayName)
     {
         _count.Text = $"{segments.Count} turns";
-        _lines.Children.Clear();
-        for (var i = Math.Max(0, segments.Count - VisibleSegments); i < segments.Count; i++)
+        var start = Math.Max(0, segments.Count - VisibleSegments);
+        var firstVisibleId = segments.Count > 0 ? segments[start].Id : (Guid?)null;
+        var lastId = segments.Count > 0 ? segments[^1].Id : (Guid?)null;
+        var segmentsChanged = segments.Count != _segmentCount || firstVisibleId != _firstVisibleId || lastId != _lastId;
+        var nameChanged = !string.Equals(userDisplayName, _userDisplayName, StringComparison.Ordinal);
+
+        if (segmentsChanged || nameChanged)
         {
-            var segment = segments[i];
-            var color = segment.Channel == AudioChannel.LocalMic ? HudTheme.Cyan : HudTheme.Green;
-            var speaker = HudUi.Text(segment.SpeakerLabel, 10.5, HudTheme.Tint(color), FontWeights.SemiBold, wrap: false);
-            speaker.Width = 52;
-            speaker.TextAlignment = TextAlignment.Right;
-            speaker.Margin = new Thickness(0, 0, 7, 0);
-            speaker.VerticalAlignment = VerticalAlignment.Top;
-            _lines.Children.Add(HudUi.Spread(speaker, HudUi.Text(segment.Text, 11)).Margins(top: 4.5));
+            _finalLines.Children.Clear();
+            for (var i = start; i < segments.Count; i++)
+            {
+                var segment = segments[i];
+                var color = segment.Channel == AudioChannel.LocalMic ? HudTheme.Cyan : HudTheme.Green;
+                var speaker = HudUi.Text(segment.SpeakerLabel, 10.5, HudTheme.Tint(color), FontWeights.SemiBold, wrap: false);
+                speaker.Width = 52;
+                speaker.TextAlignment = TextAlignment.Right;
+                speaker.Margin = new Thickness(0, 0, 7, 0);
+                speaker.VerticalAlignment = VerticalAlignment.Top;
+                _finalLines.Children.Add(HudUi.Spread(speaker, HudUi.Text(segment.Text, 11)).Margins(top: 4.5));
+            }
+            _segmentCount = segments.Count;
+            _firstVisibleId = firstVisibleId;
+            _lastId = lastId;
+            _userDisplayName = userDisplayName;
         }
-        AddVolatile("Remote", volatileRemote, HudTheme.Green);
-        AddVolatile(userDisplayName, volatileLocal, HudTheme.Cyan);
+
+        UpdateVolatile(_volatileRemote, "Remote", volatileRemote);
+        UpdateVolatile(_volatileLocal, userDisplayName, volatileLocal);
 
         // Follow new turns; leave the user's scroll position alone while only the partial text changes.
-        var lastId = segments.Count > 0 ? segments[^1].Id : (Guid?)null;
-        if (segments.Count != _segmentCount || lastId != _lastId)
+        if (segmentsChanged)
         {
-            _segmentCount = segments.Count;
-            _lastId = lastId;
             _scroll.ScrollToEnd();
         }
     }
 
-    private void AddVolatile(string speaker, string text, System.Windows.Media.Color color)
+    private static void UpdateVolatile(TextBlock row, string speaker, string text)
     {
         if (text.Length > 0)
         {
-            _lines.Children.Add(HudUi.Text($"{speaker}: {text}", 11, HudTheme.Tint(color, 0.75), italic: true)
-                .Margins(left: 59, top: 4.5));
+            row.Text = $"{speaker}: {text}";
+            row.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            row.Text = "";
+            row.Visibility = Visibility.Collapsed;
         }
     }
 }

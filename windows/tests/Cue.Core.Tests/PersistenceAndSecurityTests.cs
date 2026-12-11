@@ -320,4 +320,31 @@ public sealed partial class PersistenceAndSecurityTests
             directory.Delete(recursive: true);
         }
     }
+
+    [Fact(DisplayName = "CardLink.ExtractFromSources extracts existing Windows drive-letter paths and skips missing or invalid ones")]
+    public void CardLinkExtractsExistingWindowsDrivePaths()
+    {
+        var directory = Directory.CreateTempSubdirectory("cue-link-");
+        try
+        {
+            var existing = Path.Join(directory.FullName, "brief.md");
+            var missing = Path.Join(directory.FullName, "missing.md");
+            File.WriteAllText(existing, "notes");
+
+            var extracted = CardLink.ExtractFromSources(
+            [
+                $"Context in {existing} and missing {missing}.",
+                @"Invalid \\server\share\notes.md and C:\not-here\nope.md",
+            ]);
+
+            var link = Assert.Single(extracted);
+            Assert.Equal(LinkKind.LocalFile, link.Kind);
+            Assert.Equal("brief.md", link.Label);
+            Assert.Equal(existing, link.SafeURL?.LocalPath);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
 }

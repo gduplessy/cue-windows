@@ -117,6 +117,27 @@ public sealed class AccountViewModelTests : IDisposable
         Assert.Equal(2, changes);
     }
 
+    [Fact]
+    public async Task InFlightCalendarLoadAfterSignOutDoesNotOverwriteMessage()
+    {
+        await _viewModel.SignInCommand.ExecuteAsync(null);
+        await _viewModel.ChooseCalendarsCommand.ExecuteAsync(null);
+
+        var gate = new TaskCompletionSource<IReadOnlyList<CalendarChoice>?>();
+        _account.PendingCalendars = gate.Task;
+
+        var load = _viewModel.LoadCalendarsAsync();
+        await _viewModel.SignOutCommand.ExecuteAsync(null);
+        var signOutMessage = _viewModel.Message;
+        Assert.Contains("Signed out", signOutMessage, StringComparison.Ordinal);
+
+        gate.SetResult([new CalendarChoice("primary", "Priya", true)]);
+        await load;
+
+        Assert.Equal(signOutMessage, _viewModel.Message);
+        Assert.Empty(_viewModel.Calendars);
+    }
+
     private sealed class Inline : SynchronizationContext
     {
         public override void Post(SendOrPostCallback d, object? state) => d(state);
@@ -131,6 +152,8 @@ public sealed class AccountViewModelTests : IDisposable
         public SignInResult Result { get; set; } = new(SignInStatus.Success);
 
         public bool Revokes { get; set; } = true;
+
+        public Task<IReadOnlyList<CalendarChoice>?>? PendingCalendars { get; set; }
 
         public bool IsConfigured => true;
 
@@ -152,7 +175,7 @@ public sealed class AccountViewModelTests : IDisposable
             Grant("calendar-list", () => CanListCalendars = true);
 
         public Task<IReadOnlyList<CalendarChoice>?> ListCalendarsAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<CalendarChoice>?>(
+            PendingCalendars ?? Task.FromResult<IReadOnlyList<CalendarChoice>?>(
                 [new CalendarChoice("primary", "Priya", true), new CalendarChoice("team", "Team", false)]);
 
         public void SetSelectedCalendarIds(IReadOnlyList<string> ids) => SelectedCalendarIds = ids;

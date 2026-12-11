@@ -27,7 +27,7 @@
   </Window.Resources>
   <TabControl x:Name="Tabs" Margin="8">
 
-    <TabItem Header="General">
+    <TabItem x:Name="GeneralTab" Header="General">
       <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="12,0,16,16">
           <TextBlock Style="{StaticResource Header}" Text="Updates" />

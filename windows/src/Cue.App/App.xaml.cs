@@ -45,6 +45,14 @@ public partial class App : Application, IDisposable
     private SettingsViewModel? _settingsModel;
     private SettingsWindow? _settingsWindow;
     private HudCoordinator? _hud;
+    private CallOrchestrator? _orchestrator;
+    private ClaudeAuthState? _auth;
+    private WindowsSettingsStore? _windows;
+    private PropertyChangedEventHandler? _orchestratorChanged;
+    private Action? _authChanged;
+    private Action? _windowsChanged;
+    private bool _unhandledExceptionAttached;
+    private bool _shuttingDown;
     private bool _disposed;
 
     protected override void OnStartup(StartupEventArgs e)
@@ -65,6 +73,7 @@ public partial class App : Application, IDisposable
         log.CreateOwnerOnlyFile = OwnerOnlyFile.Create;
         _log = log;
         AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
+        _unhandledExceptionAttached = true;
         log.Info("app", "Starting Cue");
 
         var services = new ServiceCollection().AddCue(log).AddCueUpdates(e.Args);
@@ -97,7 +106,32 @@ public partial class App : Application, IDisposable
             return;
         }
         _disposed = true;
+        _shuttingDown = true;
         _log?.Info("app", "Terminating Cue");
+        if (_unhandledExceptionAttached)
+        {
+            AppDomain.CurrentDomain.UnhandledException -= OnUnhandledException;
+            _unhandledExceptionAttached = false;
+        }
+        if (_orchestrator is not null && _orchestratorChanged is not null)
+        {
+            _orchestrator.PropertyChanged -= _orchestratorChanged;
+            _orchestratorChanged = null;
+        }
+        if (_auth is not null && _authChanged is not null)
+        {
+            _auth.Changed -= _authChanged;
+            _authChanged = null;
+        }
+        if (_windows is not null && _windowsChanged is not null)
+        {
+            _windows.Changed -= _windowsChanged;
+            _windowsChanged = null;
+        }
+        if (_hud is not null && _controller is not null)
+        {
+            _hud.VisibilityChanged -= _controller.SyncAutoEndBanner;
+        }
         _hotkeys?.Dispose();
         _controller?.Dispose();
         _hud?.Dispose();
@@ -139,6 +173,11 @@ public partial class App : Application, IDisposable
         var windows = services.GetRequiredService<WindowsSettingsStore>();
         var orchestrator = services.GetRequiredService<CallOrchestrator>();
         var auth = services.GetRequiredService<ClaudeAuthState>();
+        var notifier = services.GetRequiredService<INotifier>();
+        var updates = services.GetRequiredService<UpdateViewModel>();
+        _orchestrator = orchestrator;
+        _auth = auth;
+        _windows = windows;
         _tray = services.GetRequiredService<TrayIcon>();
         _controller = services.GetRequiredService<CallController>();
         _settingsModel = services.GetRequiredService<SettingsViewModel>();
@@ -159,12 +198,20 @@ public partial class App : Application, IDisposable
             OpenSettings: () => ShowSettings(readiness: false),
             CheckForUpdates: () =>
             {
-                ShowSettings(readiness: false);
-                services.GetRequiredService<UpdateViewModel>().CheckNowCommand.Execute(null);
+                if (_disposed)
+                {
+                    return;
+                }
+                ShowSettings(readiness: false, selectGeneral: true);
+                updates.CheckNowCommand.Execute(null);
             },
-            AvailableUpdate: () => services.GetRequiredService<UpdateViewModel>().AvailableTitle,
+            AvailableUpdate: () => _disposed ? null : updates.AvailableTitle,
             About: () => new AboutWindow().Show(),
-            Quit: () => Shutdown(0))
+            Quit: () =>
+            {
+                _shuttingDown = true;
+                Shutdown(0);
+            })
         {
 #if DEBUG
             InjectDemoCards = () =>
@@ -177,35 +224,62 @@ public partial class App : Application, IDisposable
 
         _hotkeys = new HotkeyWindow(OnHotkey);
         ApplyHotkeys(windows);
-        windows.Changed += () => ApplyHotkeys(windows);
+        _windowsChanged = () => ApplyHotkeys(windows);
+        windows.Changed += _windowsChanged;
 
-        orchestrator.PropertyChanged += (_, change) => OnOrchestratorChanged(orchestrator, auth, change);
-        auth.Changed += () => Dispatcher.BeginInvoke(() =>
+        _orchestratorChanged = (_, change) => OnOrchestratorChanged(orchestrator, auth, change);
+        orchestrator.PropertyChanged += _orchestratorChanged;
+        _authChanged = () => Dispatcher.BeginInvoke(() =>
         {
+            if (_disposed)
+            {
+                return;
+            }
             UpdateTray(orchestrator, auth);
             if (auth.Failed)
             {
-                services.GetRequiredService<INotifier>().Show("Cue", ClaudeAuthState.Hint);
+                notifier.Show("Cue", ClaudeAuthState.Hint);
             }
         });
+        auth.Changed += _authChanged;
 
         _hud.Start();
         _controller.Start();
         // Upstream opens the HUD at launch.
         ShowHud();
-        _instance?.Listen(() => Dispatcher.BeginInvoke(ShowHud));
+        _instance?.Listen(() => Dispatcher.BeginInvoke(() =>
+        {
+            if (!_disposed)
+            {
+                ShowHud();
+            }
+        }));
         _ = LoadSpeechAsync(services.GetRequiredService<SherpaTranscriptionEngine>(), log);
         // Upstream checks only when running as the packaged app.
         if (VelopackUpdateInstaller.IsInstalled)
         {
-            _ = services.GetRequiredService<UpdateViewModel>().CheckInBackgroundAsync(
-                () => settings.Settings.AutoCheckForUpdates,
-                title => services.GetRequiredService<INotifier>().Show("Cue", title, () => ShowSettings(readiness: false)));
+            _ = updates.CheckInBackgroundAsync(
+                () => !_disposed && settings.Settings.AutoCheckForUpdates,
+                title =>
+                {
+                    if (!_disposed)
+                    {
+                        notifier.Show("Cue", title, () => ShowSettings(readiness: false, selectGeneral: true));
+                    }
+                });
         }
 
         if (!windows.Current.FirstRunCompleted)
         {
-            Dispatcher.BeginInvoke(() => ShowSettings(readiness: true), DispatcherPriority.ApplicationIdle);
+            Dispatcher.BeginInvoke(
+                () =>
+                {
+                    if (!_disposed)
+                    {
+                        ShowSettings(readiness: true);
+                    }
+                },
+                DispatcherPriority.ApplicationIdle);
         }
     }
 
@@ -290,21 +364,41 @@ public partial class App : Application, IDisposable
 
     private void OnOrchestratorChanged(CallOrchestrator orchestrator, ClaudeAuthState auth, PropertyChangedEventArgs change)
     {
+        if (_disposed)
+        {
+            return;
+        }
         if (change.PropertyName is nameof(CallOrchestrator.State) or nameof(CallOrchestrator.PendingAutoEnd))
         {
             UpdateTray(orchestrator, auth);
         }
     }
 
-    private void UpdateTray(CallOrchestrator orchestrator, ClaudeAuthState auth) =>
+    private void UpdateTray(CallOrchestrator orchestrator, ClaudeAuthState auth)
+    {
+        if (_disposed)
+        {
+            return;
+        }
         _tray?.SetStatus(
             orchestrator.State == CallSessionState.Idle ? "Cue" : $"Cue: {orchestrator.State}",
             TrayIconImage.StateFor(orchestrator.State, orchestrator.PendingAutoEnd is not null, auth.Failed));
+    }
 
-    private void ShowHud() => _hud?.Show();
-
-    private void ShowSettings(bool readiness)
+    private void ShowHud()
     {
+        if (!_disposed)
+        {
+            _hud?.Show();
+        }
+    }
+
+    private void ShowSettings(bool readiness, bool selectGeneral = false)
+    {
+        if (_disposed || _shuttingDown)
+        {
+            return;
+        }
         if (_settingsWindow is null)
         {
             _settingsWindow = new SettingsWindow(_settingsModel!);
@@ -312,12 +406,19 @@ public partial class App : Application, IDisposable
             {
                 _settingsWindow = null;
                 // A model or CLI may have been set up there.
-                _hud?.RefreshSetup();
+                if (!_disposed && !_shuttingDown && !Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
+                {
+                    _hud?.RefreshSetup();
+                }
             };
         }
         if (readiness)
         {
             _settingsWindow.ShowReadiness();
+        }
+        else if (selectGeneral)
+        {
+            _settingsWindow.ShowGeneral();
         }
         _settingsWindow.Show();
         _settingsWindow.WindowState = WindowState.Normal;

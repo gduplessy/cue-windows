@@ -1191,4 +1191,12 @@ public class CallEndDetectionTests
         _ = rmsCancelSM.Evaluate(At(262), rmsActiveSnap);
         Assert.Equal(Cancel, rmsCancelSM.Evaluate(At(263), rmsActiveSnap));
     }
+
+    [Fact(DisplayName = "CallEndReason.SystemSleep uses Windows PC wording")]
+    public void SystemSleepUsesPcWording()
+    {
+        var reason = new CallEndReason.SystemSleep();
+        Assert.Equal("AUTO-SAVED \u00B7 PC slept", reason.BadgeLabel);
+        Assert.Equal("PC went to sleep", reason.CountdownTitle);
+    }
 }

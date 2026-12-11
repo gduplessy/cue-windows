@@ -469,7 +469,8 @@ public sealed partial record CardLink
     [GeneratedRegex(@"https?://[^\s\)\]>,""']+", RegexOptions.CultureInvariant)]
     private static partial Regex UrlRegex();
 
-    [GeneratedRegex(@"(?:^|[\s(])((?:/Users/|~/)[A-Za-z0-9._/\-~]+)", RegexOptions.CultureInvariant)]
+    // Windows: also matches drive-letter paths; every match is validated by ResolveSafeURL.
+    [GeneratedRegex(@"(?:^|[\s(])((?:(?:/Users/|~/)|[A-Za-z]:[\\/])[A-Za-z0-9._/\\\-~]+)", RegexOptions.CultureInvariant)]
     private static partial Regex PathRegex();
 }
 

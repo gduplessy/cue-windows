@@ -16,7 +16,6 @@ internal sealed record HudCardState(
     CallDossier? Dossier,
     bool IsExpanded,
     bool ShowAllRows,
-    string TimeLabel,
     bool JustUpdated);
 
 internal sealed record HudCardCommands(
@@ -30,7 +29,14 @@ internal sealed record HudCardCommands(
 
 internal static class HudTipCardView
 {
-    public static FrameworkElement Create(HudCardState state, HudCardCommands commands)
+    public static FrameworkElement Create(HudCardState state, string timeLabel, HudCardCommands commands) =>
+        Create(state, timeLabel, commands, out _);
+
+    public static FrameworkElement Create(
+        HudCardState state,
+        string timeLabel,
+        HudCardCommands commands,
+        out TextBlock timeBlock)
     {
         var card = state.Card;
         var isDossier = card.Kind == TipKind.Dossier;
@@ -39,7 +45,7 @@ internal static class HudTipCardView
 
         var column = HudUi.Column(
             7,
-            Header(state, commands, accent, expandable),
+            Header(state, timeLabel, commands, accent, expandable, out timeBlock),
             HudUi.Text(card.Title, 13, weight: FontWeights.SemiBold),
             isDossier ? Attendees(state.Dossier, accent) : null,
             card.Visual is { } visual
@@ -84,7 +90,13 @@ internal static class HudTipCardView
         return box;
     }
 
-    private static DockPanel Header(HudCardState state, HudCardCommands commands, Color accent, bool expandable)
+    private static DockPanel Header(
+        HudCardState state,
+        string timeLabel,
+        HudCardCommands commands,
+        Color accent,
+        bool expandable,
+        out TextBlock timeBlock)
     {
         var card = state.Card;
         var isDossier = card.Kind == TipKind.Dossier;
@@ -112,8 +124,9 @@ internal static class HudTipCardView
         }
 
         var noun = isDossier ? "brief" : "card";
+        timeBlock = HudUi.Text(timeLabel, 9.5, HudTheme.Secondary, wrap: false);
         return HudUi.Spread(
-            HudUi.Row(6, kind, status, HudUi.Text(state.TimeLabel, 9.5, HudTheme.Secondary, wrap: false)),
+            HudUi.Row(6, kind, status, timeBlock),
             null,
             expandable
                 ? HudUi.IconButton(

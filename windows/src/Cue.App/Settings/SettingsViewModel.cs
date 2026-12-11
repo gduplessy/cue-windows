@@ -6,11 +6,14 @@ using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Security;
+using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Cue.App.Readiness;
 using Cue.App.Services;
 using Cue.App.Updates;
+using Cue.Core.Accounts;
+using Cue.Core.Agents;
 using Cue.Core.Agents.Orchestrator;
 using Cue.Core.Logging;
 using Cue.Core.Memory;
@@ -36,7 +39,17 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private readonly CueLogger _log;
     private readonly WindowsSettings _launchSettings;
     private readonly CancellationTokenSource _downloads = new();
+    private readonly Dictionary<string, Func<AppSettings, AppSettings>> _pendingEdits = new(StringComparer.Ordinal);
+    private readonly DispatcherTimer _saveTimer;
+    private AppSettings? _pendingSettings;
+    private CancellationTokenSource? _readinessCts;
     private int _readinessGeneration;
+    private bool _hasProbedCli;
+    private string _probedClaudePath = "";
+    private string _probedCodexPath = "";
+    private bool _startWithWindows;
+    private bool _suppressStoreRefresh;
+    private bool _disposed;
     private IReadOnlyList<HotkeyStatus> _hotkeyStatuses = [];
 
     public SettingsViewModel(
@@ -63,12 +76,15 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _engine = engine;
         _log = log;
         _launchSettings = windows.Current;
+        _startWithWindows = ReadStartWithWindows();
+        _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        _saveTimer.Tick += (_, _) => FlushPendingEdits();
         _store.PropertyChanged += OnStoreChanged;
         _windows.Changed += RefreshAll;
         _orchestrator.PropertyChanged += OnOrchestratorChanged;
     }
 
-    private AppSettings S => _store.Settings;
+    private AppSettings S => _pendingSettings ?? _store.Settings;
 
     private WindowsSettings W => _windows.Current;
 
@@ -79,7 +95,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         get => (int)S.BackendChoice;
         set
         {
-            Update(s => s with { BackendChoice = (AgentBackendChoice)value });
+            Update(s => s with { BackendChoice = (AgentBackendChoice)value }, nameof(BackendIndex));
             _ = RefreshReadinessAsync();
         }
     }
@@ -94,7 +110,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         set
         {
             _windows.Update(w => w with { AgentMcpServers = value });
-            _ = RefreshReadinessAsync();
+            RefreshLocalReadiness();
         }
     }
 
@@ -104,7 +120,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         set
         {
             _windows.Update(w => w with { AgentAllowShell = value });
-            _ = RefreshReadinessAsync();
+            RefreshLocalReadiness();
         }
     }
 
@@ -114,19 +130,19 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         if (!folders.Contains(folder, StringComparer.OrdinalIgnoreCase))
         {
             AgentFolders = string.Join(Environment.NewLine, folders.Append(folder));
-            _ = RefreshReadinessAsync();
+            RefreshLocalReadiness();
         }
     }
 
     // MARK: - During calls
 
-    public bool AutoDetectCalls { get => S.AutoDetectCalls; set => Update(s => s with { AutoDetectCalls = value }); }
+    public bool AutoDetectCalls { get => S.AutoDetectCalls; set => Update(s => s with { AutoDetectCalls = value }, nameof(AutoDetectCalls)); }
 
-    public bool AutoEndCalls { get => S.AutoEndCalls; set => Update(s => s with { AutoEndCalls = value }); }
+    public bool AutoEndCalls { get => S.AutoEndCalls; set => Update(s => s with { AutoEndCalls = value }, nameof(AutoEndCalls)); }
 
-    public bool StealthModeEnabled { get => S.StealthModeEnabled; set => Update(s => s with { StealthModeEnabled = value }); }
+    public bool StealthModeEnabled { get => S.StealthModeEnabled; set => Update(s => s with { StealthModeEnabled = value }, nameof(StealthModeEnabled)); }
 
-    public bool AllowWebSearch { get => S.AllowWebSearch; set => Update(s => s with { AllowWebSearch = value }); }
+    public bool AllowWebSearch { get => S.AllowWebSearch; set => Update(s => s with { AllowWebSearch = value }, nameof(AllowWebSearch)); }
 
     // MARK: - Account and calendar
 
@@ -137,22 +153,30 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         get => S.UseAppleCalendar;
         set
         {
-            Update(s => s with { UseAppleCalendar = value });
+            Update(s => s with { UseAppleCalendar = value }, nameof(UseCalendar));
             if (value)
             {
                 Account.OnCalendarContextEnabled();
             }
-            _ = RefreshReadinessAsync();
+            RefreshLocalReadiness();
         }
     }
 
     // MARK: - Notes and identity
 
-    public string UserDisplayName { get => S.UserDisplayName; set => Update(s => s with { UserDisplayName = value }); }
+    public string UserDisplayName
+    {
+        get => S.UserDisplayName;
+        set => UpdateDebounced(nameof(UserDisplayName), s => s with { UserDisplayName = value }, nameof(UserDisplayName));
+    }
 
-    public string UserContext { get => S.UserContext; set => Update(s => s with { UserContext = value }); }
+    public string UserContext
+    {
+        get => S.UserContext;
+        set => UpdateDebounced(nameof(UserContext), s => s with { UserContext = value }, nameof(UserContext));
+    }
 
-    public string ExportDirectory { get => S.ExportDirectory; set => Update(s => s with { ExportDirectory = value }); }
+    public string ExportDirectory { get => S.ExportDirectory; set => Update(s => s with { ExportDirectory = value }, nameof(ExportDirectory)); }
 
     // MARK: - Memory
 
@@ -161,7 +185,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         get => S.MemoryEnabled;
         set
         {
-            Update(s => s with { MemoryEnabled = value });
+            Update(s => s with { MemoryEnabled = value }, nameof(MemoryEnabled));
             if (value)
             {
                 _ = RefreshMemoryStatsAsync();
@@ -169,14 +193,14 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
-    public bool AutoUpdateMemory { get => S.AutoUpdateMemory; set => Update(s => s with { AutoUpdateMemory = value }); }
+    public bool AutoUpdateMemory { get => S.AutoUpdateMemory; set => Update(s => s with { AutoUpdateMemory = value }, nameof(AutoUpdateMemory)); }
 
     public string MemoryDirectory
     {
         get => S.MemoryDirectory;
         set
         {
-            Update(s => s with { MemoryDirectory = value });
+            Update(s => s with { MemoryDirectory = value }, nameof(MemoryDirectory));
             MemoryMessage = "";
             _ = RefreshMemoryStatsAsync();
         }
@@ -190,7 +214,15 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     // MARK: - Vocabulary
 
-    public string CustomVocabulary { get => S.CustomVocabulary; set => Update(s => s with { CustomVocabulary = value }); }
+    public string CustomVocabulary
+    {
+        get => S.CustomVocabulary;
+        set => UpdateDebounced(
+            nameof(CustomVocabulary),
+            s => s with { CustomVocabulary = value },
+            nameof(CustomVocabulary),
+            nameof(VocabularyCount));
+    }
 
     public string VocabularyCount
     {
@@ -203,37 +235,98 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     // MARK: - Advanced
 
-    public string WorkingDirectory { get => S.WorkingDirectory; set => Update(s => s with { WorkingDirectory = value }); }
+    public string WorkingDirectory { get => S.WorkingDirectory; set => Update(s => s with { WorkingDirectory = value }, nameof(WorkingDirectory)); }
 
-    public bool LogLLMPrompts { get => S.LogLLMPrompts; set => Update(s => s with { LogLLMPrompts = value }); }
+    public bool LogLLMPrompts { get => S.LogLLMPrompts; set => Update(s => s with { LogLLMPrompts = value }, nameof(LogLLMPrompts)); }
 
-    public string ClaudeFastModel { get => S.ClaudeFastModel; set => Update(s => s with { ClaudeFastModel = value }); }
+    public string ClaudeFastModel
+    {
+        get => S.ClaudeFastModel;
+        set => UpdateDebounced(nameof(ClaudeFastModel), s => s with { ClaudeFastModel = value }, nameof(ClaudeFastModel));
+    }
 
-    public string ClaudeDeepModel { get => S.ClaudeDeepModel; set => Update(s => s with { ClaudeDeepModel = value }); }
+    public string ClaudeDeepModel
+    {
+        get => S.ClaudeDeepModel;
+        set => UpdateDebounced(nameof(ClaudeDeepModel), s => s with { ClaudeDeepModel = value }, nameof(ClaudeDeepModel));
+    }
 
-    public string CodexModel { get => S.CodexModel; set => Update(s => s with { CodexModel = value }); }
+    public string CodexModel
+    {
+        get => S.CodexModel;
+        set => UpdateDebounced(nameof(CodexModel), s => s with { CodexModel = value }, nameof(CodexModel));
+    }
 
-    public double CoachIntervalSeconds { get => S.CoachIntervalSeconds; set => Update(s => s with { CoachIntervalSeconds = value }); }
+    public double CoachIntervalSeconds
+    {
+        get => S.CoachIntervalSeconds;
+        set => UpdateDebounced(nameof(CoachIntervalSeconds), s => s with { CoachIntervalSeconds = value }, nameof(CoachIntervalSeconds));
+    }
 
-    public double PreemptIntervalSeconds { get => S.PreemptIntervalSeconds; set => Update(s => s with { PreemptIntervalSeconds = value }); }
+    public double PreemptIntervalSeconds
+    {
+        get => S.PreemptIntervalSeconds;
+        set => UpdateDebounced(nameof(PreemptIntervalSeconds), s => s with { PreemptIntervalSeconds = value }, nameof(PreemptIntervalSeconds));
+    }
 
-    public int MaxConcurrentWorkers { get => S.MaxConcurrentWorkers; set => Update(s => s with { MaxConcurrentWorkers = value }); }
+    public int MaxConcurrentWorkers
+    {
+        get => S.MaxConcurrentWorkers;
+        set => UpdateDebounced(nameof(MaxConcurrentWorkers), s => s with { MaxConcurrentWorkers = value }, nameof(MaxConcurrentWorkers));
+    }
 
     public int MemoryCompactionIntervalCalls
     {
         get => S.MemoryCompactionIntervalCalls;
-        set => Update(s => s with { MemoryCompactionIntervalCalls = value });
+        set => UpdateDebounced(
+            nameof(MemoryCompactionIntervalCalls),
+            s => s with { MemoryCompactionIntervalCalls = value },
+            nameof(MemoryCompactionIntervalCalls));
     }
 
-    public string ClaudeCLIPath { get => S.ClaudeCLIPath; set => Update(s => s with { ClaudeCLIPath = value }); }
+    public string ClaudeCLIPath
+    {
+        get => S.ClaudeCLIPath;
+        set
+        {
+            if (S.ClaudeCLIPath == value)
+            {
+                return;
+            }
+            Update(s => s with { ClaudeCLIPath = value }, nameof(ClaudeCLIPath));
+            _hasProbedCli = false;
+            _ = RefreshReadinessAsync();
+        }
+    }
 
-    public string CodexCLIPath { get => S.CodexCLIPath; set => Update(s => s with { CodexCLIPath = value }); }
+    public string CodexCLIPath
+    {
+        get => S.CodexCLIPath;
+        set
+        {
+            if (S.CodexCLIPath == value)
+            {
+                return;
+            }
+            Update(s => s with { CodexCLIPath = value }, nameof(CodexCLIPath));
+            _hasProbedCli = false;
+            _ = RefreshReadinessAsync();
+        }
+    }
 
     // MARK: - Prompts
 
-    public string ResearchInstructions { get => S.ResearchInstructions; set => Update(s => s with { ResearchInstructions = value }); }
+    public string ResearchInstructions
+    {
+        get => S.ResearchInstructions;
+        set => UpdateDebounced(nameof(ResearchInstructions), s => s with { ResearchInstructions = value }, nameof(ResearchInstructions));
+    }
 
-    public string PostCallSyncPrompt { get => S.PostCallSyncPrompt; set => Update(s => s with { PostCallSyncPrompt = value }); }
+    public string PostCallSyncPrompt
+    {
+        get => S.PostCallSyncPrompt;
+        set => UpdateDebounced(nameof(PostCallSyncPrompt), s => s with { PostCallSyncPrompt = value }, nameof(PostCallSyncPrompt));
+    }
 
     // MARK: - Updates
 
@@ -241,24 +334,47 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     public UpdateViewModel Updates { get; }
 
-    public bool AutoCheckForUpdates { get => S.AutoCheckForUpdates; set => Update(s => s with { AutoCheckForUpdates = value }); }
+    public bool AutoCheckForUpdates { get => S.AutoCheckForUpdates; set => Update(s => s with { AutoCheckForUpdates = value }, nameof(AutoCheckForUpdates)); }
 
     // MARK: - Windows
 
     public bool StartWithWindows
     {
-        get
-        {
-            try
-            {
-                return _startup.IsEnabled;
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException)
-            {
-                return false;
-            }
-        }
+        get => _startWithWindows;
         set => SetStartWithWindows(value);
+    }
+
+    public void RefreshStartWithWindows()
+    {
+        var enabled = ReadStartWithWindows();
+        if (enabled != _startWithWindows)
+        {
+            _startWithWindows = enabled;
+            OnPropertyChanged(nameof(StartWithWindows));
+        }
+    }
+
+    /// <summary>Writes any debounced text or slider edits to disk immediately (e.g. when Settings closes).</summary>
+    public void FlushPendingEdits()
+    {
+        _saveTimer.Stop();
+        if (_pendingEdits.Count == 0)
+        {
+            _pendingSettings = null;
+            return;
+        }
+        var merged = ApplyPendingEdits(_store.Settings);
+        _pendingEdits.Clear();
+        _pendingSettings = null;
+        _suppressStoreRefresh = true;
+        try
+        {
+            _store.Settings = merged;
+        }
+        finally
+        {
+            _suppressStoreRefresh = false;
+        }
     }
 
     public bool ShowFirstRunPrompt => !W.FirstRunCompleted;
@@ -285,7 +401,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         set
         {
             _windows.Update(w => w with { TranscriptionMode = value ? TranscriptionMode.HighAccuracy : TranscriptionMode.Default });
-            _ = RefreshReadinessAsync();
+            RefreshLocalReadiness();
         }
     }
 
@@ -335,20 +451,39 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task RefreshReadinessAsync()
     {
+        if (_disposed)
+        {
+            return;
+        }
         var generation = ++_readinessGeneration;
+        var previous = _readinessCts;
+        var current = CancellationTokenSource.CreateLinkedTokenSource(_downloads.Token);
+        _readinessCts = current;
+        var token = current.Token;
+        if (previous is not null)
+        {
+            previous.Cancel();
+            previous.Dispose();
+        }
         IsCheckingReadiness = true;
         try
         {
-            var rows = await _readiness.EvaluateAsync(S, W.TranscriptionMode, _downloads.Token);
-            if (generation != _readinessGeneration)
+            var settings = S;
+            var mode = W.TranscriptionMode;
+            var rows = await _readiness.EvaluateAsync(settings, mode, token);
+            if (_disposed || generation != _readinessGeneration || token.IsCancellationRequested)
             {
                 return;
             }
+            _hasProbedCli = true;
+            _probedClaudePath = settings.ClaudeCLIPath;
+            _probedCodexPath = settings.CodexCLIPath;
             Readiness.Clear();
             foreach (var row in rows)
             {
                 Readiness.Add(row);
             }
+            ApplyLocalReadinessRows();
         }
         catch (OperationCanceledException)
         {
@@ -361,7 +496,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         }
         finally
         {
-            if (generation == _readinessGeneration)
+            if (!_disposed && generation == _readinessGeneration)
             {
                 IsCheckingReadiness = false;
             }
@@ -405,10 +540,18 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     // MARK: - Commands
 
     [RelayCommand]
-    private void ResetAdvanced() => _store.ResetAdvancedToDefaults();
+    private void ResetAdvanced()
+    {
+        FlushPendingEdits();
+        _store.ResetAdvancedToDefaults();
+    }
 
     [RelayCommand]
-    private void ResetPrompts() => _store.ResetPromptsToDefaults();
+    private void ResetPrompts()
+    {
+        FlushPendingEdits();
+        _store.ResetPromptsToDefaults();
+    }
 
     [RelayCommand]
     private void AnswerFirstRun(string? startWithWindows)
@@ -509,14 +652,26 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         return parts.Count == 0 ? "Memory is already clean" : string.Join(", ", parts);
     }
 
-    private void OnAccountChanged() => _ = RefreshReadinessAsync();
+    private void OnAccountChanged() => RefreshLocalReadiness();
 
     public void Dispose()
     {
+        if (_disposed)
+        {
+            return;
+        }
+        FlushPendingEdits();
+        _disposed = true;
         Account.Changed -= OnAccountChanged;
         _store.PropertyChanged -= OnStoreChanged;
         _windows.Changed -= RefreshAll;
         _orchestrator.PropertyChanged -= OnOrchestratorChanged;
+        if (_readinessCts is { } readinessCts)
+        {
+            _readinessCts = null;
+            readinessCts.Cancel();
+            readinessCts.Dispose();
+        }
         _downloads.Cancel();
         _downloads.Dispose();
     }
@@ -533,38 +688,210 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         IsDownloading = true;
         try
         {
-            foreach (var id in modelIds)
+            try
             {
-                DownloadMessage = $"Downloading {id}…";
-                DownloadPercent = 0;
-                var progress = new Progress<ModelDownloadProgress>(p => DownloadPercent = p.Percent);
-                var download = _models.DownloadAsync(id, progress, _downloads.Token);
-                _ = RefreshReadinessAsync();
-                await download;
+                foreach (var id in modelIds)
+                {
+                    DownloadMessage = $"Downloading {id}…";
+                    DownloadPercent = 0;
+                    var progress = new Progress<ModelDownloadProgress>(p => DownloadPercent = p.Percent);
+                    var download = _models.DownloadAsync(id, progress, _downloads.Token);
+                    RefreshLocalReadiness();
+                    await download;
+                }
             }
-            DownloadMessage = "Loading the speech model…";
-            await _engine.LoadAsync(_downloads.Token);
-            DownloadMessage = "Speech model ready.";
-        }
-        catch (OperationCanceledException)
-        {
-            DownloadMessage = "Download cancelled.";
-        }
-        catch (ModelIntegrityException error)
-        {
-            DownloadMessage = $"The download failed verification and was removed. Try again. {error.Message}";
-        }
-#pragma warning disable CA1031 // Network, disk and load failures are shown beside the Download button.
-        catch (Exception error)
+            catch (OperationCanceledException)
+            {
+                DownloadMessage = "Download cancelled.";
+                return;
+            }
+            catch (ModelIntegrityException error)
+            {
+                DownloadMessage = $"The download failed verification and was removed. Try again. {error.Message}";
+                return;
+            }
+#pragma warning disable CA1031 // Network and disk failures are shown beside the Download button.
+            catch (Exception error)
 #pragma warning restore CA1031
-        {
-            _log.Warn("speech", $"Model download failed: {error.Message}");
-            DownloadMessage = $"Download failed; it resumes on the next try. {error.Message}";
+            {
+                _log.Warn("speech", $"Model download failed: {error.Message}");
+                DownloadMessage = $"Download failed; it resumes on the next try. {error.Message}";
+                return;
+            }
+
+            if (RestartNeeded)
+            {
+                DownloadMessage = "Downloaded. Restart Cue to use the new transcription settings.";
+                return;
+            }
+
+            if (_models.GetStatus(ModelManifest.ZipformerId).State != ModelState.Ready)
+            {
+                DownloadMessage = "Downloaded. Download the default speech model to enable live transcription.";
+                return;
+            }
+
+            try
+            {
+                DownloadMessage = "Loading the speech model…";
+                await _engine.LoadAsync(_downloads.Token);
+                DownloadMessage = "Speech model ready.";
+            }
+            catch (OperationCanceledException)
+            {
+                DownloadMessage = "Download cancelled.";
+            }
+#pragma warning disable CA1031 // Load failures are shown beside the Download button without blaming the download.
+            catch (Exception error)
+#pragma warning restore CA1031
+            {
+                _log.Warn("speech", $"Speech model failed to load: {error.Message}");
+                DownloadMessage = $"Downloaded, but the speech model could not be loaded. {error.Message}";
+            }
         }
         finally
         {
             IsDownloading = false;
-            await RefreshReadinessAsync();
+            RefreshLocalReadiness();
+        }
+    }
+
+    private void RefreshLocalReadiness()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+        if (_hasProbedCli && _probedClaudePath == S.ClaudeCLIPath && _probedCodexPath == S.CodexCLIPath)
+        {
+            ApplyLocalReadinessRows();
+            return;
+        }
+        if (Readiness.Count > 0)
+        {
+            _ = RefreshReadinessAsync();
+        }
+    }
+
+    private void ApplyLocalReadinessRows()
+    {
+        if (Readiness.Count == 0)
+        {
+            return;
+        }
+        var highAccuracy = W.TranscriptionMode == TranscriptionMode.HighAccuracy;
+        ReplaceRow(BuildSpeechRow(ReadinessService.SpeechRow, "Speech model", [ModelManifest.ZipformerId], required: true, ReadinessFix.DownloadDefaultModel));
+        ReplaceRow(BuildSpeechRow(
+            ReadinessService.HighAccuracyRow,
+            "High-accuracy speech model",
+            [ModelManifest.ParakeetId, ModelManifest.SileroVadId],
+            highAccuracy,
+            ReadinessFix.DownloadHighAccuracyModel));
+        ReplaceRow(BuildCalendarRow());
+        ReplaceRow(BuildToolAccessRow());
+    }
+
+    private void ReplaceRow(ReadinessRow updated)
+    {
+        for (var i = 0; i < Readiness.Count; i++)
+        {
+            if (Readiness[i].Id == updated.Id)
+            {
+                if (!Readiness[i].Equals(updated))
+                {
+                    Readiness[i] = updated;
+                }
+                return;
+            }
+        }
+    }
+
+    private ReadinessRow BuildSpeechRow(string id, string title, string[] modelIds, bool required, ReadinessFix download)
+    {
+        var statuses = modelIds.Select(_models.GetStatus).ToArray();
+        if (statuses.All(s => s.State == ModelState.Ready))
+        {
+            return new ReadinessRow(id, title, ReadinessStatus.Ready, "Installed", "Runs on this PC.");
+        }
+
+        var missing = required ? ReadinessStatus.NeedsAttention : ReadinessStatus.Optional;
+        if (statuses.Any(s => s.State == ModelState.Downloading))
+        {
+            return new ReadinessRow(id, title, missing, "Downloading", "The download resumes if it is interrupted.");
+        }
+        var summary = statuses.Any(s => s.State == ModelState.Corrupt) ? "Damaged" : "Not downloaded";
+        var hint = required ? "Download to enable live transcription." : "Optional download for higher accuracy.";
+        return new ReadinessRow(id, title, missing, summary, hint, download);
+    }
+
+    private ReadinessRow BuildCalendarRow()
+    {
+        var enabled = S.UseAppleCalendar;
+        var setup = Account.Setup;
+        static ReadinessRow Row(ReadinessStatus status, string summary, string hint, ReadinessFix fix = ReadinessFix.None) =>
+            new(ReadinessService.CalendarRow, "Calendar and account", status, summary, hint, fix);
+
+        if (!enabled)
+        {
+            return Row(ReadinessStatus.Optional, "Turned off", "Turn on Calendar context under General to name calls and brief you on attendees.");
+        }
+        if (setup.HasCalendarAccess)
+        {
+            return Row(ReadinessStatus.Ready, "Google Calendar connected", "Meetings and attendees are read for pre-call briefs.");
+        }
+        if (setup.State == AccountState.NeedsReconnect)
+        {
+            return Row(
+                ReadinessStatus.NeedsAttention, "Reconnect Google",
+                setup.HasFeed
+                    ? "Access was revoked or expired. The calendar address is used meanwhile."
+                    : "Access was revoked or expired. Calls work without calendar context.",
+                setup.SignInConfigured ? ReadinessFix.ReconnectGoogle : ReadinessFix.None);
+        }
+        if (setup.HasFeed)
+        {
+            return Row(ReadinessStatus.Ready, "Calendar address", "Events are read from your calendar address.");
+        }
+        if (setup.State == AccountState.SignedIn)
+        {
+            return Row(ReadinessStatus.Optional, "Calendar not allowed", "Allow read-only access to your events.", ReadinessFix.ConnectCalendar);
+        }
+        return setup.SignInConfigured
+            ? Row(ReadinessStatus.Optional, "Not signed in", "Optional: names the call and briefs you on attendees.", ReadinessFix.SignInGoogle)
+            : Row(ReadinessStatus.Optional, "Not set up", "Google sign-in is not set up in this build. A calendar address works without it.");
+    }
+
+    private ReadinessRow BuildToolAccessRow()
+    {
+        const string Title = "Agent tool access";
+        var policy = W.ToolAccess();
+        var servers = WindowsToolPolicy.ValidMcpServers(policy.McpServers);
+        var folders = WindowsToolPolicy.ValidFolders(policy.Folders).Count;
+        var folderText = folders == 1 ? "1 readable folder" : $"{folders} readable folders";
+        if (policy.AllowShell)
+        {
+            return new ReadinessRow(
+                ReadinessService.ToolAccessRow, Title, ReadinessStatus.Optional, "Shell commands allowed",
+                "Briefing and research can run commands without asking. Turn this off under General > Assistant unless you need it.");
+        }
+        return servers.Count > 0
+            ? new ReadinessRow(
+                ReadinessService.ToolAccessRow, Title, ReadinessStatus.Optional, $"MCP: {string.Join(", ", servers)}",
+                $"Every tool of these servers runs without asking. No shell; {folderText} (Claude).")
+            : new ReadinessRow(
+                ReadinessService.ToolAccessRow, Title, ReadinessStatus.Ready, "Restricted",
+                $"No shell or MCP servers; {folderText} (Claude). Change under General > Assistant.");
+    }
+
+    private bool ReadStartWithWindows()
+    {
+        try
+        {
+            return _startup.IsEnabled;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException)
+        {
+            return false;
         }
     }
 
@@ -578,17 +905,83 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         {
             _log.Warn("app", $"Could not change Start with Windows: {error.Message}");
         }
+        _startWithWindows = ReadStartWithWindows();
         OnPropertyChanged(nameof(StartWithWindows));
     }
 
     private string HotkeyText(HotkeyAction action) =>
         _hotkeyStatuses.FirstOrDefault(s => s.Action == action) is { } status ? DescribeHotkey(status) : "";
 
-    private void Update(Func<AppSettings, AppSettings> change) => _store.Settings = change(S);
+    private void Update(Func<AppSettings, AppSettings> change, string? propertyName = null)
+    {
+        FlushPendingEdits();
+        var current = _store.Settings;
+        var updated = change(current);
+        if (updated == current)
+        {
+            return;
+        }
+        if (propertyName is not null)
+        {
+            _suppressStoreRefresh = true;
+            try
+            {
+                _store.Settings = updated;
+            }
+            finally
+            {
+                _suppressStoreRefresh = false;
+            }
+            OnPropertyChanged(propertyName);
+        }
+        else
+        {
+            _store.Settings = updated;
+        }
+    }
+
+    private void UpdateDebounced(string key, Func<AppSettings, AppSettings> change, params string[] changedProperties)
+    {
+        var current = S;
+        var updated = change(current);
+        if (updated == current)
+        {
+            return;
+        }
+        _pendingEdits[key] = change;
+        _pendingSettings = updated;
+        _saveTimer.Stop();
+        _saveTimer.Start();
+        foreach (var property in changedProperties)
+        {
+            OnPropertyChanged(property);
+        }
+    }
+
+    private AppSettings ApplyPendingEdits(AppSettings baseline)
+    {
+        var result = baseline;
+        foreach (var edit in _pendingEdits.Values)
+        {
+            result = edit(result);
+        }
+        return result;
+    }
 
     private void RefreshAll() => OnPropertyChanged(string.Empty);
 
-    private void OnStoreChanged(object? sender, PropertyChangedEventArgs change) => RefreshAll();
+    private void OnStoreChanged(object? sender, PropertyChangedEventArgs change)
+    {
+        if (_suppressStoreRefresh)
+        {
+            return;
+        }
+        if (_pendingEdits.Count > 0)
+        {
+            _pendingSettings = ApplyPendingEdits(_store.Settings);
+        }
+        RefreshAll();
+    }
 
     private void OnOrchestratorChanged(object? sender, PropertyChangedEventArgs change)
     {

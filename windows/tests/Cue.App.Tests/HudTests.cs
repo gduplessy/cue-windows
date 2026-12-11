@@ -5,10 +5,14 @@ using System.Windows.Media.Imaging;
 using Cue.App.Banners;
 using Cue.App.Hud;
 using Cue.App.Readiness;
+using Cue.App.Settings;
+using Cue.Core.Accounts;
+using Cue.Core.Agents;
 using Cue.Core.Agents.Orchestrator;
 using Cue.Core.Audio;
 using Cue.Core.Models;
 using Cue.Platform.Windows.Windowing;
+using Cue.Speech.Models;
 
 namespace Cue.App.Tests;
 
@@ -142,7 +146,8 @@ public sealed class HudTests : IDisposable
             "Renewal", ["Alex Kim"], "Summary", [], [], ["Pricing"], [], DateTimeOffset.Now);
         var card = new TipCard(TipKind.Dossier, "Renewal call", ["Ends in May"]);
         var brief = HudTipCardView.Create(
-            new HudCardState(card, dossier, IsExpanded: true, ShowAllRows: false, "now", JustUpdated: false),
+            new HudCardState(card, dossier, IsExpanded: true, ShowAllRows: false, JustUpdated: false),
+            "now",
             new HudCardCommands(() => { }, () => { }, () => { }, () => { }, _ => { }, _ => { }, _ => { }));
         var report = new PostCallReport(
             "Weekly sync", DateTimeOffset.Now, DateTimeOffset.Now, "We agreed.", @"C:\notes\sync.md",
@@ -256,6 +261,152 @@ otes\sync.md");
         status.Report("banner", hidden);
         Assert.Equal(hidden, status.Current);
     }
+
+    [Fact]
+    public void ClearingAClosedBannerRemovesItsStealthWarning()
+    {
+        var hidden = new StealthResult(0x11, 0x11, 0x11, 0);
+        var failed = new StealthResult(0x11, 0x00, 0x00, 5);
+        var status = new StealthStatus();
+        var changes = 0;
+        status.Changed += () => changes++;
+
+        status.Report(StealthStatus.HudSurface, hidden);
+        status.Report("banner", failed);
+        Assert.Equal(failed, status.Current);
+
+        status.Clear("banner");
+        Assert.Equal(hidden, status.Current);
+        Assert.Equal(3, changes);
+
+        // Clearing an absent surface is a no-op.
+        status.Clear("banner");
+        Assert.Equal(3, changes);
+
+        status.Clear(StealthStatus.HudSurface);
+        Assert.Equal(StealthResult.Off, status.Current);
+    }
+
+    [Fact]
+    public void TranscriptDrawerUpdatesVolatileTextWithoutRebuildingFinalRows() => Sta.Run(() =>
+    {
+        var drawer = new HudTranscriptDrawerView();
+        TranscriptSegment[] segments =
+        [
+            new(AudioChannel.RemoteSystem, "Hello from remote", isFinal: true),
+            new(AudioChannel.LocalMic, "Hi there", isFinal: true),
+        ];
+
+        drawer.Update(segments, "typing...", "speaking...", "You");
+        Assert.Equal(2, drawer.FinalLines.Children.Count);
+        var firstRow = drawer.FinalLines.Children[0];
+        var secondRow = drawer.FinalLines.Children[1];
+        Assert.Contains("Remote: speaking...", Visuals.Text(drawer), StringComparison.Ordinal);
+        Assert.Contains("You: typing...", Visuals.Text(drawer), StringComparison.Ordinal);
+
+        drawer.Update(segments, "typing more...", "", "You");
+        Assert.Same(firstRow, drawer.FinalLines.Children[0]);
+        Assert.Same(secondRow, drawer.FinalLines.Children[1]);
+        Assert.DoesNotContain("Remote: speaking...", Visuals.Text(drawer), StringComparison.Ordinal);
+        Assert.Contains("You: typing more...", Visuals.Text(drawer), StringComparison.Ordinal);
+    });
+
+    [Fact]
+    public void HudViewUpdatesCardTimeLabelWithoutRebuildingTheCardVisual() => Sta.Run(() =>
+    {
+        var clock = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        var orchestrator = _sandbox.Orchestrator();
+        var view = new HudView(orchestrator, _sandbox.Settings, new HudActions(), now: () => clock);
+        try
+        {
+            orchestrator.UpsertTipCard(
+                null,
+                "topic",
+                new TipCard(TipKind.Answer, "Pricing", ["$10/seat"], updatedAt: clock, topicKey: "topic"));
+            Sta.Pump();
+
+            var originalCard = Assert.Single(view.CardsPanel.Children.Cast<UIElement>());
+            Assert.Contains("now", Visuals.Text(originalCard), StringComparison.Ordinal);
+
+            clock = clock.AddMinutes(3);
+            view.Render();
+
+            Assert.Same(originalCard, view.CardsPanel.Children[0]);
+            Assert.Contains("3m", Visuals.Text(originalCard), StringComparison.Ordinal);
+
+            // While hidden, Render skips updates until shown again.
+            view.SetVisible(false);
+            clock = clock.AddMinutes(5);
+            view.Render();
+            Assert.Contains("3m", Visuals.Text(originalCard), StringComparison.Ordinal);
+
+            view.SetVisible(true);
+            Assert.Same(originalCard, view.CardsPanel.Children[0]);
+            Assert.Contains("8m", Visuals.Text(originalCard), StringComparison.Ordinal);
+        }
+        finally
+        {
+            view.Detach();
+        }
+    });
+
+    [Fact]
+    public void CoordinatorRefreshMeetingTitleIgnoresStaleOutOfOrderResults() => Sta.Run(() =>
+    {
+        var orchestrator = _sandbox.Orchestrator();
+        using var detector = new CallDetector(new EmptyProcessInspector());
+        var notifier = new RecordingNotifier();
+        using var controller = new CallController(
+            _sandbox.Settings, orchestrator, detector, notifier, _sandbox.Log, SynchronizationContext.Current!);
+        controller.Start();
+
+        var settings = _sandbox.Settings.Settings;
+        settings.AutoDetectCalls = true;
+        _sandbox.Settings.Settings = settings;
+
+        detector.OnCallDetected!(new DetectedCall("Teams", "ms-teams.exe", 42, cameraActive: false, micActive: true));
+        Sta.Pump();
+        controller.StartLive();
+        Sta.Pump();
+
+        var windows = new WindowsSettingsStore(_sandbox.Root);
+        var cli = new StubCli();
+        var readiness = new ReadinessService(
+            new CliEnvironment(cli),
+            cli,
+            () => false,
+            _ => new ModelStatus(ModelState.Ready),
+            () => false,
+            () => new CalendarSetup(false, AccountState.SignedOut, false, false),
+            () => ToolAccessPolicy.Locked);
+        using var coordinator = new HudCoordinator(
+            orchestrator,
+            _sandbox.Settings,
+            windows,
+            controller,
+            readiness,
+            new StubRouteMonitor(),
+            new StealthContext(() => false, new StealthStatus()),
+            _sandbox.Log);
+
+        var first = new TaskCompletionSource<IReadOnlyList<string>>();
+        var second = new TaskCompletionSource<IReadOnlyList<string>>();
+        var call = 0;
+        coordinator.ReadWindowTitlesAsync = _ => ++call == 1 ? first.Task : second.Task;
+
+        var firstRefresh = coordinator.RefreshMeetingTitleAsync();
+        var secondRefresh = coordinator.RefreshMeetingTitleAsync();
+
+        second.SetResult(["Current Meeting"]);
+        Sta.Pump();
+        Assert.True(secondRefresh.IsCompletedSuccessfully);
+        Assert.Equal("Current Meeting", coordinator.MeetingTitle);
+
+        first.SetResult(["Stale Meeting"]);
+        Sta.Pump();
+        Assert.True(firstRefresh.IsCompletedSuccessfully);
+        Assert.Equal("Current Meeting", coordinator.MeetingTitle);
+    });
 
     [Fact]
     public void PositionsAreRememberedPerMonitorArrangement()
@@ -397,5 +548,37 @@ otes\sync.md");
         Directory.CreateDirectory(folder);
         using var file = File.Create(Path.Combine(folder, name + ".png"));
         encoder.Save(file);
+    }
+
+    private sealed class EmptyProcessInspector : IAudioProcessInspecting
+    {
+        public Task<AudioInspectionSnapshot> CaptureSnapshotAsync() =>
+            Task.FromResult(new AudioInspectionSnapshot([], false));
+    }
+
+    private sealed class StubRouteMonitor : IAudioOutputRouteMonitor
+    {
+        public AudioOutputRouteInfo Current { get; } = new("", "Speakers", AudioDeviceTransportType.BuiltIn, null, false);
+
+        public void Start(Action<AudioOutputRouteInfo>? onChange)
+        {
+        }
+
+        public void Stop()
+        {
+        }
+    }
+
+    private sealed class StubCli : ICliLocator, ICliProbe
+    {
+        public ResolvedCli? Resolve(string name, string overridePath = "") => null;
+
+        public Task<CliProbeResult> ProbeClaudeAsync(ResolvedCli claude, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new CliProbeResult(true, "1.0.0", "ok"));
+
+        public Task<CliProbeResult> ProbeCodexAsync(ResolvedCli codex, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new CliProbeResult(true, "1.0.0", "ok"));
+
+        public string? FindGitBash(string? configuredPath = null) => null;
     }
 }

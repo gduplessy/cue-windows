@@ -1,6 +1,7 @@
 // Ported from macos/Sources/CueApp/HUD/HUDTheme.swift @ upstream 3c93cab (tokens and color rules). The values live in
 // HudTheme.xaml.
 
+using System.Collections.Concurrent;
 using System.Windows;
 using System.Windows.Media;
 using Cue.Core.Agents.Orchestrator;
@@ -10,6 +11,7 @@ namespace Cue.App.Theme;
 
 internal static class HudTheme
 {
+    private static readonly ConcurrentDictionary<(Color Color, byte Alpha), SolidColorBrush> Tints = new();
     private static ResourceDictionary? _resources;
 
     /// <summary>UI thread of the first caller; the brushes handed out are frozen.</summary>
@@ -77,17 +79,20 @@ internal static class HudTheme
     /// <summary>A frozen brush of <paramref name="color"/> at <paramref name="opacity"/>.</summary>
     public static SolidColorBrush Tint(Color color, double opacity = 1)
     {
-        var brush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(
-            (byte)Math.Round(Math.Clamp(opacity, 0, 1) * 255), color.R, color.G, color.B));
-        brush.Freeze();
-        return brush;
+        var alpha = (byte)Math.Round(Math.Clamp(opacity, 0, 1) * 255);
+        return Tints.GetOrAdd((color, alpha), static key =>
+        {
+            var brush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(key.Alpha, key.Color.R, key.Color.G, key.Color.B));
+            brush.Freeze();
+            return brush;
+        });
     }
 
-    public static SolidColorBrush Hairline => Tint(White, 0.08);
+    public static readonly SolidColorBrush Hairline = Tint(Colors.White, 0.08);
 
-    public static SolidColorBrush SubtleSurface => Tint(White, 0.055);
+    public static readonly SolidColorBrush SubtleSurface = Tint(Colors.White, 0.055);
 
-    public static SolidColorBrush SubtleBorder => Tint(White, 0.09);
+    public static readonly SolidColorBrush SubtleBorder = Tint(Colors.White, 0.09);
 
     public static Color AccentFor(TipKind kind) => kind switch
     {

@@ -48,7 +48,8 @@ public abstract record CallEndReason
         FarewellSilence => "AUTO-SAVED \u00B7 Call wrapped up",
         DeepSilence r when !string.IsNullOrEmpty(r.AppName) => $"AUTO-SAVED \u00B7 {r.AppName} quiet",
         DeepSilence => "AUTO-SAVED \u00B7 Call went quiet",
-        SystemSleep => "AUTO-SAVED \u00B7 Mac slept",
+        // Windows: PC wording (replaces macOS wording upstream).
+        SystemSleep => "AUTO-SAVED \u00B7 PC slept",
         SwitchedToNewCall r => $"AUTO-SAVED \u00B7 Switched from {r.PreviousApp}",
         _ => throw new InvalidOperationException("Unknown CallEndReason case."),
     };
@@ -61,7 +62,8 @@ public abstract record CallEndReason
         FarewellSilence r when !string.IsNullOrEmpty(r.AppName) => $"{r.AppName} call wrapped up",
         FarewellSilence => "Call wrapped up",
         DeepSilence => "Call went quiet",
-        SystemSleep => "Mac went to sleep",
+        // Windows: PC wording (replaces macOS wording upstream).
+        SystemSleep => "PC went to sleep",
         SwitchedToNewCall r => $"Switching to {r.NextApp}",
         _ => throw new InvalidOperationException("Unknown CallEndReason case."),
     };

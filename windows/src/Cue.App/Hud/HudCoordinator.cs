@@ -34,7 +34,9 @@ internal sealed class HudCoordinator : IDisposable
     private HudView? _view;
     private HudWindow? _window;
     private AppSettings _lastSettings;
+    private CancellationTokenSource? _readinessCts;
     private int _readinessVersion;
+    private int _meetingTitleVersion;
     private bool _disposed;
 
     public HudCoordinator(
@@ -67,15 +69,27 @@ internal sealed class HudCoordinator : IDisposable
 
     public bool IsVisible => _window?.IsVisible == true;
 
+    internal Func<int, Task<IReadOnlyList<string>>> ReadWindowTitlesAsync { get; set; } =
+        static pid => Task.Run(() => WindowTitleReader.ReadTitles(pid));
+
+    internal string? MeetingTitle { get; private set; }
+
     public void Start()
     {
         _settings.PropertyChanged += OnSettingsChanged;
         _orchestrator.PropertyChanged += OnOrchestratorChanged;
         _controller.DetectedCallChanged += OnDetectedCallChanged;
+        _controller.HudCleared += OnHudCleared;
         _stealth.Status.Changed += OnStealthChanged;
         try
         {
-            _route.Start(route => _dispatcher.BeginInvoke(() => _view?.SetBluetoothHandsFree(route.IsBluetoothHandsFree)));
+            _route.Start(route => _dispatcher.BeginInvoke(() =>
+            {
+                if (!_disposed)
+                {
+                    _view?.SetBluetoothHandsFree(route.IsBluetoothHandsFree);
+                }
+            }));
         }
 #pragma warning disable CA1031 // Only the headset hint depends on this; the HUD must still come up.
         catch (Exception error)
@@ -92,14 +106,8 @@ internal sealed class HudCoordinator : IDisposable
         {
             return;
         }
-        var wasVisible = IsVisible;
         var window = _window ?? Create();
         window.ShowWithoutActivating();
-        if (!wasVisible)
-        {
-            RefreshSetup();
-            VisibilityChanged?.Invoke();
-        }
     }
 
     /// <summary>Re-runs System Readiness for the setup card.</summary>
@@ -112,7 +120,6 @@ internal sealed class HudCoordinator : IDisposable
             return;
         }
         window.Close();
-        VisibilityChanged?.Invoke();
     }
 
     public void Dispose()
@@ -125,11 +132,19 @@ internal sealed class HudCoordinator : IDisposable
         _settings.PropertyChanged -= OnSettingsChanged;
         _orchestrator.PropertyChanged -= OnOrchestratorChanged;
         _controller.DetectedCallChanged -= OnDetectedCallChanged;
+        _controller.HudCleared -= OnHudCleared;
         _stealth.Status.Changed -= OnStealthChanged;
+        if (_readinessCts is { } readinessCts)
+        {
+            _readinessCts = null;
+            readinessCts.Cancel();
+            readinessCts.Dispose();
+        }
         _route.Stop();
         _view?.Detach();
         if (_window is { } window)
         {
+            window.IsVisibleChanged -= OnWindowVisibilityChanged;
             window.AllowClose = true;
             window.Close();
         }
@@ -142,9 +157,26 @@ internal sealed class HudCoordinator : IDisposable
         view.SetStealth(_stealth.Status.Current);
         view.SetDetectedCall(_controller.DetectedCall);
         view.SetBluetoothHandsFree(_route.Current.IsBluetoothHandsFree);
+        view.SetVisible(false);
         _window = new HudWindow(view, _stealth, HudPlacementStore.CreateDefault(_log));
+        _window.IsVisibleChanged += OnWindowVisibilityChanged;
         _ = RefreshMeetingTitleAsync();
         return _window;
+    }
+
+    private void OnWindowVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+        var visible = _window?.IsVisible == true;
+        _view?.SetVisible(visible);
+        if (visible)
+        {
+            RefreshSetup();
+        }
+        VisibilityChanged?.Invoke();
     }
 
     private HudActions Actions() => new()
@@ -217,20 +249,38 @@ internal sealed class HudCoordinator : IDisposable
 
     private void OnDetectedCallChanged() => _view?.SetDetectedCall(_controller.DetectedCall);
 
+    private void OnHudCleared() => _view?.ResetViewState();
+
     private void OnStealthChanged() => _view?.SetStealth(_stealth.Status.Current);
 
     private async Task RefreshReadinessAsync()
     {
+        if (_disposed)
+        {
+            return;
+        }
         var version = ++_readinessVersion;
+        var previous = _readinessCts;
+        var current = new CancellationTokenSource();
+        _readinessCts = current;
+        var token = current.Token;
+        if (previous is not null)
+        {
+            previous.Cancel();
+            previous.Dispose();
+        }
         try
         {
             var settings = _settings.Settings;
             var mode = _windows.Current.TranscriptionMode;
-            var rows = await Task.Run(() => _readiness.EvaluateAsync(settings, mode));
-            if (version == _readinessVersion && !_disposed)
+            var rows = await Task.Run(() => _readiness.EvaluateAsync(settings, mode, token), token);
+            if (!_disposed && version == _readinessVersion && !token.IsCancellationRequested)
             {
                 _view?.SetSetup(SetupFrom(rows));
             }
+        }
+        catch (OperationCanceledException)
+        {
         }
 #pragma warning disable CA1031 // The setup card is advice; System Readiness in Settings shows the same checks.
         catch (Exception error)
@@ -249,17 +299,29 @@ internal sealed class HudCoordinator : IDisposable
     }
 
     /// <summary>Shown in the header only: a window title can name people, so it is never stored or logged.</summary>
-    private async Task RefreshMeetingTitleAsync()
+    internal async Task RefreshMeetingTitleAsync()
     {
+        var version = ++_meetingTitleVersion;
         var pid = _orchestrator.State == CallSessionState.Idle ? 0 : _controller.SessionCallPid;
         string? title = null;
         if (pid > 0)
         {
-            var titles = await Task.Run(() => WindowTitleReader.ReadTitles(pid));
-            title = SingleTitle(titles);
+            try
+            {
+                var titles = await ReadWindowTitlesAsync(pid);
+                title = SingleTitle(titles);
+            }
+#pragma warning disable CA1031 // The window title is decorative; never fail a state transition.
+            catch (Exception error)
+#pragma warning restore CA1031
+            {
+                _log.Warn("hud", $"Could not read meeting window title: {error.Message}");
+                return;
+            }
         }
-        if (!_disposed)
+        if (version == _meetingTitleVersion && !_disposed)
         {
+            MeetingTitle = title;
             _view?.SetMeetingTitle(title);
         }
     }

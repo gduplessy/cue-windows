@@ -52,6 +52,8 @@ public sealed class CallController : IDisposable
 
     public event Action? DetectedCallChanged;
 
+    public event Action? HudCleared;
+
     public DetectedCall? DetectedCall
     {
         get => _detectedCall;
@@ -121,7 +123,11 @@ public sealed class CallController : IDisposable
             ? _orchestrator.ConfirmAutoEndNowAsync()
             : _orchestrator.StopSessionAndExportAsync());
 
-    public void ClearHud() => _orchestrator.ClearUI();
+    public void ClearHud()
+    {
+        _orchestrator.ClearUI();
+        HudCleared?.Invoke();
+    }
 
     public void KeepListening() => _orchestrator.KeepListening();
 

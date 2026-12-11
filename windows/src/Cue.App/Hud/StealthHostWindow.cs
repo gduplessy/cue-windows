@@ -40,6 +40,14 @@ internal sealed class StealthStatus
         _results[surface] = result;
         Changed?.Invoke();
     }
+
+    public void Clear(string surface)
+    {
+        if (_results.Remove(surface))
+        {
+            Changed?.Invoke();
+        }
+    }
 }
 
 /// <summary>What every surface needs to apply Stealth and report the outcome.</summary>
@@ -118,6 +126,13 @@ internal class StealthHostWindow : Window
         ApplyStealth();
         Place();
         HwndSource.FromHwnd(Handle)?.AddHook(WndProc);
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        base.OnClosed(e);
+        Handle = 0;
+        _stealth.Status.Clear(_surface);
     }
 
     /// <summary>First placement, in physical pixels.</summary>

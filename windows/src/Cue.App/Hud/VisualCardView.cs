@@ -143,7 +143,9 @@ internal static class VisualCardView
         }
 
         double[] values = [.. points.Select(p => p.Value)];
-        SKColor[] colors = [.. points.Select(p => Sk(HudTheme.FromName(p.Accent)))];
+        SolidColorPaint[] barPaints = chart.Style == ChartStyle.Line
+            ? []
+            : [.. points.Select(p => new SolidColorPaint(Sk(HudTheme.FromName(p.Accent))))];
         var ink = Sk(HudTheme.White, 0.85);
         var muted = Sk(HudTheme.White, 0.55);
         string Format(double value) => HudFormat.ChartValue(value, chart.Unit);
@@ -199,9 +201,9 @@ internal static class VisualCardView
                     DataLabelsFormatter = point => Format(point.Model),
                 }.OnPointMeasured(point =>
                 {
-                    if (point.Visual is not null)
+                    if (point.Visual is not null && (uint)point.Index < (uint)barPaints.Length)
                     {
-                        point.Visual.Fill = new SolidColorPaint(colors[point.Index]);
+                        point.Visual.Fill = barPaints[point.Index];
                     }
                 });
                 break;
@@ -218,9 +220,9 @@ internal static class VisualCardView
                     DataLabelsFormatter = point => Format(point.Model),
                 }.OnPointMeasured(point =>
                 {
-                    if (point.Visual is not null)
+                    if (point.Visual is not null && (uint)point.Index < (uint)barPaints.Length)
                     {
-                        point.Visual.Fill = new SolidColorPaint(colors[point.Index]);
+                        point.Visual.Fill = barPaints[point.Index];
                     }
                 });
                 break;
