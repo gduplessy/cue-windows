@@ -643,7 +643,8 @@ public static class PromptTemplates
         IEnumerable<string>? vocabularyTerms = null,
         bool singleChannelRoomAudio = false,
         CallContextStore.ActiveCardSummary? existingCard = null,
-        string activeCardsDirectory = "")
+        string activeCardsDirectory = "",
+        bool isUserQuestion = false)
     {
         var vocabSection = VocabularyHintBlock(vocabularyTerms ?? []) is { } vocab ? $"\n{vocab}\n" : "";
         var audioModeSection = singleChannelRoomAudio ? $"\n{SingleChannelRoomAudioNote}\n" : "";
@@ -688,6 +689,13 @@ public static class PromptTemplates
         var updateCardIDGuidance = showActiveCardsDirectory
             ? "\nSet `\"update_card_id\"` ONLY if your research turns out to belong on that exact existing card (e.g., a concurrent race or spelling correction); distinct companies or topics MUST use `\"update_card_id\": null`."
             : "";
+        // Windows: direct questions typed in the HUD "Ask Cue" box override the background anti-spam silence gate.
+        var valueGateBullet = isUserQuestion
+            ? """DIRECT USER QUESTION (OVERRIDES ANTI-SPAM VALUE GATE): The local user explicitly typed this question into the Ask Cue box and expects a direct answer card. Do NOT apply the anti-spam silence gate; DO answer questions about what was said in `<LIVE_TRANSCRIPT>`, prior `<CUE_MEMORY>`, `WebSearch` (for public/external facts when available), allowed local files/MCP tools, or concise synthesis. Always return `"found": true` with a concise, direct answer card (1–3 scannable bullets). If the answer genuinely was not mentioned in the call and cannot be found with available tools, still return `"found": true` with a brief, honest bullet stating what was checked / not mentioned rather than returning `{"found": false}`."""
+            : """Value gate (anti-spam): Emit `"found": true` ONLY if your tools/searches uncovered concrete external intel (external organizations, people, new attendees, counterparties, competitors/alternatives, or verified timeline, exact numbers/dates, and nuance on specific named external references, precedents, case studies, frameworks, regulations, publications, or empirical claims introduced by `Remote`) OR hard internal data (live metrics, exact terms/pricing, partner or project status, specific documents/emails/dates) that the local user actually needs beyond what the speakers already said. Do NOT emit a generic textbook or encyclopedia definition — verify the claim and surface concrete dates, numbers, nuance, and relevance to the current discussion. You MUST return `{"found": false}` if the query would merely tell the local user their own biography, personal life (family, location, past exits), co-founder bio, or philosophical pitch talking points they are presenting; if you ran zero tool lookups or tools returned nothing useful (never merely paraphrase the call or emit `"no figure on file"` / `"not documented"` / `"no analysis found"` cards unless `Remote` directly asked for that exact internal figure); if the query is only a trivial dictionary definition of a common everyday word; if you are only flagging a speech-to-text typo without substantive facts about the real entity; or if the query is about the call-assistant app itself or resolves to `"X is not Y"` with no actionable substance. Silence (`"found": false`) is ALWAYS better than a low-value card.""";
+        var closingGuidance = isUserQuestion
+            ? """DIRECT USER QUESTION: Always return `"found": true` with a concise, direct answer card (1–3 scannable bullets). If the answer genuinely was not mentioned in the call and cannot be found with available tools, still return `"found": true` with a brief, honest bullet stating what was checked / not mentioned rather than returning `{"found": false}`. Prefer the most recent records over older stale files."""
+            : """If your tools did not uncover concrete external intel or hard internal data that the local user actually needs beyond what the speakers already said, return `{"found": false}` (silence is always better than a low-value card). Prefer the most recent records over older stale files.""";
         return Lf($$"""
         QUERY (your sole research target): {{query}}
         Why requested: {{reason}}{{vocabSection}}{{audioModeSection}}{{existingCardSection}}
@@ -698,7 +706,7 @@ public static class PromptTemplates
 
         Run READ-ONLY research strictly for `QUERY` using the 2-3 Turn Parallel Fan-Out protocol:
         - Scope boundary: Answer ONLY your assigned `QUERY`. Never expand scope to research adjacent questions or topics from `<LIVE_TRANSCRIPT>`.
-        - Value gate (anti-spam): Emit `"found": true` ONLY if your tools/searches uncovered concrete external intel (external organizations, people, new attendees, counterparties, competitors/alternatives, or verified timeline, exact numbers/dates, and nuance on specific named external references, precedents, case studies, frameworks, regulations, publications, or empirical claims introduced by `Remote`) OR hard internal data (live metrics, exact terms/pricing, partner or project status, specific documents/emails/dates) that the local user actually needs beyond what the speakers already said. Do NOT emit a generic textbook or encyclopedia definition — verify the claim and surface concrete dates, numbers, nuance, and relevance to the current discussion. You MUST return `{"found": false}` if the query would merely tell the local user their own biography, personal life (family, location, past exits), co-founder bio, or philosophical pitch talking points they are presenting; if you ran zero tool lookups or tools returned nothing useful (never merely paraphrase the call or emit `"no figure on file"` / `"not documented"` / `"no analysis found"` cards unless `Remote` directly asked for that exact internal figure); if the query is only a trivial dictionary definition of a common everyday word; if you are only flagging a speech-to-text typo without substantive facts about the real entity; or if the query is about the call-assistant app itself or resolves to `"X is not Y"` with no actionable substance. Silence (`"found": false`) is ALWAYS better than a low-value card.
+        - {{valueGateBullet}}
         - Stop immediately once you have the answer to `QUERY` and emit the final raw JSON right away as plain text (never invoke nonexistent or dummy tools like `json`, `spec`, or `noop`). Never risk running out of turns: if you have already gathered useful verified facts after 2-3 tool turns (or if further drill-down is uncertain), stop calling tools and emit valid raw JSON immediately with what you have.
         1. Turn 1: Fire all relevant independent local/internal searches for `QUERY` (and web search ONLY if external/public info is needed) in parallel with compact bounded output—never dump whole docs or waste a turn on `--help`.
         2. Turn 2 (only if needed): Fetch all winning IDs/files/metrics for `QUERY` in ONE batched drill-down. If a Turn-1 external web lookup for a proper noun returned 0 hits or clearly unrelated noise (likely ASR mishearing), run one phonetic + context-based retry (dropping guessed category words and searching by what speakers actually described alongside the sound-alike name) before returning `{"found": false}`. If Turn 1 revealed the true spelling of an ASR-misheard name/org/acronym, re-check local/internal sources under the corrected spelling in this batch before concluding no internal record exists.
@@ -716,7 +724,7 @@ public static class PromptTemplates
           "visual": null,
           "context_fact": "One dense factual sentence to store in shared call memory"
         }{{updateCardIDGuidance}}
-        If your tools did not uncover concrete external intel or hard internal data that the local user actually needs beyond what the speakers already said, return `{"found": false}` (silence is always better than a low-value card). Prefer the most recent records over older stale files.
+        {{closingGuidance}}
         """);
     }
 

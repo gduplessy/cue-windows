@@ -17,6 +17,7 @@ public sealed partial class CallOrchestrator
         bool BypassDedupe,
         DateTimeOffset TriggeredByUtteranceAt,
         bool FromPreemptor,
+        bool IsUserQuestion,
         AppSettings Settings,
         ClaudePersistentSession? WarmSession,
         IAgentBackend Backend);
@@ -36,8 +37,15 @@ public sealed partial class CallOrchestrator
         string? topicKey = null,
         bool bypassDedupe = false,
         DateTimeOffset? triggeredByUtteranceAt = null,
-        bool fromPreemptor = false)
+        bool fromPreemptor = false,
+        bool isUserQuestion = false)
     {
+        // Windows: reject empty/whitespace queries so malformed tool calls never burn a worker turn.
+        var trimmedQuery = SwiftText.TrimWhitespaceAndNewlines(query);
+        if (trimmedQuery.Length == 0)
+        {
+            return;
+        }
         if (State != CallSessionState.Active || PendingAutoEnd is not null)
         {
             return;
@@ -52,13 +60,14 @@ public sealed partial class CallOrchestrator
         var dispatch = new ResearchDispatch(
             Guid.NewGuid(),
             _sessionGeneration,
-            query,
+            trimmedQuery,
             reason,
             targetCardID,
             topicKey,
             bypassDedupe,
             triggeredByUtteranceAt ?? DateTimeOffset.UtcNow,
             fromPreemptor,
+            isUserQuestion,
             currentSettings,
             currentSettings.BackendChoice == AgentBackendChoice.ClaudeOnly ? _warmResearchSession : null,
             MakeBackend(AgentRole.ResearchWorker, currentSettings));
@@ -210,9 +219,15 @@ public sealed partial class CallOrchestrator
         }
 
         await _contextStore.MarkQueryInFlight(d.WorkerID, d.Query);
+        // Windows: show direct-answer status for manual Ask Cue questions.
+        var initialWorkerStatus = existingCard is not null
+            ? "Updating topic card…"
+            : d.IsUserQuestion
+                ? "Answering your question…"
+                : "Searching skills & files…";
         AddWorker(new ResearchWorkerStatus(
             d.Query,
-            existingCard is not null ? "Updating topic card…" : "Searching skills & files…",
+            initialWorkerStatus,
             d.Backend.Name,
             id: d.WorkerID));
 
@@ -234,7 +249,8 @@ public sealed partial class CallOrchestrator
             vocabularyTerms: activeVocabulary,
             singleChannelRoomAudio: singleChannelRoomAudio,
             existingCard: existingCard,
-            activeCardsDirectory: activeCardsDirectory);
+            activeCardsDirectory: activeCardsDirectory,
+            isUserQuestion: d.IsUserQuestion);
         var request = new AgentRunRequest(
             role: AgentRole.ResearchWorker,
             prompt: prompt,
@@ -298,6 +314,23 @@ public sealed partial class CallOrchestrator
 
             if (!parsed.Found)
             {
+                // Windows: manual Ask Cue questions never vanish silently if the model still returns found=false.
+                if (d.IsUserQuestion)
+                {
+                    _log.Warn("research", $"Manual question worker returned found=false; surfacing fallback card: {d.Query}");
+                    FinishWorker(d.WorkerID, WorkerState.Completed, "No answer found");
+                    var fallbackCard = new TipCard(
+                        TipKind.Research,
+                        "No answer found",
+                        [$"Nothing found for \"{Preview(d.Query, 80)}\" in the transcript or available tools."],
+                        detail: "Try enabling Web Search or adding folders/MCP servers in Settings if this needs external context.",
+                        sources: new[] { d.Backend.Name },
+                        priority: TipPriority.High);
+                    _ = UpsertTipCard(targetCardID: null, topicKey: null, fallbackCard);
+                    await _contextStore.MarkQueryFinished(d.WorkerID);
+                    return;
+                }
+
                 _log.Warn("research", $"Worker returned found=false (allowing retry): {d.Query}");
                 // Remove the pill silently so a green checkmark only ever represents a card shown on the HUD
                 RemoveWorker(d.WorkerID);

@@ -383,4 +383,90 @@ public class CallOrchestratorWindowsTests
             }
         }
     }
+
+    [Fact(DisplayName = "ResearchWorkerPrompt overrides the anti-spam silence gate only when isUserQuestion is true")]
+    public void ResearchWorkerPromptDirectUserQuestionOverridesAntiSpamGate()
+    {
+        var backgroundPrompt = PromptTemplates.ResearchWorkerPrompt(
+            query: "What did Alice say about the renewal date?",
+            reason: "Auto-extracted question",
+            contextDigest: "Remote: Renewal is June 15.",
+            isUserQuestion: false);
+        var defaultPrompt = PromptTemplates.ResearchWorkerPrompt(
+            query: "What did Alice say about the renewal date?",
+            reason: "Auto-extracted question",
+            contextDigest: "Remote: Renewal is June 15.");
+        var userQuestionPrompt = PromptTemplates.ResearchWorkerPrompt(
+            query: "What did Alice say about the renewal date?",
+            reason: "Directly asked by user during call",
+            contextDigest: "Remote: Renewal is June 15.",
+            isUserQuestion: true);
+
+        Assert.Equal(backgroundPrompt, defaultPrompt);
+        Assert.Contains("Value gate (anti-spam):", backgroundPrompt, StringComparison.Ordinal);
+        Assert.Contains("Silence (`\"found\": false`) is ALWAYS better", backgroundPrompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("DIRECT USER QUESTION (OVERRIDES ANTI-SPAM VALUE GATE)", backgroundPrompt, StringComparison.Ordinal);
+
+        Assert.Contains("DIRECT USER QUESTION (OVERRIDES ANTI-SPAM VALUE GATE)", userQuestionPrompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("Value gate (anti-spam):", userQuestionPrompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("Silence (`\"found\": false`) is ALWAYS better", userQuestionPrompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("silence is always better", userQuestionPrompt, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact(DisplayName = "AskManualQuestion sends the direct-user-question prompt and surfaces a fallback card when the model returns found=false")]
+    public Task AskManualQuestionUsesDirectPromptAndSurfacesFallbackCardOnFoundFalse() => SingleThreadContext.Run(async ui =>
+    {
+        using var sandbox = Sandbox();
+        var backend = new RecordingMockBackend(request => request.Role switch
+        {
+            AgentRole.ResearchWorker => """{"found": false}""",
+            _ => "{}",
+        });
+        var orchestrator = sandbox.Make(ui, backend: backend);
+
+        await orchestrator.StartSessionAsync("Manual Ask Fallback", enableAudioCapture: false);
+        orchestrator.AskManualQuestion("What did they say about pricing?");
+
+        var activeTasks = orchestrator.ActiveResearchTasks.Values.Select(t => t.Completion).ToArray();
+        await Assert.Single(activeTasks).WaitAsync(TimeSpan.FromSeconds(5));
+
+        var researchRequest = Assert.Single(backend.RequestsFor(AgentRole.ResearchWorker));
+        Assert.Contains("DIRECT USER QUESTION (OVERRIDES ANTI-SPAM VALUE GATE)", researchRequest.Prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("Silence (`\"found\": false`) is ALWAYS better", researchRequest.Prompt, StringComparison.Ordinal);
+
+        var worker = Assert.Single(orchestrator.Workers);
+        Assert.Equal(WorkerState.Completed, worker.State);
+        Assert.Equal("Answering your question…", worker.SourceHint);
+        Assert.Equal("No answer found", worker.Summary);
+
+        var card = Assert.Single(orchestrator.Tips);
+        Assert.Equal(TipKind.Research, card.Kind);
+        Assert.Equal("No answer found", card.Title);
+        Assert.Equal(TipPriority.High, card.Priority);
+        Assert.Contains("What did they say about pricing?", Assert.Single(card.Bullets), StringComparison.Ordinal);
+        Assert.NotNull(card.Detail);
+        Assert.Contains("Web Search", card.Detail, StringComparison.Ordinal);
+        Assert.Equal(backend.Name, Assert.Single(card.Sources));
+
+        await orchestrator.StopSessionAndExportAsync();
+    });
+
+    [Fact(DisplayName = "DispatchResearchWorker ignores empty and whitespace-only queries without dispatching workers")]
+    public Task DispatchResearchWorkerIgnoresWhitespaceOnlyQueries() => SingleThreadContext.Run(async ui =>
+    {
+        using var sandbox = Sandbox();
+        var backend = new RecordingMockBackend(_ => "{}");
+        var orchestrator = sandbox.Make(ui, backend: backend);
+
+        await orchestrator.StartSessionAsync("Whitespace Guard", enableAudioCapture: false);
+        orchestrator.DispatchResearchWorker("", "Empty query");
+        orchestrator.DispatchResearchWorker("   \t\r\n  ", "Whitespace query");
+        await Task.Delay(50);
+
+        Assert.Empty(orchestrator.ActiveResearchTasks);
+        Assert.Empty(orchestrator.Workers);
+        Assert.Empty(backend.RequestsFor(AgentRole.ResearchWorker));
+
+        await orchestrator.StopSessionAndExportAsync();
+    });
 }

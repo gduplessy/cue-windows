@@ -939,7 +939,8 @@ public sealed partial class CallOrchestrator : ObservableObject, IDisposable
             KeepListening();
         }
         RecordManualAskQuery(trimmed);
-        DispatchResearchWorker(trimmed, "Directly asked by user during call", bypassDedupe: true);
+        // Windows: manual Ask Cue questions bypass the background anti-spam silence gate.
+        DispatchResearchWorker(trimmed, "Directly asked by user during call", bypassDedupe: true, isUserQuestion: true);
     }
 
     public void TogglePin(Guid tipID)
