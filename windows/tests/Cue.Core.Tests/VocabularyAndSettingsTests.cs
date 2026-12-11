@@ -521,7 +521,7 @@ public class VocabularyAndSettingsTests
             storage.Write(CueJson.SerializeToUtf8Bytes(AppSettings.Default with { UserDisplayName = "Initial" }));
 
             // Contending FileShare.Read reader: Read succeeds immediately, Write retries until release.
-            using (var hold = new SettingsFileHold(storage.SettingsPath, TimeSpan.FromMilliseconds(150), FileShare.Read))
+            using (var hold = new SettingsFileHold(storage.SettingsPath, TimeSpan.FromMilliseconds(100), FileShare.Read))
             {
                 Assert.True(hold.WaitUntilReady(TimeSpan.FromSeconds(5)));
 
@@ -534,7 +534,7 @@ public class VocabularyAndSettingsTests
             }
 
             // Brief exclusive lock: Read retries until release and returns the updated payload.
-            using (var exclusiveHold = new SettingsFileHold(storage.SettingsPath, TimeSpan.FromMilliseconds(150), FileShare.None))
+            using (var exclusiveHold = new SettingsFileHold(storage.SettingsPath, TimeSpan.FromMilliseconds(100), FileShare.None))
             {
                 Assert.True(exclusiveHold.WaitUntilReady(TimeSpan.FromSeconds(5)));
 

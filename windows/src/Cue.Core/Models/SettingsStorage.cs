@@ -30,9 +30,9 @@ public sealed class FileSettingsStorage : ISettingsStorage
 {
     public const string SettingsFileName = "settings.json";
     public const string CorruptedBackupFileName = "settings.corrupted-backup.json";
-    private const int IoAttempts = 6;
+    private const int IoAttempts = 8;
     private const int FirstRetryDelayMilliseconds = 20;
-    private const int MaxRetryDelayMilliseconds = 200;
+    private const int MaxRetryDelayMilliseconds = 400;
 
     public FileSettingsStorage(string directoryPath)
     {
