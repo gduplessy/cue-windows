@@ -27,6 +27,17 @@
 
 ---
 
+<div align="center">
+  <a href="https://github.com/gduplessy/cue-windows/releases/download/win-v0.1.0-preview.3/Cue-Preview-3.mp4">
+    <picture>
+      <source media="(prefers-reduced-motion: reduce)" srcset="windows/brand/social/cue-preview-3.jpg" />
+      <img src="windows/brand/social/cue-preview-3.webp" width="768" alt="Cue for Windows highlights the transcript lines that distinguish Friday’s pilot from the wider rollout two weeks later." />
+    </picture>
+  </a>
+  <br />
+  <b><a href="https://github.com/gduplessy/cue-windows/releases/download/win-v0.1.0-preview.3/Cue-Preview-3.mp4">Download the launch film with sound</a></b> · 30 seconds · 1080p MP4 · 47.4 MiB
+</div>
+
 Cue listens to both sides of your call, transcribes the speech on your PC, and runs a multi-agent pipeline through the **Claude Code** (`claude`) or **OpenAI Codex** (`codex`) CLI you already pay for. Because research goes through your own CLI, there are no built-in SaaS integrations: you choose which folders and MCP servers from your own setup the agent may use.
 
 The Windows version is a rewrite in C# (.NET 10 and WPF). The original Swift sources stay in the repository, unchanged, as the behavioral reference.
