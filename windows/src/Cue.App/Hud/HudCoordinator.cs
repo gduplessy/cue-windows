@@ -67,6 +67,8 @@ internal sealed class HudCoordinator : IDisposable
     /// <summary>Raised when the user shows or hides the HUD.</summary>
     public event Action? VisibilityChanged;
 
+    internal void SetVision(string? text, Action stop) => _view?.SetVision(text, stop);
+
     public bool IsVisible => _window?.IsVisible == true;
 
     internal Func<int, Task<IReadOnlyList<string>>> ReadWindowTitlesAsync { get; set; } =

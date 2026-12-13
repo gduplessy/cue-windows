@@ -90,7 +90,7 @@ public sealed class CodexCLIBackend : IAgentBackend
 
         logger.Info("codex", $"[{role}] wall={durationMs}ms tools={parsed.ToolActivity.Count}");
 
-        if (logger.IsLLMTraceEnabled)
+        if (!request.SuppressTrace && logger.IsLLMTraceEnabled)
         {
             var traceMeta = new Dictionary<string, string>(StringComparer.Ordinal)
             {

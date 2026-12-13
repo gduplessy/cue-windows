@@ -31,6 +31,7 @@
 
   <ItemGroup>
     <!-- Empty in the repository; a release build writes the OAuth client here (RELEASING.md). -->
+    <None Include="..\..\vision\*.py;..\..\vision\uv.lock;..\..\vision\pyproject.toml" Link="vision\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="appsettings.oauth.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="..\..\THIRD_PARTY_NOTICES.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="THIRD_PARTY_NOTICES.md" />
     <EmbeddedResource Include="..\..\brand\tray\tray-*.ico" LogicalName="Cue.App.Tray.%(Filename).ico" />

@@ -1,0 +1,102 @@
+<Window x:Class="Cue.App.Vision.ReviewWindow" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:v="clr-namespace:Cue.App.Vision"
+        Title="Visual Intelligence · Cue" Width="1120" Height="800" MinWidth="920" MinHeight="680"
+        WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="14">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Margin" Value="0,0,8,0"/>
+            <Setter Property="Padding" Value="13,7"/>
+        </Style>
+    </Window.Resources>
+    <Grid Margin="22,16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+            <RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <DockPanel Margin="0,0,0,12">
+            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                <Button x:Name="Install" Content="Set up local models" Click="Setup"/>
+                <Button x:Name="Open" Content="Open recording" Click="Import"/>
+                <StackPanel x:Name="SourceActions" Orientation="Horizontal">
+                    <Button Content="Live window" Click="ChooseWindow"/>
+                </StackPanel>
+                <Button x:Name="Stop" Content="Stop" Click="Cancel" IsEnabled="False"/>
+                <StackPanel x:Name="HistoryActions" Orientation="Horizontal">
+                    <Button x:Name="Save" Content="Save" Click="SaveReview"/>
+                    <Button Content="History" Click="ShowHistory" Margin="0"/>
+                </StackPanel>
+            </StackPanel>
+            <TextBlock Text="Visual Intelligence" FontSize="23" FontWeight="SemiBold"/>
+        </DockPanel>
+        <TextBlock Grid.Row="1" x:Name="Status" TextWrapping="Wrap" Margin="0,0,0,12" AutomationProperties.LiveSetting="Polite"/>
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="1.8*"/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <Border Background="#0E1824" CornerRadius="12" Padding="4">
+                <Grid ClipToBounds="True">
+                    <TextBlock x:Name="Placeholder" Text="Open a recording to review speech and movement"
+                        Foreground="#C8D7E5" TextWrapping="Wrap" TextAlignment="Center" Margin="28"
+                        VerticalAlignment="Center" FontSize="17"/>
+                    <MediaElement x:Name="Player" LoadedBehavior="Manual" UnloadedBehavior="Close"
+                                  ScrubbingEnabled="True" Stretch="Uniform"/>
+                    <Canvas x:Name="Overlay" IsHitTestVisible="False">
+                        <Line x:Name="Leader" Stroke="#B570FFE0" StrokeThickness="1"/>
+                        <Border x:Name="Bubble" Background="#EA132C39" Padding="9,5" CornerRadius="5">
+                            <TextBlock x:Name="Movement" Foreground="#A9FFE9" FontWeight="SemiBold" FontSize="13"/>
+                        </Border>
+                        <Ellipse x:Name="Marker" Visibility="Collapsed" Width="16" Height="16" Stroke="#70FFE0" StrokeThickness="2" Fill="#442BD9B0"/>
+                    </Canvas>
+                    <Border Background="#CE0D1521" CornerRadius="6" Margin="14" Padding="10,6" VerticalAlignment="Bottom" HorizontalAlignment="Center">
+                        <TextBlock x:Name="Caption" TextWrapping="Wrap" TextAlignment="Center" Foreground="White" FontSize="15"/>
+                    </Border>
+                </Grid>
+            </Border>
+            <DockPanel Grid.Column="2">
+                <TextBlock DockPanel.Dock="Top" FontWeight="SemiBold" FontSize="17" Margin="0,0,0,8" Text="Transcript and movements"/>
+                <ListBox x:Name="Entries" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         HorizontalContentAlignment="Stretch" SelectionChanged="Navigate" AutomationProperties.Name="Jump to moment">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Margin="2,5">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="{Binding Time}" FontFamily="Consolas"/>
+                                    <TextBlock Text="{Binding Kind}" Margin="10,0" Opacity=".7" FontSize="12"/>
+                                </StackPanel>
+                                <TextBlock Text="{Binding Label}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+        </Grid>
+        <StackPanel Grid.Row="3" Margin="0,12,0,6">
+            <DockPanel Margin="0,0,0,8">
+                <TextBlock x:Name="Readout" DockPanel.Dock="Right" FontFamily="Consolas" VerticalAlignment="Center"/>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="0,0,20,0" VerticalAlignment="Center">
+                    <Ellipse Fill="#0BA892" Width="8" Height="8" Margin="0,0,5,0"/>
+                    <TextBlock Text="Smile movement" FontSize="12"/>
+                    <Ellipse Fill="#379BCC" Width="8" Height="8" Margin="15,0,5,0"/>
+                    <TextBlock Text="Audio" FontSize="12"/>
+                    <Ellipse Fill="Goldenrod" Width="8" Height="8" Margin="15,0,5,0"/>
+                    <TextBlock Text="Event" FontSize="12"/>
+                </StackPanel>
+                <TextBlock x:Name="Signal" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
+            </DockPanel>
+            <v:SignalPlot x:Name="Plot" Height="72" Cursor="Hand" ToolTip="Teal · smile movement     Blue · audio level     Gold · event     Gaps · tracking unavailable"/>
+            <DockPanel Margin="0,6,0,4">
+                <Button x:Name="Play" Content="Play" MinWidth="80" Click="TogglePlay" IsEnabled="False"/>
+                <TextBlock x:Name="Clock" Text="00:00:00 / 00:00:00" DockPanel.Dock="Right" VerticalAlignment="Center" FontFamily="Consolas" Margin="12,0,0,0"/>
+                <Slider x:Name="Seek" IsMoveToPointEnabled="True" VerticalAlignment="Center" Maximum="1"
+                        ValueChanged="SeekChanged" AutomationProperties.Name="Playback position"/>
+            </DockPanel>
+            <DockPanel Margin="0,4">
+                <Button Content="Local suggestion" Click="LocalCoach"/>
+                <Button x:Name="Ask" Content="Ask AI…" Click="AskCoach"/>
+                <TextBlock x:Name="Question" VerticalAlignment="Center" TextWrapping="Wrap" MaxHeight="64" AutomationProperties.LiveSetting="Polite"/>
+            </DockPanel>
+        </StackPanel>
+        <TextBlock Grid.Row="4" Opacity=".76" FontSize="12" TextWrapping="Wrap"
+                   Text="Use authorized media only. Measurements describe visible movement. This window is visible in screen shares. No automatic saving."/>
+    </Grid>
+</Window>

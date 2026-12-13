@@ -33,6 +33,7 @@ internal sealed class ChannelPipeline
     private readonly Random _dither = new(1);
 
     private readonly ChannelReader<AudioFrame> _audio;
+    private readonly RemotePitch? _pitch;
     private readonly IChannelProcessor _processor;
     private readonly Action<Exception> _onError;
     private readonly CancellationTokenSource _finish = new();
@@ -46,8 +47,9 @@ internal sealed class ChannelPipeline
         ChannelReader<AudioFrame> audio,
         IChannelProcessor processor,
         Action<Exception> onError,
-        Action<int>? onDropped = null)
+        Action<int>? onDropped = null, RemotePitch? pitch = null)
     {
+        _pitch = pitch;
         _audio = audio;
         _processor = processor;
         _onError = onError;
@@ -143,6 +145,7 @@ internal sealed class ChannelPipeline
         {
             var chunk = new float[Math.Min(ChunkSamples, pending.Count - offset)];
             pending.CopyTo(offset, chunk, 0, chunk.Length);
+            _pitch?.Sample(chunk);
             Dither(chunk);
             offset += chunk.Length;
             _chunks.Writer.TryWrite(chunk);

@@ -22,6 +22,8 @@ public sealed record TrayCommands(
     Action About,
     Action Quit)
 {
+    public Action? OpenVision { get; init; }
+
     /// <summary>Debug builds only: fills the HUD with sample cards.</summary>
     public Action? InjectDemoCards { get; init; }
 }
@@ -131,6 +133,10 @@ public sealed class TrayIcon : IDisposable
             Add("End Now", controller.EndCall);
         }
         _menu.Items.Add(new Separator());
+        if (commands.OpenVision is { } vision)
+        {
+            Add("Visual Intelligence…", vision);
+        }
         Add("Open Saved Call Notes Folder", commands.OpenExports);
         Add("Open Memory Folder", commands.OpenMemory);
         Add("Open Diagnostic Log (cue.log)", commands.OpenLog);

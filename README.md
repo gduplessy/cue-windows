@@ -39,7 +39,11 @@ The Windows version is a rewrite in C# (.NET 10 and WPF). The original Swift sou
 
 ## Status
 
-**Preview.** [0.1.0 preview 2](https://github.com/gduplessy/cue-windows/releases/tag/win-v0.1.0-preview.2) is out as an unsigned installer; you can also build from source. End-to-end live capture (mic and call audio, on-device high-accuracy transcription, live Ask-box Q&A, Markdown call reports and local memory) has been verified on Windows 11 x64 with Claude Code and headphones; meeting-app call detection, Stealth capture checks in Zoom/Teams/Meet, loudspeaker echo and code signing are still open.
+**[Download Cue for Windows 0.1.0 Preview 3](https://github.com/gduplessy/cue-windows/releases/tag/win-v0.1.0-preview.3)** · [x64 installer](https://github.com/gduplessy/cue-windows/releases/download/win-v0.1.0-preview.3/Cue-0.1.0-preview.3-win-x64-Setup.exe) · [Arm64 installer](https://github.com/gduplessy/cue-windows/releases/download/win-v0.1.0-preview.3/Cue-0.1.0-preview.3-win-arm64-Setup.exe) · [SHA-256 checksums](https://github.com/gduplessy/cue-windows/releases/download/win-v0.1.0-preview.3/SHA256SUMS.txt)
+
+Preview 3 adds [Visual Intelligence](#visual-intelligence) for Windows x64. Both installers are unsigned and updates are manual. Windows on Arm remains untested.
+
+Live audio capture, high-accuracy transcription, Ask, Markdown reports and local memory have been verified on Windows 11 x64 with Claude Code and headphones. Real meeting-app detection, screen sharing and loudspeaker echo checks remain open.
 
 | Area | State |
 | --- | --- |
@@ -49,6 +53,7 @@ The Windows version is a rewrite in C# (.NET 10 and WPF). The original Swift sou
 | Call detection and automatic call end | Built; not yet checked against real meeting apps |
 | Tray app, global shortcuts, settings, System Readiness | Built; verified by hand on Windows 11 x64 |
 | Floating HUD, cards, link chips, banners | Built; live Ask-box cards and screen-capture test pass; meeting-app Stealth checks open |
+| Visual Intelligence | Recorded playback and controlled window capture tested on x64. Real meeting apps and live AI follow-ups remain unverified. |
 | Installer and updates | Unsigned preview installer published; updates are manual |
 | Code signing and in-app update install | Blocked until a signing certificate is set up |
 | Sign in with Google and Google Calendar | Built against test doubles; live sign-in needs a Google OAuth client |
@@ -56,6 +61,18 @@ The Windows version is a rewrite in C# (.NET 10 and WPF). The original Swift sou
 | Security hardening, long-run testing, parity review | Reviewed; hardening plans 030–039 merged ([security review](windows/QA/SECURITY_REVIEW.md)); loudspeaker echo and real meeting-app checks open |
 
 Per-plan detail, including every open check, is in [plans/README.md](plans/README.md).
+
+## Visual Intelligence
+
+Review a conversation alongside its transcript. Select a sentence or a movement to jump to that moment in the recording. The timeline shows smile movement in teal, audio level in blue and events in gold. Gaps indicate lost tracking. A head turn or a pause alone cannot tell you how someone feels.
+
+1. On Windows x64, install [uv](https://docs.astral.sh/uv/getting-started/installation/) and restart Cue. From the tray, choose **Visual Intelligence… → Set up local models**. Setup downloads an isolated Python runtime, libraries and two MediaPipe models. Install English Zipformer in Cue for recorded captions.
+2. Choose **Open recording** for a local video up to two hours long. H.264/AAC MP4 is recommended. During an active call, **Live window** lets you choose an authorized application window and analyze the full view or one quadrant of a 2 × 2 grid. Stop capture from the HUD or review window.
+3. Choose **Local suggestion** for an offline follow-up or **Ask AI…** to review a short text excerpt before sending it to your configured provider. Use **Save** to keep a review. Under **History**, select two reviews to compare pace and movement rates.
+
+> **Before a live call** · Get permission from participants. The review window is visible in screen shares. A selected quadrant stays fixed when the meeting layout changes. Live audio follows Cue’s existing audio settings independently of the selected window.
+
+See the [setup and privacy guide](windows/QA/VISUAL_INTELLIGENCE.md) for measurement limits and validation details.
 
 ## Highlights
 
@@ -107,7 +124,7 @@ flowchart LR
 
 - **Windows 10 version 2004 (build 19041) or later**, or Windows 11. Development and testing so far: Windows 11, x64.
 - **.NET 10 SDK** (only needed to build from source; the preview installer is self-contained).
-- At least one signed-in agent CLI:
+- For AI coaching, sign in to one of these CLIs. Local recording review works without a CLI.
   - [**Claude Code**](https://docs.anthropic.com/en/docs/claude-code) 2.1.299 or later. Recommended for live coaching.
   - [**OpenAI Codex CLI**](https://github.com/openai/codex) 0.156.0 or later, alone or in **Hybrid** mode. Codex coaching turns took about 17 to 19 seconds in testing, which is slow for live use.
 - **Git for Windows** is recommended for Claude Code's shell tool.
@@ -115,7 +132,13 @@ flowchart LR
 
 ## Build and run
 
-Download the installer from the [latest preview release](https://github.com/gduplessy/cue-windows/releases/tag/win-v0.1.0-preview.2), or build from source:
+Quit any running copy of Cue before upgrading. Download the installer for your PC from [Preview 3](https://github.com/gduplessy/cue-windows/releases/tag/win-v0.1.0-preview.3). Compare its hash with the matching entry in `SHA256SUMS.txt` before running it. Windows may warn about the unsigned publisher.
+
+```powershell
+Get-FileHash .\Cue-0.1.0-preview.3-win-x64-Setup.exe -Algorithm SHA256
+```
+
+To build from source, run the following commands.
 
 ```powershell
 git clone https://github.com/gduplessy/cue-windows.git
@@ -148,6 +171,8 @@ You can change these in Settings.
 | Memory vault | `%LOCALAPPDATA%\Cue\Memory` |
 | Settings | `%APPDATA%\Cue` |
 | Logs and speech models | `%LOCALAPPDATA%\Cue` |
+| Optional vision runtime and models | `%LOCALAPPDATA%\Cue\Vision` |
+| Saved visual reviews | `%LOCALAPPDATA%\Cue\Vision\History` |
 
 Call reports and memory default to `%LOCALAPPDATA%\Cue` so Windows Defender Controlled Folder Access does not block writes. You can choose another folder (including `Documents`) in **Settings**.
 
@@ -157,15 +182,17 @@ Call reports and memory default to `%LOCALAPPDATA%\Cue` so Windows Defender Cont
 | --- | --- |
 | **Microphone** | Your side of the call. Windows microphone privacy settings must allow desktop apps. |
 | **Call app audio** | The other side, captured from the meeting app's process. |
+| **Window capture** | Optional. Capture starts only after you select a window and confirm. A new call requires a new selection. |
 | **Calendar** | Optional. Meeting titles, attendees and details feed the pre-call brief. The Google token is stored encrypted for your Windows account. |
-| **Network** | Model downloads (Hugging Face and GitHub), your calendar if you connect one, and whatever your CLI does. |
+| **Network** | Model and runtime downloads (Hugging Face, GitHub, PyPI and Google), your calendar if you connect one, and whatever your CLI does. |
 
 ## Privacy and security
 
 Read this before using Cue on a real call.
 
+- **Visual review is local by default.** Cue keeps video frames in memory. Saved reviews use Windows account encryption (DPAPI) and contain names, transcripts, event timing, audio levels and pitch estimates. They omit source paths, face coordinates and media. You can delete individual reviews in **History**.
 - **Audio stays on your PC.** Cue transcribes locally and does not upload audio.
-- **Transcripts do leave your PC.** Text from the call, plus context such as your notes, is sent to the model provider behind your CLI.
+- **Live call coaching sends transcript text and context** such as your notes to the model provider behind your CLI. The separate visual **Ask AI…** action sends only the text excerpt you approve. It excludes video and audio.
 - **No telemetry.** Cue has no analytics, usage tracking or automatic crash reports.
 - **What agents may do during a call is limited by default.** Briefing and research read text other people control, so your CLI agent gets no shell, no MCP servers and no skills. Claude Code can read only folders you list in Settings and search the web if you allow it; Codex reads no files. Shell commands and named MCP servers are opt-ins under **Settings > General > Assistant**, and each one widens what a hostile caller or invite could do. Sync Recap, which you start yourself, is not limited this way.
 - **Process cleanup.** Every CLI process Cue starts is placed in a Windows Job Object and closed with the session.

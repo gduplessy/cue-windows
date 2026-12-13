@@ -68,6 +68,8 @@ public sealed class SherpaTranscriptionEngine : ITranscriptionEngine, IAsyncDisp
         _modeProvider = modeProvider ?? (() => _options.Mode);
     }
 
+    public RemotePitch RemotePitch { get; } = new();
+
     public string Name => "sherpa-onnx (On-Device)";
 
     /// <summary>
@@ -143,7 +145,7 @@ public sealed class SherpaTranscriptionEngine : ITranscriptionEngine, IAsyncDisp
                     {
                         _log?.Warn(Category, $"Transcription queue full on {channel}; dropped {dropped} audio chunks");
                     }
-                });
+                }, channel == AudioChannel.RemoteSystem ? RemotePitch : null);
             _log?.Info(Category, $"Transcribing {channel} ({ActiveMode})");
         }
         finally

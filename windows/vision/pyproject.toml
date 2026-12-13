@@ -1,0 +1,10 @@
+[project]
+name = "cue-vision"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = ["av>=14", "mediapipe==1.4.0", "numpy>=2", "sherpa-onnx>=1.12", "windows-capture>=1.5"]
+
+[tool.uv]
+environments = ["sys_platform == 'win32' and platform_machine == 'AMD64'"]
+# MediaPipe already provides cv2 with the contrib wheel.
+exclude-dependencies = ["opencv-python"]

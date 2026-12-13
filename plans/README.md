@@ -115,3 +115,14 @@ Every upstream `@Test` is assigned to exactly one plan: 008 (13), 009 (20), 007 
 - **Use the OS echo canceller instead of porting the AEC**: unproven parity; kept as a later experiment (plan 016 maintenance note).
 - **Split 1:1 ported monoliths (`MarkdownMemoryStore`, `ContextStore`, `CallOrchestrator`)**: intentionally structured to mirror upstream Swift for cheap `UPSTREAM_SYNC.md` diffs; splitting now hurts syncability for little gain (re-confirmed 2026-12-10).
 - **Override transitive `System.Management` 7.0.2**: pulled transitively by latest `Google.Apis.Auth` 1.79.0 and not referenced directly by Cue (re-confirmed 2026-12-10).
+
+## Windows Visual Intelligence
+
+| Plan | Increment | Depends on | Status |
+| --- | --- | --- | --- |
+| [070](070-visual-recordings.md) | Recorded review | Preview 2 | Implemented · MP4 smoke passed |
+| [071](071-visual-live.md) | Live capture and HUD | 070 | Implemented · controlled window tested |
+| [072](072-visual-coach.md) | Multimodal coaching | 070–071 | Implemented · mock backend tested |
+| [073](073-visual-history.md) | History and comparison | 070–072 | Implemented · DPAPI and comparison tests passed |
+
+See the [Visual Intelligence runbook](../windows/QA/VISUAL_INTELLIGENCE.md) for setup, limitations, automated coverage and remaining operator checks.

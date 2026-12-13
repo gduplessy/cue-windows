@@ -65,6 +65,9 @@ public sealed record AgentRunRequest
         IncludeUserSkills = includeUserSkills;
     }
 
+    // Windows: sensitive one-off turns must stay out of the optional diagnostic transcript.
+    public bool SuppressTrace { get; init; }
+
     public AgentRole Role { get; }
 
     public string Prompt { get; }

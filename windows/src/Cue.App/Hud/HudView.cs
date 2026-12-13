@@ -60,6 +60,7 @@ internal sealed class HudView : Border
     private readonly HudSlot _header = new();
     private readonly HudSlot _stealthStrip = new();
     private readonly HudSlot _bluetoothStrip = new();
+    private readonly HudSlot _vision = new();
     private readonly HudSlot _autoEndStrip = new();
     private readonly HudSlot _problemStrip = new();
     private readonly HudSlot _workers = new();
@@ -157,6 +158,11 @@ internal sealed class HudView : Border
 
     /// <summary>The window listens here to let this box take the keyboard.</summary>
     public TextBox AskBox { get; }
+
+    internal void SetVision(string? text, Action stop) =>
+        _vision.Set([text, stop], () => text is null ? null :
+            HudUi.Button(HudUi.Text($"Video on · {text}   /   Stop video", 12, HudTheme.Primary),
+                stop, "Stop visual capture", HudTheme.Tint(HudTheme.Green, .18)));
 
     /// <summary>Drag handle.</summary>
     public FrameworkElement Header => _header;
@@ -544,6 +550,7 @@ internal sealed class HudView : Border
         Top(HudUi.Hairline());
         Top(_stealthStrip);
         Top(_bluetoothStrip);
+        Top(_vision);
         Top(_autoEndStrip);
         Top(_problemStrip);
         Top(_workers);

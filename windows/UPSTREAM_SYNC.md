@@ -94,3 +94,7 @@ The 10 manual call-detection and auto-end scenarios (Teams, Zoom, Google Meet in
 negative, Win+H/Voice Access and Sound Recorder denylist negatives, and Zoom waiting room) have been consolidated into
 [QA/V1_CHECKLIST.md](QA/V1_CHECKLIST.md#d-call-detection--auto-end-scenarios) (Section D, items D1–D10). None have been
 run with a real meeting app yet; update their status in `windows/QA/V1_CHECKLIST.md`.
+
+## Windows-only Visual Intelligence · plans 070–073
+
+The optional tray review window, Python vision worker, timestamped measurements and DPAPI archive have no Swift counterpart. Keep them separate from the upstream call, export and memory flows. The live view observes the call lifecycle, remote audio level and finalized transcript. The speech pipeline measures remote pitch only while enabled. Optional one-shot questions use the configured fast backend and suppress exchange tracing. See [operator guide](QA/VISUAL_INTELLIGENCE.md).

@@ -40,6 +40,7 @@ public partial class App : Application, IDisposable
     private ServiceProvider? _services;
     private CueLogger? _log;
     private TrayIcon? _tray;
+    private Vision.ReviewWindow? _review;
     private CallController? _controller;
     private HotkeyWindow? _hotkeys;
     private SettingsViewModel? _settingsModel;
@@ -132,6 +133,7 @@ public partial class App : Application, IDisposable
         {
             _hud.VisibilityChanged -= _controller.SyncAutoEndBanner;
         }
+        _review?.Close();
         _hotkeys?.Dispose();
         _controller?.Dispose();
         _hud?.Dispose();
@@ -213,6 +215,17 @@ public partial class App : Application, IDisposable
                 Shutdown(0);
             })
         {
+            OpenVision = () =>
+            {
+                if (_review is null)
+                {
+                    _review = new Vision.ReviewWindow(orchestrator, _hud, services.GetRequiredService<SherpaTranscriptionEngine>().RemotePitch);
+                    _review.Closed += (_, _) => _review = null;
+                    _review.Show();
+                }
+                if (_review.WindowState == WindowState.Minimized) _review.WindowState = WindowState.Normal;
+                _review.Activate();
+            },
 #if DEBUG
             InjectDemoCards = () =>
             {

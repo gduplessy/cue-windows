@@ -115,7 +115,7 @@ public sealed partial class ClaudeCLIBackend : IAgentBackend
             permissionDenials: parsed.Telemetry.PermissionDenials.Count,
             fields: metricFields);
 
-        if (logger.IsLLMTraceEnabled)
+        if (!request.SuppressTrace && logger.IsLLMTraceEnabled)
         {
             var traceMeta = new Dictionary<string, string>(metricFields, StringComparer.Ordinal)
             {

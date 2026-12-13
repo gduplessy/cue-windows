@@ -11,7 +11,7 @@ are done:
 - only unsigned builds can be packed (workflow artifacts, or a draft for a prerelease tag);
 - Cue checks for updates but will not install one; Settings sends the user to the release page.
 
-Unsigned preview releases `win-v0.1.0-preview.1` and `win-v0.1.0-preview.2` have been published on GitHub; no signed release workflow run has happened yet.
+The Windows preview series uses unsigned prereleases. Preview 3 (`win-v0.1.0-preview.3`) adds [Visual Intelligence](QA/VISUAL_INTELLIGENCE.md) for x64. Check both full packages for the vision worker, model installer, project metadata and lockfile. The optional runtime and model weights are provisioned separately on the user's PC.
 
 ## Names
 
